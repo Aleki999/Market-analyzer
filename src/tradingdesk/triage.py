@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
+from typing import get_args
 
 import anthropic
 from sqlalchemy import Select, func, not_, select
@@ -17,11 +18,15 @@ from sqlalchemy.orm import Session, sessionmaker
 from .agents import BadReply, run_agent
 from .config import Settings
 from .evidence import normalize
-from .records import TriagedItem, TriageReport
+from .records import EventType, TriagedItem, TriageReport
 from .tables import AgentRun, Asset, Evidence, Triage
 
 # Not "web": those pages were fetched by our own agents, so counting them would echo our own interest.
 KINDS = ("news", "filing", "macro", "social")
+# Words that say what sort of news it is, not what is changing. As topics they would mix unrelated items.
+TOO_BROAD = {*get_args(EventType), "economy", "market", "markets", "stock_market", "stocks", "news",
+             "business", "technology", "guidance", "revenue", "sales", "regulation", "litigation", "lawsuit", "dividend",
+             "dividends", "mergers_and_acquisitions", "acquisition", "acquisitions"}
 GIVE_UP_AFTER = 2  # bad replies about one item on its own
 
 
@@ -37,8 +42,10 @@ class TriageResult:
 
 
 def topic_name(raw: str) -> str:
-    """One spelling per topic. It also strips anything but letters, digits and underscores."""
-    return re.sub(r"[^a-z0-9]+", "_", raw.lower()).strip("_")[:40].strip("_")
+    """One spelling per topic, or nothing if it is too broad to count. It also strips anything but
+    letters, digits and underscores."""
+    name = re.sub(r"[^a-z0-9]+", "_", raw.lower()).strip("_")[:40].strip("_")
+    return "" if name in TOO_BROAD else name
 
 
 def copy_key(text: str) -> str:
@@ -75,7 +82,7 @@ def known_topics(session: Session, settings: Settings, as_of: datetime) -> list[
     name = func.unnest(Triage.topics).label("name")
     used = select(name).where(Triage.seen_at <= as_of, Triage.seen_at > as_of - timedelta(days=30),
                               Triage.relevance > 0).subquery()
-    recent = session.scalars(select(used.c.name).group_by(used.c.name)
+    recent = session.scalars(select(used.c.name).where(used.c.name.not_in(TOO_BROAD)).group_by(used.c.name)
                              .order_by(func.count().desc(), used.c.name).limit(80))
     return list(dict.fromkeys([*settings.topics, *recent]))
 

@@ -1,6 +1,7 @@
 """Command line: one command per job. Jobs take --as-of so a run can be replayed."""
 
 import json
+from collections import Counter
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated
@@ -198,10 +199,12 @@ def run_signals(as_of: AsOf = None,
     for name in ("mention_z", "acceleration", "source_spread", "lead_gap", "volume_ratio", "return_5d",
                  "days_to_cover"):
         measured = sorted((r for r in rows if r.name == name and r.value is not None), key=lambda r: -r.value)
-        missing = sum(r.name == name and r.value is None for r in rows)
-        typer.echo(f"\n{name}: {len(measured)} measured, {missing} not measurable")
+        missing = Counter((r.detail["missing"], r.source) for r in rows if r.name == name and r.value is None)
+        typer.echo(f"\n{name}: {len(measured)} measured, {missing.total()} not measurable")
         for r in measured[:top]:
             typer.echo(f"  {r.value:>9.2f}  {r.entity_type} {r.entity} {r.source}".rstrip())
+        for (why, source), count in missing.most_common(5):
+            typer.echo(f"  {count:>9} x {f'{source}: ' if source else ''}{why}")
 
 
 @app.command("macro")

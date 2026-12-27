@@ -19,7 +19,7 @@ from .budget import NEW_YORK
 from .collectors.gdelt import query_version
 from .config import SignalConfig, Settings
 from .tables import Bar, Evidence, Observation, Signal, Triage
-from .triage import waiting
+from .triage import TOO_BROAD, waiting
 
 DAY = timedelta(days=1)
 CAPPED = ("x",)  # its daily reading limit fills up, so its counts can't show growth
@@ -113,7 +113,9 @@ def _mentions(session: Session, config: SignalConfig, as_of: datetime) -> list[M
         found.append(Mention(
             source=r.source, kind=r.kind, copy_key=r.copy_key,
             author=f"copied:{r.copy_key}" if copied else r.author or f"item:{r.id}",
-            age=(as_of - r.first_seen_at) // DAY, topics=r.topics, tickers=r.tickers,
+            age=(as_of - r.first_seen_at) // DAY,
+            # Items tagged before a word was ruled out still carry it.
+            topics=[t for t in r.topics if t not in TOO_BROAD], tickers=r.tickers,
             relevance=0 if r.manipulation_risk == "high" else r.relevance, action=r.real_world_action))
     return found
 
@@ -313,14 +315,17 @@ class Prices:
         if any(abs(move) > 0.45 for move in list(self._daily(symbol).values())[-20:]):
             for row in rows:
                 row.detail["check"] = "a daily move above 45%: real, or a split that was not reported"
-        bars = self.series[symbol]
-        past = [bars[d][1] for d in self.calendar[-21:-1] if d in bars]
-        volume = Row("ticker", symbol, "volume_ratio", detail={"day": day})
-        if len(past) == 20 and mean(past):
-            volume.value = bars[self.calendar[-1]][1] / mean(past)
-        else:
+        volume = Row("ticker", symbol, "volume_ratio", value=self._volume_ratio(symbol), detail={
+            # Around holidays the whole market trades less, so compare the two.
+            "day": day, "market_ratio": self._volume_ratio(MARKET)})
+        if volume.value is None:
             volume.detail["missing"] = "needs 20 earlier trading days"
         return [*rows, volume]
+
+    def _volume_ratio(self, symbol: str) -> float | None:
+        bars = self.series[symbol]
+        past = [bars[d][1] for d in self.calendar[-21:-1] if d in bars]
+        return bars[self.calendar[-1]][1] / mean(past) if len(past) == 20 and mean(past) else None
 
 
 def crowding(session: Session, symbol: str, as_of: datetime) -> list[Row]:

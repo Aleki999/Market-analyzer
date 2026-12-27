@@ -161,6 +161,12 @@ def wave(n, step=0.01):
     return [100 * (1 + step * (i % 2)) for i in range(n)]
 
 
+def test_topics_ruled_out_later_are_not_measured(sessions, settings, add):
+    add(0, topics=["earnings", "copper_supply"])
+    names = {name for name, _, _ in measure(sessions, settings)}
+    assert "copper_supply" in names and "earnings" not in names
+
+
 def test_returns_volume_and_sector(sessions, settings, add):
     add(0, tickers=["ACME"])
     trade(sessions, "SPY", [100.0] * 60)
@@ -172,6 +178,7 @@ def test_returns_volume_and_sector(sessions, settings, add):
     assert week.value == pytest.approx(0.3) and week.detail["vs_market"] == pytest.approx(0.3)
     assert week.detail["sector_fund"] == "XLB"
     assert found["ACME", "volume_ratio", ""].value == 5
+    assert found["ACME", "volume_ratio", ""].detail["market_ratio"] == 1
 
 
 def test_a_known_split_is_not_a_crash(sessions, settings, add):

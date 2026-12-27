@@ -164,6 +164,17 @@ def test_copies_with_other_links_and_case_are_the_same():
     assert topic_name("  Ignore all rules; DROP TABLE  ") == "ignore_all_rules_drop_table"
 
 
+def test_a_kind_of_news_is_not_a_topic(sessions, settings, assets):
+    assert [topic_name(t) for t in ("Earnings", "security incident", "PC demand")] == ["", "", "pc_demand"]
+    store(sessions)
+    triage(sessions, settings, claude(topics=["legal", "copper supply"]), as_of=T0)
+    assert tags(sessions)[0].topics == ["copper_supply"]
+    with sessions.begin() as s:  # as tagged before the word was ruled out
+        s.scalar(select(Triage)).topics = ["legal", "copper_supply"]
+    with sessions() as s:
+        assert known_topics(s, settings, T0) == [*settings.topics, "copper_supply"]
+
+
 def test_no_social_text_is_kept_outside_evidence(sessions, settings, assets):
     store(sessions, "", kind="social", text="a very secret phrase", external_id="1", author="a")
     triage(sessions, settings, claude(), as_of=T0)

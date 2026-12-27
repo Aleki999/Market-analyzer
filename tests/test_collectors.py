@@ -362,6 +362,19 @@ def test_gdelt_saves_the_other_topics_when_one_fails(sessions, settings, env, we
     assert {r.entity for r in rows(sessions, Observation)} == set(list(settings.topics)[1:])
 
 
+def test_gdelt_asks_again_only_for_topics_without_the_latest_day(sessions, settings, env, web):
+    last = NOW - timedelta(days=1, hours=6)
+    good = {"timeline": [{"series": "Article Count", "data": [
+        {"date": (last - timedelta(days=i)).strftime("%Y%m%dT000000Z"), "value": 12, "norm": 3000}
+        for i in range(3)]}]}
+    web.add("gdeltproject", ["Too many requests.", good])
+    assert run_collector(sessions, settings, env, "gdelt", make_http=web).status == "failed"
+    asked = len(web.requests)
+    run = run_collector(sessions, settings, env, "gdelt", make_http=web)
+    assert len(web.requests) == asked + 1 and not run.error
+    assert {r.entity for r in rows(sessions, Observation)} == set(settings.topics)
+
+
 def test_short_interest_is_dated_by_publication(sessions, settings, env, web, monkeypatch):
     web.add("/short-interest", {"results": [dict(
         ticker="ACME", settlement_date="2026-11-30", short_interest=58_450_000,
