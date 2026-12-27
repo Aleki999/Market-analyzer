@@ -21,7 +21,8 @@ from .tables import (
 )
 
 MAX_LINKS = 30
-UNKNOWN_EXPOSURE = 0.25  # the weight of a company whose exposure no source gives
+NO_EXPOSURE = 0.1        # the weight of a company that does not sell the product
+UNKNOWN_EXPOSURE = 0.4   # and of one whose exposure no source gives, which is not the same as none
 FULL_EXPOSURE_PCT = 50   # the exposure from which the weight is 1
 ODD_TURNOVER = 0.15      # a larger share of the company traded each day suggests a wrong share count
 
@@ -80,6 +81,7 @@ def map_chains(sessions: sessionmaker[Session], settings: Settings, client: Clie
         if newer := session.scalar(select(func.max(ThemeChain.as_of)).where(ThemeChain.as_of > now)):
             raise ChainError(f"chains were already written for {newer:%Y-%m-%d %H:%M}Z, which is later. "
                              "Replay in a separate database")
+        name_tickers(sessions, settings)
         due = [t for t in themes if (chain := last_chain(session, t.theme_id, now)) is None
                or chain.stage != t.stage]
         due.sort(key=lambda t: (STAGE_ORDER.index(t.stage), t.rank))
@@ -95,6 +97,15 @@ def map_chains(sessions: sessionmaker[Session], settings: Settings, client: Clie
         except BadReply as e:  # one theme that Claude can't handle must not block the rest
             job.failed.append(f"{theme.name}: {e}")
     return job
+
+
+def name_tickers(sessions: sessionmaker[Session], settings: Settings) -> None:
+    """Give stored links the ticker that the agent left out, now that the company is listed or its
+    everyday name is in the settings."""
+    with sessions.begin() as session:
+        check = TickerCheck(session, settings.known_as)
+        for link in session.scalars(select(ChainLink).where(ChainLink.ticker.is_(None))):
+            link.ticker = check.find(link.company)
 
 
 def _map_theme(sessions, settings, client, theme: ThemeUpdate, now: datetime, live: bool) -> ChainResult:
@@ -115,11 +126,11 @@ def _map_theme(sessions, settings, client, theme: ThemeUpdate, now: datetime, li
     reply = trace(sessions, settings, client, inputs, ids, now, live)
     links, unsupported = supported(reply.output.links)
     with sessions.begin() as session:
-        check = TickerCheck(session)
+        check = TickerCheck(session, settings.known_as)
         session.add(ThemeChain(theme_id=theme.theme_id, run_id=reply.run_id, as_of=reply.moment, stage=theme.stage))
         rows: dict[str, ChainLink] = {}
         for link in links:
-            link.ticker = check(link.ticker, link.company)
+            link.ticker = check(link.ticker, link.company) or check.find(link.company)
             row = ChainLink(
                 run_id=reply.run_id, theme_id=theme.theme_id, created_at=reply.moment,
                 parent_link_id=rows[link.parent_key].id if link.parent_key else None,
@@ -194,8 +205,7 @@ def rank_candidates(sessions: sessionmaker[Session], settings: Settings, as_of: 
     """Measure every listed company that the current themes lead to, and select the best few.
 
     score = confidence along the chain x exposure x room left x liquidity, each from 0 to 1.
-    Companies of one theme mostly win or lose together, so only a few of each are selected. Those
-    with a recent forecast count toward that number and are not selected again.
+    Those with a recent forecast are not selected again. `_pick` says how the places are shared out.
     """
     with sessions.begin() as session:
         session.expire_on_commit = False
@@ -218,18 +228,44 @@ def rank_candidates(sessions: sessionmaker[Session], settings: Settings, as_of: 
         recent = {t.ticker: t for t in session.scalars(select(Thesis).where(
             Thesis.created_at <= as_of,
             Thesis.created_at > as_of - timedelta(days=settings.research.refresh_days)).order_by(Thesis.id))}
-        per_theme, chosen = Counter(t.theme_id for t in recent.values()), 0
+        free = []
         for rank, c in enumerate((c for c in candidates if c.score is not None), 1):
             c.rank = rank
             if c.ticker in recent:
                 c.detail["forecast_made"] = recent[c.ticker].created_at.isoformat()
-            elif (c.score > 0 and chosen < settings.chains.candidates_per_day
-                    and per_theme[c.theme_id] < settings.chains.candidates_per_theme):
-                c.selected = True
-                chosen += 1
-                per_theme[c.theme_id] += 1
+            elif c.score > 0:
+                free.append(c)
+        for c in _pick(free, Counter((t.theme_id, t.stance) for t in recent.values()), settings):
+            c.selected = True
         session.add_all(candidates)
     return candidates
+
+
+def _pick(ranked: Sequence[Candidate], views: Counter, settings: Settings) -> list[Candidate]:
+    """Share out the day's research. Nothing can be sold short, so most places go to companies that
+    should gain, and unused ones stay empty. Each step away from the theme lowers the score, so the
+    best gainers two or more steps out, which fewer people have noticed, get places of their own.
+
+    Companies on one side of a theme mostly win or lose together, so only a few of each are picked.
+    `views` counts those with a recent forecast, by theme and side. "No view" is no bet, so it takes no place.
+    """
+    rules, picked = settings.chains, []
+
+    def take(options: list[Candidate], places: int) -> None:
+        for c in options:
+            if places <= 0:
+                return
+            if c not in picked and views[c.theme_id, c.direction] < rules.candidates_per_theme:
+                picked.append(c)
+                views[c.theme_id, c.direction] += 1
+                places -= 1
+
+    gainers = [c for c in ranked if c.direction == "bullish"]
+    room = max(1, rules.candidates_per_day - rules.bearish_per_day)
+    take([c for c in gainers if c.detail["hop"] >= 2], min(room, rules.indirect_per_day))
+    take(gainers, room - len(picked))
+    take([c for c in ranked if c.direction == "bearish"], min(rules.bearish_per_day, rules.candidates_per_day - len(picked)))
+    return picked
 
 
 def _path_confidence(link: ChainLink, links: dict[int, ChainLink]) -> float:
@@ -284,7 +320,7 @@ def _candidate(link: ChainLink, sure: float, first_seen: datetime, measured: dic
         # Only a move in the expected direction uses up the idea.
         moved = max(0.0, move if link.direction == "bullish" else -move) / usual
         exposure = UNKNOWN_EXPOSURE if link.revenue_exposure_pct is None else (
-            UNKNOWN_EXPOSURE + (1 - UNKNOWN_EXPOSURE) * min(1, link.revenue_exposure_pct / FULL_EXPOSURE_PCT))
+            NO_EXPOSURE + (1 - NO_EXPOSURE) * min(1, link.revenue_exposure_pct / FULL_EXPOSURE_PCT))
         # 1 if the largest allowed position is within the allowed share of a day's trading.
         largest = settings.account.paper_equity_usd * (
             limits.small_risky_max_position_pct if risky else limits.max_position_pct) / 100

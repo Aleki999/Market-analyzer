@@ -10,6 +10,8 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from .agents import BadReply, BudgetExceeded, Client, run_agent
+from .budget import NEW_YORK
+from .calendar import horizon_end
 from .companies import TIES, known_ties, passages
 from .config import Settings
 from .records import Thesis as ThesisRecord
@@ -19,6 +21,7 @@ from .tables import AgentRun, Candidate, ChainLink, Evidence, Observation, Signa
 
 STALE = timedelta(days=4)
 FUNDAMENTAL_DAYS = (20, 120)  # trading days
+HORIZONS = (1, 2, 3, 5, *range(10, 121, 10))  # those whose end date the author is given
 # What a forecast needs from a long report, besides customers and suppliers.
 HEALTH = (r"going concern|material weakness|at[- ]the[- ]market|substantial dilution|delist|covenant"
           r"|we expect (revenue|net sales|demand)|outlook|backlog|export (control|licen[cs]e)")
@@ -120,10 +123,26 @@ def dossier(session: Session, settings: Settings, candidate: Candidate, now: dat
         "signals": [{"name": s.name, "source": s.source, "value": s.value, "detail": s.detail} for s in signals],
         "accounts": accounts(session, ticker, now),
         "company_map": known_ties(session, [ticker], [path[-1].company], now, 40),
+        "latest_overview": latest_overview(session, now),
+        "horizon_ends": {days: horizon_end(settings, now, days).isoformat() for days in HORIZONS},
         "benchmarks": settings.benchmarks}
     cited = [c["evidence_id"] for part in (*reversed(path), theme) for c in part.claims]
     ids = dict.fromkeys([*reports(session, ticker, now), *cited, *about(session, settings, ticker, now)])
     return inputs, list(ids)[:settings.research.max_evidence]
+
+
+def latest_overview(session: Session, now: datetime) -> list[dict]:
+    """The facts in the latest macro overview. They can be newer than what the company's theme rests on."""
+    run = session.scalars(select(AgentRun).where(
+        AgentRun.agent == "macro_themes", AgentRun.status == "succeeded",
+        AgentRun.as_of <= now, AgentRun.as_of > now - STALE)
+        .order_by(AgentRun.as_of.desc(), AgentRun.id.desc()).limit(1)).first()
+    claims = [(area["area"], claim) for area in ((run and run.output) or {}).get("overview", [])
+              for claim in area["claims"]]
+    sources = {e.id: e for e in session.scalars(select(Evidence).where(
+        Evidence.id.in_({c["evidence_id"] for _, c in claims})))}
+    return [{"area": area, "fact": c["statement"], "url": sources[c["evidence_id"]].url,
+             "published_at": (at := sources[c["evidence_id"]].published_at) and at.isoformat()} for area, c in claims]
 
 
 def reports(session: Session, ticker: str, now: datetime) -> list[int]:
@@ -186,6 +205,25 @@ def report_excerpts(session: Session, ids: Sequence[int], products: Sequence[str
 # --- the two agents
 
 
+def review_again(sessions: sessionmaker[Session], settings: Settings, client: Client, ticker: str) -> ResearchJob:
+    """Judge a company's latest forecast afresh. The earlier verdict stays stored, and the new one counts."""
+    with sessions() as session:
+        thesis = session.scalars(select(Thesis).where(Thesis.ticker == ticker.upper())
+                                 .order_by(Thesis.id.desc()).limit(1)).first()
+        if thesis is None or thesis.stance == "no_view":
+            raise ResearchError(f"{ticker.upper()} has no bullish or bearish forecast to review")
+        session.expunge(thesis)
+    job = ResearchJob(done=[Forecast(thesis)])
+    try:
+        job.done[0].verdict = _review(sessions, settings, client, thesis, datetime.now(UTC), job)
+    except BudgetExceeded as e:
+        job.stopped_by, job.waiting = str(e), [thesis.ticker]
+    except BadReply as e:
+        job.cost_usd += e.cost_usd
+        job.failed.append(f"{thesis.ticker}: {e}")
+    return job
+
+
 def _write(sessions, settings: Settings, client, candidate: Candidate, now: datetime, live: bool,
            job: ResearchJob) -> Thesis | None:
     with sessions() as session:
@@ -237,9 +275,12 @@ def _review(sessions, settings: Settings, client, thesis: Thesis, now: datetime,
         inputs, ids = dict(run.inputs), list(run.input_evidence_ids)
         excerpts = report_excerpts(session, ids, [k["product"] for k in inputs["chain"]],
                                    settings.research.filing_chars)
-    inputs = {k: v for k, v in inputs.items() if k not in ("research_notes", "benchmarks")}
+        inputs.setdefault("latest_overview", latest_overview(session, thesis.created_at))  # for older forecasts
+    inputs = {k: v for k, v in inputs.items() if k not in ("research_notes", "benchmarks", "horizon_ends")}
     inputs["thesis"] = {k: getattr(thesis, k) for k in (
         "ticker", "stance", "trade_type", "benchmark", "horizon_days", "summary", "catalysts", "invalidation")}
+    inputs["thesis"]["made_on"] = thesis.created_at.astimezone(NEW_YORK).date().isoformat()
+    inputs["thesis"]["horizon_ends_on"] = horizon_end(settings, thesis.created_at, thesis.horizon_days).isoformat()
     inputs["thesis"]["claims"] = [{"number": n, **c} for n, c in enumerate(thesis.claims, 1)]
 
     def check(verdict: VerdictRecord) -> None:

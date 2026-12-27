@@ -35,9 +35,14 @@ def company_key(name: str) -> str:
 class TickerCheck:
     """Accepts a ticker only if it is listed and its registered name resembles the company's."""
 
-    def __init__(self, session: Session):
+    def __init__(self, session: Session, known_as: dict[str, list[str]] | None = None):
         self.names = dict(session.execute(select(Asset.symbol, Asset.name)).all())
+        self.known_as = {symbol: {company_key(n) for n in names} for symbol, names in (known_as or {}).items()}
         self.rejected: list[str] = []
+        self._symbols: dict[str, list[str]] = {}
+        for symbol, name in self.names.items():
+            if name:
+                self._symbols.setdefault(company_key(name), []).append(symbol)
 
     def __call__(self, ticker: str | None, company: str) -> str | None:
         if not ticker:
@@ -45,10 +50,19 @@ class TickerCheck:
         symbol = ticker.upper().lstrip("$").replace("-", ".")
         name = self.names.get(symbol)
         if symbol in self.names and (
-                name is None or fuzz.token_set_ratio(company_key(company), company_key(name)) >= 60):
+                name is None or company_key(company) in self.known_as.get(symbol, ()) or fuzz.token_set_ratio(company_key(company), company_key(name)) >= 60):
             return symbol
         self.rejected.append(f"{ticker[:12]} for {company}" + (f" (it belongs to {name})" if name else " (not listed)"))
         return None
+
+
+    def find(self, company: str) -> str | None:
+        """The ticker of a company given without one: only on an exact name that a single stock has."""
+        key = company_key(company)
+        if found := [s for s, names in self.known_as.items() if key in names and s in self.names]:
+            return found[0]
+        found = self._symbols.get(key, [])
+        return found[0] if len(found) == 1 else None
 
 
 def states(number: float, quotes: Iterable[str]) -> bool:

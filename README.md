@@ -123,7 +123,7 @@ It also runs on market holidays, which costs one run and does no harm.
 uv run desk chain                # trace new or changed themes, emerging ones first, at most 2 a run
 uv run desk collect sec_facts    # share counts and accounts of the companies it found
 uv run desk collect massive_shares  # share counts, also of foreign companies
-uv run desk candidates           # rank them with plain code and mark the best 4
+uv run desk candidates           # rank them with plain code and mark up to 4
 uv run desk collect sec_annual   # their latest annual reports
 uv run desk map-companies        # read who their customers and suppliers are
 ```
@@ -137,11 +137,15 @@ The company map (`company_relations`) grows with every chain and annual report. 
 | Part | Meaning |
 |---|---|
 | confidence | How sure the agent was of each link, multiplied along the chain |
-| exposure | 1 if at least half of revenue depends on the product, 0.25 if none does or no source says |
+| exposure | 1 if at least half of revenue depends on the product, 0.1 if none does, 0.4 if no source says |
 | room | 1 if the stock has not moved in the expected direction in 5 days, 0.5 after its usual 5-day move, less after more |
 | liquidity | 1 if the largest allowed position is within 1% of a day's trading |
 
 These weights are a starting point, not a tested formula. A stock below $5, or worth under $300 million or an unknown amount, is labelled `small_risky` and never dropped for it. A stock without recent prices is listed but not ranked.
+
+The marked companies are not simply the first four. The system can't sell short, so at most one place a day goes to a company expected to lose, and a place that no gainer fills stays empty. Every step away from the theme lowers a score, so one place is kept for the best gainer two or more steps out. That is where the ideas are that fewer people have noticed. Change the split under `chains` in `config/settings.yaml`.
+
+A company that the news calls by another name than its registered one goes under `known_as` in the same file, or it loses its ticker.
 
 **Check it on chains you know.** Write five of them in a file such as `labels/chains.yaml`. The agent sees the theme but never the companies you expect.
 
@@ -162,7 +166,11 @@ uv run desk research             # after `desk candidates`
 
 For each selected company, one agent searches the web and a second writes a forecast: whether the stock beats or lags a benchmark fund within a number of trading days, and how likely that is. A third, the skeptic, sees the same evidence but not that probability. It tests the case and gives its own. Both numbers are stored, and forecasts can't be edited or deleted. "No view" is a normal answer.
 
-At most 2 companies of one theme are selected, because they mostly rise and fall together. A company with a forecast from the past 7 days is not researched again. If the daily spending cap stops a run, the next one finishes the open reviews first.
+Horizons count trading days. Code works out the end date and gives it to both agents, together with the facts of the latest macro overview, so that a newer fact can correct an older page.
+
+At most 2 companies on one side of a theme are selected, because they mostly rise and fall together. "No view" doesn't count toward that. A company with a forecast from the past 7 days is not researched again. If the daily spending cap stops a run, the next one finishes the open reviews first.
+
+If a review rests on a mistake, `uv run desk research --review CRWV` has the skeptic judge that company's latest forecast again. The first review stays stored and the latest one counts. Use it for errors, not to get a kinder answer.
 
 A forecast is not a trade. Nothing is bought or sold in this step.
 
@@ -221,6 +229,6 @@ This applies to the API only. Runs on the plan cost $0 here.
 
 Before each call, the runner reserves the most that call could cost. If that would pass the daily cap, the call is refused. When the reply arrives, the reserve is replaced by the real cost. A lost connection keeps its reserve, because the call may still have been billed. The day starts at midnight in New York.
 
-An agent that searches the web reads everything it has found again before each new search, so its cost is harder to predict. `desk macro` reserves about $5 before searching. That is a cautious estimate, not a strict limit, because a long PDF can exceed the page size. If the day has less than that left, the run is refused. Each theme in `desk chain` reserves about $3 in the same way, and themes that do not fit wait for the next run.
+An agent that searches the web reads everything it has found again before each new search, so its cost is harder to predict. `desk macro` reserves about $5 before searching. That is a cautious estimate, not a strict limit, because a long PDF can exceed the page size. If the day has less than that left, the run is refused. Each theme in `desk chain` reserves about $6 in the same way, and themes that do not fit wait for the next run.
 
 The cap relies on the prices in `config/settings.yaml`, so update them if Anthropic changes its prices. Set a spending limit in the Claude Console as well.

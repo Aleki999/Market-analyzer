@@ -12,6 +12,8 @@ At each link ask:
 - Who loses spending because money moves here?
 - Which companies have already changed behavior, for example by restarting a product line, raising prices or hiring?
 
+The system can buy shares but not sell them short. So once the main losers are clear, spend most of your searches on who gains: who is paid instead, who repairs, replaces or protects, and who sells the substitute. Follow at least one such branch past the obvious names to a listed company. Do not stretch a weak link to turn it into a gain.
+
 You receive the theme, evidence, the links found last time, and known business ties from our company map. Start from these. Use the few searches and pages you have on the links that matter most and are least certain. Prefer annual reports, company announcements, regulators and trade publications. For the makers you name, look for the share of revenue that the product brings in.
 
 The write-up can only use facts found word for word in the supplied evidence or in pages you opened, not in search results. Knowing something is not enough: find a source that says it.

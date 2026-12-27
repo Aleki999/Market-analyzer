@@ -13,7 +13,7 @@ from tradingdesk.paper import PaperError, cash, only_one, positions, pull_kill_s
 from tradingdesk.tables import (
     AccountDay, Bar, CollectorRun, Fill, Halt, Observation, Order, Proposal, RiskDecision, Thesis, Verdict,
 )
-from tradingdesk.trading import TradeError, trade
+from tradingdesk.trading import TradeError, trade, usable_forecasts
 
 DAY = date(2026, 12, 17)  # the first day orders are for, a Thursday
 LAST = 50 * 1.01  # the close before it
@@ -360,3 +360,15 @@ def test_the_kill_switch_cancels_open_buys(desk, settings):
     bar(desk, DAY, 50)
     settle(desk, settings, morning(DAY))
     assert rows(desk, Fill) == []
+
+
+def test_only_the_latest_review_of_a_forecast_counts(desk, settings):
+    first = forecast(desk, verdict="pass")
+    with desk.begin() as s:
+        s.add(Verdict(run_id=1, thesis_id=first, verdict="reject", adjusted_probability=0.4, reasons=[],
+                      failed_claims=[], created_at=T0))
+    with desk() as s:
+        assert usable_forecasts(s, settings, T0, set()) == []
+        (_, review), = usable_forecasts(s, settings, T0, {"COIL"})
+        assert review.verdict == "reject"
+        assert usable_forecasts(s, settings, T0 - timedelta(minutes=1), set())[0][1].verdict == "pass"

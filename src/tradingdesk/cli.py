@@ -17,6 +17,7 @@ from sqlalchemy.orm import sessionmaker
 from .agents import AgentError, Client, run_agent
 from .alerts import alert_on_changes, send_alert
 from .budget import spent_today_usd
+from .calendar import horizon_end
 from .chains import ChainError, check_chain, map_chains, rank_candidates
 from .collectors import COLLECTORS
 from .collectors.base import AlreadyRunning, run_collector
@@ -28,7 +29,7 @@ from .macro import MacroError, macro, outlets
 from .paper import PaperError, only_one, open_halts, positions, pull_kill_switch, reset_kill_switch, settle
 from .plan import PlanClaude, PlanUnavailable
 from .records import SmokeReport
-from .research import ResearchError, research
+from .research import ResearchError, research, review_again
 from .signals import SignalError, compute
 from .tables import AccountDay, AgentRun, Evidence, Order
 from .trading import TradeError, trade
@@ -326,7 +327,7 @@ def run_candidates(as_of: AsOf = None):
         typer.echo(f"{mark} {c.rank or '-':>3} {c.ticker:6} {c.direction:8} score {number(c.score, '.3f'):>5}  "
                    f"${number(d['close'], '.2f')}  value ${number(d['market_value'], ',.0f')}  "
                    f"trades ${number(d['dollar_volume'], ',.0f')} a day  "
-                   f"since theme {number(d.get('since_theme'), '+.1%')}"
+                   f"since theme {number(d.get('since_theme'), '+.1%')}  {d['hop']} out"
                    + (f"  small_risky: {', '.join(d['small_risky_because'])}" if c.small_risky else "")
                    + (f"  not ranked: {d['missing']}" if "missing" in d else "")
                    + (f"  has a forecast from {d['forecast_made'][:10]}" if "forecast_made" in d else "")
@@ -334,11 +335,15 @@ def run_candidates(as_of: AsOf = None):
 
 
 @app.command("research")
-def run_research(as_of: AsOf = None):
+def run_research(as_of: AsOf = None, review: Annotated[str | None, typer.Option(
+        help="only review this company's latest forecast again, such as CRWV")] = None):
     """Write a forecast for each selected candidate and have a second agent argue against it."""
+    if review and as_of:
+        raise typer.BadParameter("--review works on the present, so it can't be used with --as-of")
     settings, sessions, client = load_settings(), open_database(), open_claude()
     try:
-        job = research(sessions, settings, client, as_of=parse_as_of(as_of) if as_of else None)
+        job = (review_again(sessions, settings, client, review) if review else
+               research(sessions, settings, client, as_of=parse_as_of(as_of) if as_of else None))
     except (AgentError, ResearchError) as e:
         typer.echo(str(e), err=True)
         raise typer.Exit(1) from e
@@ -355,7 +360,7 @@ def run_research(as_of: AsOf = None):
             continue
         beats = "beats" if t.stance == "bullish" else "lags"
         typer.echo(f"\n{t.ticker}: {t.stance}, {t.trade_type}, {t.probability:.0%} that it {beats} {t.benchmark} "
-                   f"over {t.horizon_days} trading days\n  {t.summary}\n"
+                   f"over {t.horizon_days} trading days, to {horizon_end(settings, t.created_at, t.horizon_days)}\n  {t.summary}\n"
                    f"  Catalysts: {'; '.join(t.catalysts) or 'none named'}\n  Against: {t.counterargument}\n"
                    f"  Wrong if: {t.invalidation}\n  Crowding: {t.crowding_risk}")
         show(t.claims)

@@ -31,11 +31,18 @@ class Written[T: BaseModel]:
     cost_usd: Decimal
 
 
+def _published(page: WebPage, moment: datetime) -> datetime | None:
+    """A date in the future is a mistake on the page, so it counts as unknown."""
+    at = datetime.fromisoformat(page.published) if page.published else None
+    return at if at and at <= moment else None
+
+
 def save_pages(sessions: sessionmaker[Session], pages: Sequence[WebPage], moment: datetime) -> list[int]:
     with sessions.begin() as session:
         return [add_evidence(session, source="web", kind="web", external_id=p.url, url=p.url,
                              author=urlsplit(p.url).hostname, title=p.title.replace("\x00", ""),
-                             text=p.text.replace("\x00", ""), first_seen_at=moment)[0] for p in pages]
+                             text=p.text.replace("\x00", ""), published_at=_published(p, moment),
+                             first_seen_at=moment)[0] for p in pages]
 
 
 def unused_research(sessions: sessionmaker[Session], researcher: str, writer: str, inputs: dict,

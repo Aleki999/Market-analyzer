@@ -7,7 +7,7 @@ from sqlalchemy import select
 from test_chains import claim, link, ranked, rows, shown, trade, wobble, world  # noqa: F401
 
 from tradingdesk.evidence import add_evidence
-from tradingdesk.research import ResearchError, research
+from tradingdesk.research import ResearchError, research, review_again
 from tradingdesk.tables import AgentRun, Observation, Thesis, Triage, Verdict
 
 
@@ -146,3 +146,37 @@ def test_the_dossier_holds_accounts_and_reports_known_then(picked, settings):
     assert "going concern" in text and len(text) < 2000
     with picked() as s:
         assert set(s.scalars(select(AgentRun).where(AgentRun.agent == "skeptic")).one().input_evidence_ids) == {filing, 1}
+
+
+def test_both_agents_are_given_the_end_date_in_trading_days(picked, settings):
+    client = Claude()
+    research(picked, settings, client, as_of=T0)
+    author, skeptic = shown(client, 0)["inputs"], shown(client, 1)["inputs"]
+    # Day 1 is 17 December 2026, since T0 is before the opening. Four holidays follow.
+    assert author["horizon_ends"]["1"] == "2026-12-17" and author["horizon_ends"]["60"] == "2027-03-16"
+    assert skeptic["thesis"]["horizon_ends_on"] == "2027-03-16" and "horizon_ends" not in skeptic
+
+
+def test_newer_macro_facts_reach_both_agents(picked, settings):
+    with picked.begin() as s:
+        new, _ = add_evidence(s, source="web", kind="web", title="Truce", text="extended to July", url="https://a.example/",
+                              published_at=T0 - timedelta(days=1), first_seen_at=T0)
+        s.add(AgentRun(agent="macro_themes", prompt_version="x", model="m", as_of=T0, inputs={}, input_evidence_ids=[],
+                       cost_usd=0, status="succeeded", output={"overview": [{"area": "central_banks", "claims": [
+                           {"statement": "The truce now runs to July.", "evidence_id": new, "quote": "extended to July"}]}]}))
+    client = Claude()
+    research(picked, settings, client, as_of=T0)
+    for seen in (shown(client, 0), shown(client, 1)):
+        fact, = seen["inputs"]["latest_overview"]
+        assert fact["fact"] == "The truce now runs to July." and fact["published_at"].startswith("2026-12-16")
+
+
+def test_a_forecast_can_be_reviewed_again(picked, settings):
+    client = Claude()
+    research(picked, settings, client, as_of=T0)
+    client.judged, client.roles = verdict(verdict="pass", adjusted_probability=0.6), []
+    job = review_again(picked, settings, client, "coil")
+    assert client.roles == ["skeptic"] and job.done[0].verdict.verdict == "pass"
+    assert [v.verdict for v in rows(picked, Verdict)] == ["weaken", "pass"] and len(rows(picked, Thesis)) == 1
+    with pytest.raises(ResearchError):
+        review_again(picked, settings, client, "SHTM")

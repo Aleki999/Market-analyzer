@@ -24,6 +24,12 @@ limits:
 watchlist: []               # tickers followed closely: company accounts and cashtags,
                             # on top of the companies that triage finds in the news
 
+# Everyday names that differ from the registered one, so that the company keeps its ticker.
+known_as:
+  GOOGL: [Google, Alphabet]
+  SPCX: [SpaceX]
+  META: [Facebook]
+
 schedules: {}               # New York times, filled in as each job is built
 
 # Topics are counted every day so that growth can be measured. Keep names stable.
@@ -100,7 +106,9 @@ macro:
 chains:
   themes_per_day: 2         # new or changed themes traced to companies, emerging ones first
   candidates_per_day: 4     # companies passed on for deeper research
-  candidates_per_theme: 2   # they mostly win or lose together, so more would be the same bet
+  bearish_per_day: 1        # of those, places for expected losers, which can't be traded. The rest is for gainers
+  indirect_per_day: 1       # places kept for the best gainer two or more steps from the theme
+  candidates_per_theme: 2   # on one side they mostly win or lose together, so more would be the same bet
   max_evidence: 40
   max_map_rows: 100         # known supplier and customer links shown to the agent
   filings_per_day: 5        # annual reports read for the company map, a few cents each
@@ -145,10 +153,10 @@ agents:
                    web: {searches: 6, pages: 8, page_tokens: 5000}}
   macro_themes: {model: claude-opus-5-6, effort: high, max_tokens: 20000}
   chain_research: {model: claude-opus-5-6, effort: medium, max_tokens: 12000,
-                   web: {searches: 4, pages: 6, page_tokens: 5000}}
+                   web: {searches: 6, pages: 10, page_tokens: 5000}}
   chain_links: {model: claude-opus-5-6, effort: high, max_tokens: 20000}
   company_research: {model: claude-opus-5-6, effort: medium, max_tokens: 10000,
-                     web: {searches: 3, pages: 4, page_tokens: 5000}}
+                     web: {searches: 4, pages: 6, page_tokens: 5000}}
   thesis: {model: claude-opus-5-6, effort: high, max_tokens: 14000}
   skeptic: {model: claude-opus-5-6, effort: high, max_tokens: 14000}
   portfolio_manager: {model: claude-opus-5-6, effort: high, max_tokens: 10000}

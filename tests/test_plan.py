@@ -4,6 +4,7 @@ import json
 import os
 import subprocess
 import sys
+from datetime import timedelta
 
 import httpx
 import pytest
@@ -218,7 +219,7 @@ def test_a_researcher_returns_the_exact_pages_it_was_shown(sessions, settings, p
     assert last(sessions).tokens["web_searches"] == 2
     call, = program.calls
     assert call["args"][call["args"].index("--tools") + 1] == "WebSearch" and "--json-schema" not in call["args"]
-    assert call["env"]["CLAUDE_CODE_MAX_WEB_SEARCHES_PER_SESSION"] == "3"
+    assert call["env"]["CLAUDE_CODE_MAX_WEB_SEARCHES_PER_SESSION"] == "4"
 
 
 def both(sessions, settings, client, **changes):
@@ -335,3 +336,19 @@ def test_the_page_reader_speaks_the_protocol(tmp_path):
     hello, tools, unknown = map(json.loads, done.stdout.splitlines())
     assert hello["result"]["protocolVersion"] == "2025-06-18"
     assert tools["result"]["tools"][0]["name"] == "read_page" and unknown["error"]
+
+
+@pytest.mark.parametrize("head, expected", [
+    ('<meta property="article:published_time" content="2026-12-23T10:00:00-05:00">', "2026-12-23T10:00:00-05:00"),
+    ('<script type="application/ld+json">{"datePublished": "2026-11-02"}</script>', "2026-11-02T00:00:00+00:00"),
+    ('<meta name="date" content="last week">', None), ("", None)])
+def test_a_page_keeps_the_date_it_gives_for_itself(head, expected):
+    page = reader(lambda r: httpx.Response(200, html=f"<html><head>{head}</head><body><p>{LONG}</p></body></html>"))("https://a.example/")
+    assert page["published"] == expected
+
+
+def test_a_page_dated_in_the_future_is_undated(sessions):
+    days = [T0 - timedelta(days=1), T0 + timedelta(days=1)]
+    ids = save_pages(sessions, [WebPage(f"https://a.example/{d.day}", "", f"text {d}", d.isoformat()) for d in days], T0)
+    with sessions() as s:
+        assert [s.get_one(Evidence, i).published_at for i in ids] == [days[0], None]

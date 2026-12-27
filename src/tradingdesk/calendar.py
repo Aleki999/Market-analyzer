@@ -34,3 +34,11 @@ def order_day(settings: Settings, now: datetime) -> date:
     if is_trading_day(settings, local.date()) and local.time() < OPENS:
         return local.date()
     return next_trading_day(settings, local.date())
+
+
+def horizon_end(settings: Settings, made: datetime, days: int) -> date:
+    """The last of `days` trading days, counted from the first opening after the forecast was made."""
+    day = order_day(settings, made)
+    for _ in range(days - 1):
+        day = next_trading_day(settings, day)
+    return day

@@ -104,6 +104,8 @@ class MacroConfig(Strict):
 class ChainConfig(Strict):
     themes_per_day: int = Field(gt=0)
     candidates_per_day: int = Field(gt=0)
+    bearish_per_day: int = Field(ge=0)
+    indirect_per_day: int = Field(ge=0)
     candidates_per_theme: int = Field(gt=0)
     max_evidence: int = Field(gt=0, le=200)
     max_map_rows: int = Field(ge=0)
@@ -133,6 +135,7 @@ class Settings(Strict):
     budget: Budget
     limits: Limits
     watchlist: list[str]
+    known_as: dict[str, list[str]]
     schedules: dict[str, str]
     topics: dict[str, Topic]
     collectors: dict[str, CollectorConfig]

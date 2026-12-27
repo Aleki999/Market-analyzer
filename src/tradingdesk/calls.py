@@ -19,6 +19,7 @@ class WebPage:
     url: str
     title: str
     text: str
+    published: str | None = None  # the ISO date that the page gives for itself
 
 
 @dataclass

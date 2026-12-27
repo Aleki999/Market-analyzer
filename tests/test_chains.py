@@ -1,4 +1,5 @@
 import json
+from collections import Counter
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
@@ -7,9 +8,10 @@ from conftest import T0, FakeClaude, reply
 from sqlalchemy import delete, select, update
 
 from tradingdesk.agents import AgentFailed
-from tradingdesk.chains import ChainError, check_chain, map_chains, rank_candidates, supported
+from tradingdesk.chains import ChainError, _pick, check_chain, map_chains, rank_candidates, supported
 from tradingdesk.collectors.base import new_york
 from tradingdesk.companies import TickerCheck, company_key, known_ties, passages, read_reports, states
+from tradingdesk.config import load_settings
 from tradingdesk.evidence import add_evidence
 from tradingdesk.records import ChainLink as LinkRecord
 from tradingdesk.tables import (
@@ -282,6 +284,7 @@ def ranked(sessions, settings, *links):
 
 
 def test_ranking_uses_confidence_exposure_room_and_liquidity(world, settings):
+    settings.chains.indirect_per_day = 0
     settings.chains.candidates_per_day = 1
     trade(world, "SPY", [100.0] * 60)
     trade(world, "COIL", wobble(50), shares=100_000_000)
@@ -289,7 +292,7 @@ def test_ranking_uses_confidence_exposure_room_and_liquidity(world, settings):
     found = ranked(world, settings, link("a", revenue_exposure_pct=62, claims=[claim("earns 62% of its revenue")]), STEEL)
     coil, steel = found["COIL"], found["SHTM"]
     assert (coil.rank, coil.selected, steel.rank, steel.selected) == (1, True, 2, False)
-    assert steel.score / coil.score == pytest.approx(0.5 * 0.25)  # half as sure, and unknown exposure
+    assert steel.score / coil.score == pytest.approx(0.5 * 0.4)  # half as sure, and unknown exposure
     assert not coil.small_risky and coil.detail["market_value"] == pytest.approx(5.05e9)
     assert coil.detail["weights"]["liquidity"] == 1
     assert rows(world, Candidate)[0].detail["since_theme"] == 0
@@ -301,9 +304,9 @@ def test_only_a_few_companies_of_one_theme_are_selected(world, settings):
     for ticker in ("COIL", "SHTM"):
         trade(world, ticker, wobble(50), shares=100_000_000)
     found = ranked(world, settings, link("a"), STEEL)
-    assert (found["COIL"].selected, found["SHTM"].selected) == (True, False)
+    assert (found["COIL"].selected, found["SHTM"].selected) == (False, True)  # the kept place goes first
     with world.begin() as s:
-        s.add(Thesis(run_id=1, theme_id=1, ticker="COIL", stance="no_view", trade_type="event", probability=0.5,
+        s.add(Thesis(run_id=1, theme_id=1, ticker="COIL", stance="bullish", trade_type="event", probability=0.5,
                      benchmark="SPY", horizon_days=5, catalysts=[], counterargument="", invalidation="",
                      crowding_risk="low", claims=[], created_at=T0))
     later = T0 + timedelta(minutes=1)
@@ -312,6 +315,55 @@ def test_only_a_few_companies_of_one_theme_are_selected(world, settings):
     settings.chains.candidates_per_theme = 2
     found = {c.ticker: c for c in rank_candidates(world, settings, later + timedelta(minutes=1))}
     assert (found["COIL"].selected, found["SHTM"].selected) == (False, True) and "forecast_made" in found["COIL"].detail
+
+
+def picks(*options, views=(), **rules):
+    """Tickers picked from (ticker, theme, direction, hop), best score first."""
+    settings = load_settings()
+    for name, value in rules.items():
+        setattr(settings.chains, name, value)
+    ranked = [Candidate(ticker=t, theme_id=theme, direction=side, detail={"hop": hop}) for t, theme, side, hop in options]
+    return [c.ticker for c in _pick(ranked, Counter(views), settings)]
+
+
+def test_research_goes_mostly_to_gainers_and_one_place_to_an_indirect_one():
+    losers = [(f"L{i}", i, "bearish", 1) for i in range(4)]
+    direct = [(f"D{i}", i, "bullish", 1) for i in range(4)]
+    # The far one has the lowest score of all, and still gets the place kept for it.
+    assert picks(*losers, *direct, ("FAR", 9, "bullish", 3)) == ["FAR", "D0", "D1", "L0"]
+    # Without enough gainers, places stay empty and don't go to losers.
+    assert picks(*losers, ("D", 1, "bullish", 1)) == ["D", "L0"]
+    assert picks(*losers, *direct, bearish_per_day=0, indirect_per_day=0) == ["D0", "D1", "D2", "D3"]
+    assert picks(*losers, *direct, candidates_per_day=1) == ["D0"]
+
+
+def test_one_side_of_a_theme_fills_up_but_no_view_takes_no_place():
+    same = [(f"S{i}", 1, "bullish", 1) for i in range(3)]
+    assert picks(*same, ("L", 1, "bearish", 1)) == ["S0", "S1", "L"]
+    assert picks(*same, views=[(1, "bullish")]) == ["S0"]
+    assert picks(*same, views=[(1, "no_view"), (1, "no_view")]) == ["S0", "S1"]
+
+
+def test_a_company_keeps_its_ticker_under_its_everyday_name(world, settings):
+    with world.begin() as s:
+        s.add_all([Asset(symbol="MILL", name="Consolidated Rolling Works Inc.", first_seen_at=T0),
+                   Asset(symbol="TWOA", name="Twinco Class A Common Stock", first_seen_at=T0),
+                   Asset(symbol="TWOB", name="Twinco Class B Common Stock", first_seen_at=T0)])
+    with world() as s:
+        check = TickerCheck(s, {"MILL": ["RollCo"], "GONE": ["Goneco"]})
+    assert check("MILL", "RollCo") == "MILL" and check("COIL", "RollCo") is None
+    assert check.find("RollCo") == "MILL" and check.find("Coilworks") == "COIL"
+    # Two share classes, an unlisted company and a merely similar name are left alone.
+    assert [check.find(n) for n in ("Twinco", "Goneco", "Coilworks Europe")] == [None] * 3
+
+
+def test_stored_links_get_the_ticker_that_was_left_out(world, settings):
+    add_theme(world)
+    map_chains(world, settings, FakeClaude(report(link("a", company="RollCo", ticker=None))), as_of=T0)
+    assert rows(world, ChainLink)[0].ticker is None
+    settings.known_as = {"COIL": ["RollCo"]}
+    map_chains(world, settings, FakeClaude(report()), as_of=T0 + timedelta(minutes=1))
+    assert rows(world, ChainLink)[0].ticker == "COIL"
 
 
 def test_share_counts_prefer_massive_and_odd_ones_are_flagged(world, settings):

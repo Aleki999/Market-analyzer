@@ -85,8 +85,9 @@ def usable_forecasts(session: Session, settings: Settings, now: datetime, held: 
     """The latest forecast of each company, if it is recent: bullish ones that passed review, and any
     about a stock that is held."""
     latest = select(func.max(Thesis.id)).where(Thesis.created_at <= now).group_by(Thesis.ticker)
+    review = select(func.max(Verdict.id)).where(Verdict.created_at <= now).group_by(Verdict.thesis_id)
     found = session.execute(
-        select(Thesis, Verdict).outerjoin(Verdict, Verdict.thesis_id == Thesis.id).where(
+        select(Thesis, Verdict).outerjoin(Verdict, (Verdict.thesis_id == Thesis.id) & Verdict.id.in_(review)).where(
             Thesis.id.in_(latest), Thesis.created_at > now - timedelta(days=settings.research.refresh_days))
         .order_by(Thesis.id)).all()
     return [(t, v) for t, v in found

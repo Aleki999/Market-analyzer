@@ -9,9 +9,11 @@ import argparse
 import ipaddress
 import json
 import os
+import re
 import socket
 import sys
 from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
 
 import httpx
@@ -52,10 +54,26 @@ def _check_public(url: httpx.URL, resolve: Callable[[str, int], list[str]]) -> N
         raise PageError("that address is not public")
 
 
+def published(soup: BeautifulSoup) -> str | None:
+    """The date a page gives for itself, from the tags that news sites and publishers set."""
+    found = [tag.get("content") for name in ("article:published_time", "datePublished", "date", "parsely-pub-date")
+             for tag in soup.find_all("meta", attrs={"content": True})
+             if name in (tag.get("property"), tag.get("name"), tag.get("itemprop"))]
+    for script in soup.find_all("script", type="application/ld+json"):
+        found += re.findall(r'"datePublished"\s*:\s*"([^"]+)"', script.get_text())
+    for text in found:
+        try:
+            moment = datetime.fromisoformat(text.strip())
+        except ValueError:
+            continue
+        return (moment if moment.tzinfo else moment.replace(tzinfo=UTC)).isoformat()
+    return None
+
+
 def read_page(url: str, chars: int, *, sec_user_agent: str | None = None,
               transport: httpx.BaseTransport | None = None,
-              resolve: Callable[[str, int], list[str]] = addresses) -> dict[str, str]:
-    """The address, title and readable text of a page, cut to `chars`."""
+              resolve: Callable[[str, int], list[str]] = addresses) -> dict[str, str | None]:
+    """The address, title, date and readable text of a page, the text cut to `chars`."""
     try:
         target = httpx.URL(url)
         with httpx.Client(timeout=20, transport=transport) as client:
@@ -84,10 +102,11 @@ def read_page(url: str, chars: int, *, sec_user_agent: str | None = None,
                 raise PageError("too many redirects")
     except (httpx.HTTPError, httpx.InvalidURL, LookupError) as e:
         raise PageError(f"the page could not be opened ({type(e).__name__})") from e
-    title = ""
+    title, dated = "", None
     if kind != "text/plain":
         soup = BeautifulSoup(page, "lxml")
         title = soup.title.get_text(" ", strip=True) if soup.title else ""
+        dated = published(soup)
         for tag in soup(["nav", "header", "footer", "form", "noscript", "svg"]):  # menus would use up the space
             if tag.find("h1") is None:
                 tag.decompose()
@@ -95,13 +114,13 @@ def read_page(url: str, chars: int, *, sec_user_agent: str | None = None,
     text = page.replace("\x00", "").strip()[:chars]
     if len(text) < SHORTEST:
         raise PageError("the page has no readable text")
-    return {"url": str(target), "title": title.replace("\x00", "")[:500], "text": text}
+    return {"url": str(target), "title": title.replace("\x00", "")[:500], "text": text, "published": dated}
 
 
 class Reader:
     """Answers the protocol's messages. Allows `limit` pages, and as many failed attempts again."""
 
-    def __init__(self, saved: Path, limit: int, read: Callable[[str], dict[str, str]]):
+    def __init__(self, saved: Path, limit: int, read: Callable[[str], dict[str, str | None]]):
         self.saved, self.limit, self.read = saved, limit, read
         self.opened = self.tried = 0
 
@@ -113,7 +132,8 @@ class Reader:
         self.opened += 1
         with self.saved.open("a", encoding="utf-8") as f:
             f.write(json.dumps(page) + "\n")
-        return f"{page['title']}\n{page['url']}\n\n{page['text']}"
+        return (f"{page['title']}\n{page['url']}\nPublished: {page['published'] or 'the page does not say'}\n\n"
+                f"{page['text']}")
 
     def answer(self, message: dict) -> dict | None:
         method, params = message.get("method"), message.get("params") or {}
