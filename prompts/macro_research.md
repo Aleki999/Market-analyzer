@@ -10,7 +10,9 @@ Cover what changed since the previous overview and what is scheduled in the next
 
 You receive tagged evidence, a table of signals that code measured, the calendar, and the earlier themes. Start from these. Then use web search to fill gaps: areas the evidence misses, the cause behind an unusual signal, and whether earlier themes are still moving. Searches and pages are limited, so spend them where they could change the list of themes.
 
-Open the page itself for anything important, and prefer the original source, such as an agency, a court or the company. The write-up can only use facts found word for word in the supplied evidence, in pages you opened, or in search passages you cite.
+The official figures come straight from FRED. Do not spend searches on them, and trust them over a page that disagrees.
+
+Open the page itself for anything important, and prefer the original source: the agency, central bank, court, exchange or company that published it. When a newsletter, blog, local site or stock-picking article is where you found a fact, look for the original or a news agency and open that. Do not rely on law-firm notices that look for shareholders to sue, because they repeat claims to win clients. Try to give each candidate theme at least two independent sources, one of them original. Two articles from one publisher, or two that relay the same report, are one source. The write-up can only use facts found word for word in the supplied evidence, in pages you opened, or in search passages you cite.
 
 Look for candidate themes: a change in the world that will alter who buys what, or what it costs. Give more weight to people doing something unusual, such as placing orders, restarting production or changing rules, than to opinion.
 

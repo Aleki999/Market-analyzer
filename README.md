@@ -97,7 +97,7 @@ Use yes or no for `real_world_action`, 0 to 3 for `relevance`, and the choices i
 uv run desk macro      # needs triage and signals from the past 24 hours
 ```
 
-It runs two agents. The first searches the web and opens pages, starting from the most relevant tagged items, the signals, the calendar and the earlier themes. Each page it reads is saved as evidence. The second has no web access. It writes the overview and up to 8 themes, and every fact must quote the saved evidence word for word. Code drops any claim whose quote is not there, and any theme left without a claim.
+It runs two agents. The first searches the web and opens pages, starting from the most relevant tagged items, the signals, the calendar and the earlier themes. Each page it reads is saved as evidence. The second has no web access. It writes the overview and up to 8 themes, and every fact must quote the saved evidence word for word. Code drops any claim whose quote is not there, and any theme left without a claim. It also prints the latest FRED figures and names the sites behind each theme, with a mark if there is only one.
 
 A theme keeps its id from day to day, so its stage and wording can be followed in `theme_updates`. A theme that is not mentioned for 30 days starts afresh.
 
@@ -118,7 +118,7 @@ It also runs on market holidays, which costs one run and does no harm.
 ## Trace themes to companies
 
 ```sh
-uv run desk chain                # trace new or changed themes, at most 2 a day
+uv run desk chain                # trace new or changed themes, emerging ones first, at most 2 a run
 uv run desk collect sec_facts    # share counts and accounts of the companies it found
 uv run desk candidates           # rank them with plain code and mark the best 4
 uv run desk collect sec_annual   # their latest annual reports

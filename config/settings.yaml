@@ -76,9 +76,11 @@ triage:
   batch_size: 20
   text_chars: 1500          # how much of each item the model reads
   lookback_days: 3          # older items are left alone unless you ask with --days
-  # Routine Federal Register notices. Items whose title contains one of these never reach the model.
+  # Routine Federal Register notices, and law firms looking for shareholders to sue. Items whose title contains one of these never reach the model.
   skip_titles: [Agency Information Collection Activities, Paperwork Reduction Act, Marine Mammal,
-                Endangered Species, Fisheries of the, Fishery Management Council, Sunshine Act Meeting]
+                Endangered Species, Fisheries of the, Fishery Management Council, Sunshine Act Meeting,
+                Investor Notice, Investor Alert, Shareholder Alert, Lead Class Action, Lead Plaintiff,
+                Shareholders with Losses, Investors with Substantial Losses]
 
 signals:
   baseline_days: 30         # what today is compared with
@@ -95,7 +97,7 @@ macro:
   history_days: 30          # a theme not seen for this long starts afresh
 
 chains:
-  themes_per_day: 2         # new or changed themes traced to companies, most important first
+  themes_per_day: 2         # new or changed themes traced to companies, emerging ones first
   candidates_per_day: 4     # companies passed on for deeper research
   max_evidence: 40
   max_map_rows: 100         # known supplier and customer links shown to the agent

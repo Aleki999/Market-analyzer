@@ -25,6 +25,10 @@ UNKNOWN_EXPOSURE = 0.25  # the weight of a company whose exposure no source give
 FULL_EXPOSURE_PCT = 50   # the exposure from which the weight is 1
 
 
+# Which themes to trace first. An early one is worth more than one that prices already show.
+STAGE_ORDER = ("emerging", "building", "crowded", "fading")
+
+
 class ChainError(RuntimeError):
     pass
 
@@ -65,7 +69,7 @@ def last_chain(session: Session, theme_id: int, now: datetime) -> ThemeChain | N
 
 def map_chains(sessions: sessionmaker[Session], settings: Settings, client: anthropic.Anthropic, *,
                as_of: datetime | None = None) -> ChainJob:
-    """Trace the themes that are new or have changed stage. With as_of, replay without web search."""
+    """Trace the themes that are new or have changed stage, the earliest stage first. With as_of, replay without web search."""
     live, now = as_of is None, as_of or datetime.now(UTC)
     with sessions() as session:
         themes = live_themes(session, now)
@@ -78,6 +82,7 @@ def map_chains(sessions: sessionmaker[Session], settings: Settings, client: anth
                              "Replay in a separate database")
         due = [t for t in themes if (chain := last_chain(session, t.theme_id, now)) is None
                or chain.stage != t.stage]
+        due.sort(key=lambda t: (STAGE_ORDER.index(t.stage), t.rank))
         session.expunge_all()
     limit = settings.chains.themes_per_day
     job = ChainJob(waiting=[t.name for t in due[limit:]])

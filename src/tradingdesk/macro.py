@@ -4,6 +4,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
+from urllib.parse import urlsplit
 
 import anthropic
 from rapidfuzz import fuzz
@@ -17,13 +18,23 @@ from .evidence import normalize
 from .records import MacroReport
 from .records import Theme as ThemeRecord
 from .stages import research_and_write
-from .tables import CalendarEvent, Evidence, Signal, Theme, ThemeUpdate, Triage
+from .tables import CalendarEvent, Evidence, Observation, Signal, Theme, ThemeUpdate, Triage
 
 MAX_THEMES = 8
 SAME_NAME = 90
 FRESH = timedelta(hours=24)
 # Signal names worth showing, and how many of the highest of each.
 SHOWN = {"mention_z": 15, "acceleration": 10, "source_spread": 15, "lead_gap": 15, "volume_ratio": 10}
+# How to read the FRED series: a level in percent, or an index whose growth over a year matters.
+FIGURES = {
+    "DFF": ("Federal funds rate", "percent"), "DFEDTARU": ("Fed target, upper limit", "percent"),
+    "DGS2": ("2-year Treasury yield", "percent"), "DGS10": ("10-year Treasury yield", "percent"),
+    "T10Y2Y": ("10-year minus 2-year yield", "percentage points"),
+    "CPIAUCSL": ("Consumer prices", "index"), "CPILFESL": ("Core consumer prices", "index"),
+    "PCEPI": ("PCE prices", "index"), "PCEPILFE": ("Core PCE prices", "index"),
+    "PAYEMS": ("Payrolls", "thousands"), "UNRATE": ("Unemployment rate", "percent"),
+    "BAMLC0A0CM": ("Investment-grade spread", "percentage points"),
+    "BAMLH0A0HYM2": ("High-yield spread", "percentage points"), "DTWEXBGS": ("Broad dollar index", "index")}
 
 
 class MacroError(RuntimeError):
@@ -35,6 +46,7 @@ class MacroResult:
     report: MacroReport
     themes: list[tuple[int, bool, ThemeRecord]]  # id, whether it is new, and what was said
     calendar: list[dict]
+    figures: list[dict]
     dropped_claims: list[dict]
     unsupported_themes: list[str]
     pages: int
@@ -56,8 +68,9 @@ def macro(sessions: sessionmaker[Session], settings: Settings, client: anthropic
         since = min(now - FRESH, max(since or now - FRESH, now - timedelta(days=4)))
         ids = top_evidence(session, settings, since, now)
         calendar = coming_up(session, settings, now)
+        figures = official_figures(session, settings, now)
         inputs = {"previous_overview_covers_until": since.isoformat(), "signals": signal_table(session, now),
-                  "calendar": calendar,
+                  "calendar": calendar, "official_figures": figures,
                   "earlier_themes": [t | {"last_seen_at": t["last_seen_at"].isoformat()} for t in earlier]}
     if not ids:
         raise MacroError("no relevant tagged evidence in that period: run `desk collect` and `desk triage`")
@@ -73,7 +86,7 @@ def macro(sessions: sessionmaker[Session], settings: Settings, client: anthropic
     report.themes = [t for t in report.themes if t.claims]
     report.upcoming = [u for u in report.upcoming if u.claims]
     themes = save_themes(sessions, report.themes, known, reply.run_id, reply.moment)
-    return MacroResult(report, themes, calendar, reply.dropped_claims, unsupported, reply.pages,
+    return MacroResult(report, themes, calendar, figures, reply.dropped_claims, unsupported, reply.pages,
                        reply.cost_usd, live)
 
 
@@ -108,6 +121,36 @@ def signal_table(session: Session, now: datetime) -> dict:
         table[f"{name}_missing"] = session.scalar(select(func.count()).select_from(
             this.where(Signal.value.is_(None)).subquery()))
     return table
+
+
+def official_figures(session: Session, settings: Settings, now: datetime) -> list[dict]:
+    """The latest value of each FRED series as known at `now`, the one before, and a year's growth."""
+    figures = []
+    for series in settings.fred_series:
+        known = {day: float(value) for day, value in session.execute(
+            select(Observation.period_end, Observation.value).where(
+                Observation.source == "fred", Observation.series == series, Observation.first_seen_at <= now,
+                Observation.period_end > now.date() - timedelta(days=500))
+            .order_by(Observation.period_end, Observation.version))}  # the last revision wins
+        if not known:
+            continue
+        name, unit = FIGURES.get(series, (series, "as published"))
+        day, *before = sorted(known, reverse=True)
+        figure = {"series": series, "name": name, "unit": unit, "date": day.isoformat(), "value": known[day]}
+        if before:
+            figure["previous"] = known[before[0]]
+        year_ago = day - timedelta(days=365)
+        old = [d for d in before if timedelta(0) <= year_ago - d <= timedelta(days=7)
+               or (d.month, d.day, d.year) == (day.month, day.day, day.year - 1)]
+        if unit == "index" and old:
+            figure["percent_change_on_year"] = round(100 * (known[day] / known[old[0]] - 1), 1)
+        figures.append(figure)
+    return figures
+
+
+def outlets(evidence: Sequence[Evidence]) -> list[str]:
+    """Who published these items. Several articles from one site are one source."""
+    return sorted({(urlsplit(e.url or "").hostname or e.source).removeprefix("www.") for e in evidence})
 
 
 def coming_up(session: Session, settings: Settings, now: datetime) -> list[dict]:

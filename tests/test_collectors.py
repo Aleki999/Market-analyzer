@@ -594,6 +594,18 @@ def test_release_calendar_skips_daily_series_and_marks_moved_dates(sessions, set
         ("Consumer Price Index", soon, False), ("Consumer Price Index", later, True)]
 
 
+def test_a_daily_release_is_no_event_when_the_listed_year_ends_soon(sessions, settings, env, web):
+    settings.fred_series = ["DFEDTARU", "CPIAUCSL"]
+    web.add("series_id=DFEDTARU", {"releases": [{"id": 101, "name": "FOMC Press Release"}]})
+    web.add("series_id=CPIAUCSL", {"releases": [{"id": 20, "name": "Consumer Price Index"}]})
+    web.add("release_id=101", {"release_dates": [
+        {"release_id": 101, "date": str(NOW.date() + timedelta(days=d))} for d in range(4, -40, -1)]})
+    web.add("release_id=20", {"release_dates": [{"release_id": 20, "date": str(NOW.date() - timedelta(days=9))}]})
+    run = collect(sessions, settings, env, web, "fred_calendar")
+    assert rows(sessions, CalendarEvent) == []
+    assert "Consumer Price Index" in run.error and "FOMC" not in run.error
+
+
 def test_fomc_calendar_reads_the_decision_day(sessions, settings, env, web):
     year = NOW.year + 1
     meeting = ('<div class="fomc-meeting"><div class="fomc-meeting__month">{}</div>'

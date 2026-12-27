@@ -24,7 +24,7 @@ from .companies import read_reports
 from .config import ROOT, Env, load_settings
 from .evidence import add_evidence, withdraw_posts
 from .health import check_health, coverage, due, erase_old_posts
-from .macro import MacroError, macro
+from .macro import MacroError, macro, outlets
 from .records import SmokeReport
 from .signals import SignalError, compute
 from .tables import AgentRun, Evidence
@@ -219,12 +219,19 @@ def run_macro(as_of: AsOf = None):
     with sessions() as session:
         cited = {c.evidence_id for part in (result.report.overview, result.report.upcoming, result.report.themes)
                  for item in part for c in item.claims}
-        links = {e.id: e.url or e.source for e in session.scalars(select(Evidence).where(Evidence.id.in_(cited)))}
+        evidence = {e.id: e for e in session.scalars(select(Evidence).where(Evidence.id.in_(cited)))}
+        links = {i: e.url or e.source for i, e in evidence.items()}
+        behind = {t.name: outlets([evidence[c.evidence_id] for c in t.claims]) for t in result.report.themes}
 
     def show(claims, indent="  "):
         for c in claims:
             typer.echo(f'{indent}- {c.statement}\n{indent}  [{c.evidence_id}] "{c.quote}" {links[c.evidence_id]}')
 
+    typer.echo("OFFICIAL FIGURES (FRED)" + ("" if result.figures else ": none collected"))
+    for f in result.figures:
+        year = f", {f['percent_change_on_year']:+}% on the year" if "percent_change_on_year" in f else ""
+        typer.echo(f"  {f['name']}: {f['value']:g} {f['unit']} for {f['date']}"
+                   + (f", before that {f['previous']:g}" if "previous" in f else "") + year)
     for area in result.report.overview:
         typer.echo(f"\n{area.area.replace('_', ' ').upper()}" + ("" if area.claims else ": nothing sourced"))
         show(area.claims)
@@ -241,7 +248,8 @@ def run_macro(as_of: AsOf = None):
                    f"  {theme.summary}\n  Gains: {', '.join(theme.gains) or 'none named'}. "
                    f"Loses: {', '.join(theme.loses) or 'none named'}.\n"
                    f"  Expect: {'; '.join(theme.expected_signs)}\n  Disproof: {theme.disproof}\n"
-                   f"  Change: {theme.change}")
+                   f"  Change: {theme.change}\n  Sources: {', '.join(behind[theme.name])}"
+                   + (" (rests on one source)" if len(behind[theme.name]) == 1 else ""))
         show(theme.claims)
     for ended in result.report.ended:
         typer.echo(f"\nEnded #{ended.theme_id}: {ended.reason}")

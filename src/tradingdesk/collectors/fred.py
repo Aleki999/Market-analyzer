@@ -45,15 +45,25 @@ def fred_calendar(ctx: Context) -> None:
         page = http.json("https://api.stlouisfed.org/fred/series/release", params={
             **common, "series_id": series})
         releases |= {r["id"]: r["name"] for r in page["releases"]}
-    events = []
+    events, future, unlisted = [], False, []
     for release, name in releases.items():
         # Newest first, as future dates are few and the history can be long.
         page = http.json("https://api.stlouisfed.org/fred/release/dates", params={
             **common, "release_id": release, "include_release_dates_with_no_data": "true",
             "sort_order": "desc", "limit": 1000})
-        days = [d for d in (date.fromisoformat(r["date"]) for r in page["release_dates"]) if d >= today]
-        if sum(d < today + timedelta(days=28) for d in days) <= 6:  # daily figures are not events
-            events += [(day, name) for day in days]
-    if not events:
+        dates = {date.fromisoformat(r["date"]) for r in page["release_dates"]}
+        days = [d for d in dates if d >= today]
+        future |= bool(days)
+        # Daily figures are not events. Look back too, since next year's dates may not be listed yet.
+        month = timedelta(days=28)
+        if max(sum(today <= d < today + month for d in dates),
+               sum(today - month <= d < today for d in dates)) > 6:
+            continue
+        events += [(day, name) for day in days]
+        if not days:
+            unlisted.append(name)
+    if not future:
         raise SourceError("FRED lists no future release dates")
+    if unlisted:
+        ctx.warning = "no future dates yet for " + ", ".join(sorted(unlisted))
     ctx.save_calendar(events)

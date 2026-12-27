@@ -4,7 +4,7 @@ from decimal import Decimal
 
 import pytest
 from conftest import T0, FakeClaude, reply
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 
 from tradingdesk.agents import AgentFailed
 from tradingdesk.chains import ChainError, check_chain, map_chains, rank_candidates, supported
@@ -140,6 +140,12 @@ def test_themes_beyond_the_daily_number_or_budget_wait(world, settings):
         s.execute(update(ThemeUpdate).values(stage="building"))
     job = map_chains(world, settings, client, as_of=T0)
     assert job.done == [] and "daily cap" in job.stopped_by and len(job.waiting) == 2
+    settings.budget.daily_cap_usd = 8
+    with world.begin() as s:  # an earlier stage goes first, whatever its rank
+        s.execute(delete(ThemeChain))
+        s.scalar(select(ThemeUpdate).where(ThemeUpdate.rank == 1)).stage = "crowded"
+        s.scalar(select(ThemeUpdate).where(ThemeUpdate.rank == 2)).stage = "building"
+    assert map_chains(world, settings, client, as_of=T0).done[0].theme == "Second"
 
 
 def test_a_refused_theme_is_reported_and_tried_again(world, settings):
