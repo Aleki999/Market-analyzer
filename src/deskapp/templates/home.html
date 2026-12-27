@@ -12,8 +12,16 @@
 {% else %}
   <p class="label">Practice account</p>
   <h1>Practice trading hasn't started</h1>
-  <p class="under">The account opens with {{ opens_with|money(False) }} of simulated money the first time the trading step runs. Until then, this page shows the research.</p>
+  <p class="under">The account opens with {{ opens_with|money(False) }} of simulated money the first time the trading step runs.{% if not trades_on %} That step is off until you set <code>trade: true</code> under <code>daily</code> in <code>config/settings.yaml</code>.{% endif %}</p>
 {% endif %}
+  {% set d = daily %}
+  <p class="status {{ d.state }}"><a href="/research">
+  {%- if d.state == "working" %}Research is running{% if d.at %}, step {{ d.at }} of {{ d.steps|length }}{% endif %}
+  {%- elif d.state == "never" %}Run your first research
+  {%- elif d.state == "waiting" or d.state == "stopped" %}Research isn't finished yet
+  {%- elif d.state == "failed" %}The last research run didn't finish
+  {%- else %}Research finished {{ d.run.finished_at|ago }}{% endif %}{% if d.paused %}. Daily runs are paused{% endif -%}
+  </a></p>
 </section>
 
 <div class="split">

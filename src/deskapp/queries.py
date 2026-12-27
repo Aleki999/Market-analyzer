@@ -9,7 +9,7 @@ from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace as Item
 from urllib.parse import urlsplit
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, or_, select, text
 from sqlalchemy.orm import Session, aliased
 
 from tradingdesk.budget import NEW_YORK
@@ -17,12 +17,13 @@ from tradingdesk.calendar import horizon_end
 from tradingdesk.chains import last_chain, live_themes
 from tradingdesk.collectors.base import new_york
 from tradingdesk.config import Settings
+from tradingdesk.daily import STEPS, is_paused
 from tradingdesk.macro import coming_up, official_figures
 from tradingdesk.paper import day_loss, open_halts, positions
 from tradingdesk.signals import MARKET, crowding, shares_outstanding
 from tradingdesk.tables import (
-    AccountDay, AgentRun, Asset, Bar, ChainLink, CompanyRelation, Evidence, Fill, Observation, Order,
-    Proposal, RiskDecision, Theme, ThemeUpdate, Thesis, Triage, Verdict,
+    AccountDay, AgentRun, Asset, Bar, ChainLink, CompanyRelation, DailyRun, DailyStep, Evidence, Fill, Observation,
+    Order, Proposal, RiskDecision, Theme, ThemeUpdate, Thesis, Triage, Verdict,
 )
 
 AREAS = {"industry_trends": "Industries", "technology_and_events": "Technology and events",
@@ -448,7 +449,61 @@ def runs(session: Session, limit: int = 15) -> list[AgentRun]:
     return list(session.scalars(select(AgentRun).order_by(AgentRun.id.desc()).limit(limit)))
 
 
-def busy_since(session: Session) -> datetime | None:
-    """When an agent that is still at work started, if one is."""
-    return session.scalar(select(func.min(AgentRun.started_at)).where(
-        AgentRun.status == "running", AgentRun.started_at > datetime.now(UTC) - timedelta(minutes=30)))
+STEP_NAMES = {
+    "collect": "Collect news and data", "triage": "Sort the news", "signals": "Measure what is growing", "macro": "Find themes",
+    "chain": "Trace themes to companies", "company accounts": "Fetch company accounts", "share counts": "Count shares",
+    "candidates": "Choose companies to study", "annual reports": "Fetch annual reports",
+    "company map": "Map suppliers and customers", "research": "Write and review forecasts", "trade": "Place practice trades"}
+
+
+def daily(session: Session, now: datetime, *, starting: bool = False) -> Item:
+    """How far the research is. `starting` says that the app has just started it."""
+    run = session.scalars(select(DailyRun).order_by(DailyRun.id.desc()).limit(1)).first()
+    today = run is not None and run.day == now.astimezone(NEW_YORK).date()
+    working = starting or _daily_lock_held(session)
+    if working:
+        state = "working"
+    elif run is None:
+        state = "never"
+    elif run.finished_at is None:
+        # A run that says it is running while nothing holds the lock was cut off.
+        state = "waiting" if run.status == "waiting" and today else "stopped"
+    else:
+        state = "done" if run.status == "succeeded" else "failed"
+    latest = {t.step: t for t in session.scalars(
+        select(DailyStep).where(DailyStep.daily_run_id == run.id).order_by(DailyStep.id))} if run else {}
+    steps = []
+    for step in STEPS:
+        t = latest.get(step.name)
+        status = "to do" if t is None else "stopped" if t.status == "running" and not working else t.status
+        steps.append(Item(name=STEP_NAMES.get(step.name, step.name.capitalize()), status=status,
+                          minutes=round((t.finished_at - t.started_at).total_seconds() / 60) if t and t.finished_at else None,
+                          retry_at=t.retry_at if t else None, message=_last_line(t.output) if t else None))
+    at = next((n for n, step in enumerate(steps, 1) if step.status == "running"), None)
+    return Item(state=state, paused=is_paused(session), run=run, note=_note(run.note) if run else None, today=today, steps=steps, at=at,
+                finished=today and state in ("done", "failed"),
+                left=sum(step.status not in ("succeeded", "skipped") for step in steps),
+                retry_at=max((step.retry_at for step in steps if step.status == "waiting" and step.retry_at), default=None))
+
+
+def _note(note: str | None) -> str | None:
+    """A run's note, with the steps under the names that the app uses."""
+    if note and note.startswith("without "):
+        return "without: " + ", ".join(STEP_NAMES.get(name, name) for name in note.removeprefix("without ").split(", "))
+    for name, shown in STEP_NAMES.items():
+        if note and note.startswith((f"{name}: ", f"{name} failed ")):
+            return shown + note.removeprefix(name)
+    return note
+
+
+def _daily_lock_held(session: Session) -> bool:
+    """The daily run holds this lock while it works. Looking it up never takes it."""
+    return session.scalar(text(
+        "select exists(select 1 from pg_locks where locktype = 'advisory' and granted and objsubid = 1 "
+        "and database = (select oid from pg_database where datname = current_database()) "
+        "and (classid::bigint << 32 | objid::bigint) = hashtext('daily')::bigint)"))
+
+
+def _last_line(output: str) -> str | None:
+    lines = [line.strip() for line in output.splitlines() if line.strip()]
+    return lines[-1] if lines else None

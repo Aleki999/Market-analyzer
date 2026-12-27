@@ -50,3 +50,8 @@ Models: claude-haiku-5-5 for triage, claude-opus-5-6 for all other agents. Check
 - `risk.py` has no AI, network or database access. Keep it that way, and put every limit in the settings.
 - The paper account is worked out from `fills`. Never store a balance or position that the fills don't explain. `orders` with kind `entry` and a fill are the positions.
 - Add each new year to `market_holidays`, or trading stops with an error.
+- `src/deskapp` is the owner's app: Starlette, Jinja templates and plain CSS and JavaScript, with no build step. `queries.py` holds every read, and screens get a read-only session. Only `button` routes write, and they check that the press came from the app itself.
+- The app calls the pipeline's own functions for anything the pipeline also works out, such as positions or live themes, so the two can't disagree.
+- Write the app's texts in plain words for someone who doesn't know the pipeline. A new step in `STEPS` needs a name in `STEP_NAMES`, and a new collector one in `SOURCES`.
+- The app never shows the text of a social post.
+- `desk-app --demo` must work after every change to a table, since the app's tests use its sample data.

@@ -3,7 +3,53 @@
 {% block title %}Research{% endblock %}
 {% block main %}
 <h1>Research</h1>
-<p class="lede">Collects news through the day, then finds themes, traces companies, writes forecasts and proposes practice trades.</p>
+<p class="lede">Finds themes in the news, traces them to companies, then writes and reviews forecasts.</p>
+{% set d = daily %}
+{% set title = {
+  "never": "The research hasn't run yet", "working": "Working on it now", "waiting": "Paused before the end" if d.paused else "Waiting to try again",
+  "stopped": "Stopped before the end", "done": "Today's research is done" if d.today else "Last finished " ~ (d.run.finished_at|day if d.run else ""),
+  "failed": "Today's research didn't finish" if d.today else "The last run didn't finish"}[d.state] %}
+<section class="run" id="daily"{% if d.state == "working" %} data-live{% endif %}>
+  <div class="control">
+    <div aria-live="polite"><h2>{{ title }}</h2>
+    <p>
+    {%- if d.state == "working" %}{% if d.at %}Step {{ d.at }} of {{ d.steps|length }}. {% endif %}It can take more than an hour. You can close this page.
+    {%- elif d.state == "waiting" and not d.paused %}{{ d.note }}{% if d.retry_at and scheduled %}. It tries again {{ d.retry_at|ahead }}{% endif %}.
+    {%- elif d.state in ("waiting", "stopped") and d.today %}{{ d.left }} steps are left. It carries on where it stopped.
+    {%- elif d.state == "done" %}Finished {{ d.run.finished_at|ago }}{% if d.note %}, {{ d.note }}{% endif %}.
+    {%- elif d.state == "failed" and d.note %}{{ d.note }}
+    {%- else %}It uses your data sources and {{ "your Claude plan" if billing == "plan" else "the Claude API, up to $%.2f a day"|format(cap) }}.{% endif -%}
+    </p></div>
+    <div class="buttons">
+    {% if d.state == "working" %}
+      {% if mine or not d.paused %}<form method="post" action="/research/pause"><button>{{ "Stop" if mine else "Pause after this step" }}</button></form>{% endif %}
+    {% elif demo %}
+      <button disabled>Run now</button>
+    {% elif d.finished %}
+      <details class="again"><summary class="button">Run again</summary><p>Today already has a run. Another one uses {{ "your Claude plan" if billing == "plan" else "paid API calls" }} again.</p><form method="post" action="/research/run?again=yes"><button class="solid">Yes, run again</button></form></details>
+    {% else %}
+      <form method="post" action="/research/run"><button class="solid">{{ "Continue now" if d.today and d.state in ("waiting", "stopped") else "Run now" }}</button></form>
+    {% endif %}
+    </div>
+  </div>
+  {% if demo %}<p class="quiet">Running is off with sample data.</p>{% endif %}
+  {% if problem %}<p class="notice">The last start didn't work: {{ problem }}</p>{% endif %}
+  <div class="daily">
+    <p>
+    {%- if d.paused %}<b>Daily runs are paused.</b> News is still collected. Nothing is researched until you resume or run it yourself.
+    {%- elif scheduled %}<b>Runs every trading day</b> from {{ start.strftime("%-I:%M %p") }} New York time, when this computer is awake.
+    {%- elif scheduled is none %}<b>Daily runs</b> are set up outside the app on this computer. <code>uv run desk schedule on</code> shows how.
+    {%- else %}<b>Daily runs are off.</b> To turn them on, run <code>uv run desk schedule on</code>.{% endif -%}
+    </p>
+    {% if d.paused %}<form method="post" action="/research/resume"><button>Resume daily runs</button></form>
+    {% elif scheduled is not sameas false and d.state != "working" %}<form method="post" action="/research/pause"><button>Pause daily runs</button></form>{% endif %}
+  </div>
+  {% if d.run %}
+  <details class="progress"{% if d.state not in ("done", "never") %} open{% endif %}><summary>{{ "Steps" if d.today else "Steps on " ~ d.run.day|day }}</summary>
+  <ol class="steps">{% for step in d.steps %}
+  <li class="{{ step.status|replace(" ", "-") }}"><b>{{ step.name }}</b><span>{{ {"to do": "To do", "running": "Working", "succeeded": "Done", "failed": "Failed", "waiting": "Waiting", "skipped": "Skipped", "stopped": "Stopped"}[step.status] }}{% if step.status == "succeeded" and step.minutes %}, {{ step.minutes }} min{% endif %}{% if step.message and step.status in ("failed", "waiting", "skipped") %}<small>{{ step.message|truncate(200) }}</small>{% endif %}</span></li>{% endfor %}</ol></details>
+  {% endif %}
+</section>
 <section>
   {% set bad = health|selectattr("state", "equalto", "problem")|list %}
   <div class="head"><h2>Sources</h2><span class="quiet">{{ health|selectattr("state", "equalto", "ok")|list|length }} working{% if bad %}, {{ bad|length }} with a problem{% endif %}</span></div>
@@ -12,7 +58,7 @@
 </section>
 <section>
   <div class="head"><h2>Agents at work</h2><span class="quiet">{% if billing == "plan" %}Covered by your Claude plan{% else %}${{ "%.2f"|format(spent) }} of ${{ "%.2f"|format(cap) }} spent today{% endif %}</span></div>
-  {% if runs %}<div class="scroll"><table class="stack"><thead><tr><th>Agent</th><th>Started</th><th>Result</th></tr></thead><tbody>{% for r in runs %}<tr><td><b>{{ r.agent|replace("_", " ")|capitalize }}</b></td><td data-l="Started">{{ r.started_at|ago }}</td><td data-l="Result">{{ {"running": "Working", "succeeded": "Done", "failed": "Failed", "blocked": "Stopped by the spending cap"}[r.status] }}{% if r.error %}<small>{{ r.error|truncate(160) }}</small>{% endif %}</td></tr>{% endfor %}</tbody></table></div>
+  {% if runs %}<div class="scroll"><table class="stack"><thead><tr><th>Agent</th><th>Started</th><th>Result</th></tr></thead><tbody>{% for r in runs %}<tr><td><b>{{ AGENTS.get(r.agent, r.agent|replace("_", " ")|capitalize) }}</b></td><td data-l="Started">{{ r.started_at|ago }}</td><td data-l="Result">{{ {"running": "Working", "succeeded": "Done", "failed": "Failed", "blocked": "Stopped by the spending cap"}[r.status] }}{% if r.error %}<small>{{ r.error|truncate(160) }}</small>{% endif %}</td></tr>{% endfor %}</tbody></table></div>
   {% else %}<p class="empty">No agent has run yet.</p>{% endif %}
 </section>
 {% endblock %}

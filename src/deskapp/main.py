@@ -26,14 +26,17 @@ from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse, Re
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
+from tradingdesk import schedule
 from tradingdesk.budget import NEW_YORK, spent_today_usd
 from tradingdesk.config import Env, Settings, load_settings
+from tradingdesk.daily import set_paused
 from tradingdesk.health import check_health
 from tradingdesk.paper import only_one, pull_kill_switch, reset_kill_switch
 
 from . import queries as q
 from .charts import line_chart, spark
 from .demo import open_demo
+from .runner import Runner
 
 HERE = Path(__file__).parent
 log = logging.getLogger("deskapp")
@@ -43,7 +46,13 @@ SOURCES = {
     "massive_tickers": "List of stocks", "massive_shares": "Share counts", "massive_short_interest": "Short interest",
     "sec_filings": "Company filings", "sec_annual": "Annual reports", "sec_facts": "Company accounts",
     "fred": "Economic figures", "fred_calendar": "Economic calendar", "fomc_calendar": "Fed meeting dates",
-    "government": "Government releases", "gdelt": "World news counts", "bluesky": "Bluesky posts", "x": "X posts"}
+    "government": "Government releases", "gdelt": "World news counts", "bluesky": "Bluesky posts", "x": "X posts",
+    "world_news": "World headlines", "official_feeds": "Official announcements", "hacker_news": "Technology stories"}
+
+AGENTS = {"triage": "News sorter", "macro_research": "Theme researcher", "macro_themes": "Theme writer",
+          "chain_research": "Company chain researcher", "chain_links": "Company chain writer", "company_map": "Supplier and customer reader",
+          "company_research": "Company researcher", "thesis": "Forecast writer", "skeptic": "Forecast reviewer",
+          "portfolio_manager": "Portfolio manager"}
 
 
 # --- how values are written
@@ -98,6 +107,11 @@ def ago(value: datetime | None) -> str:
     return "yesterday" if minutes < 48 * 60 else day(value)
 
 
+def ahead(value: datetime) -> str:
+    minutes = round((value - datetime.now(UTC)).total_seconds() / 60)
+    return "in a few minutes" if minutes < 5 else f"in about {minutes} minutes" if minutes < 90 else f"in about {minutes / 60:.0f} hours"
+
+
 def plain(reason: str) -> str:
     """A reason stored by the risk limits, in the app's words."""
     return reason.replace("the skeptic", "the second opinion").removeprefix("kill switch: ")
@@ -110,9 +124,9 @@ def tone(value: float | None) -> str:
 def templates() -> Environment:
     env = Environment(loader=PackageLoader("deskapp"), autoescape=True, undefined=StrictUndefined,
                       trim_blocks=True, lstrip_blocks=True)
-    env.filters.update(money=money, signed_money=signed_money, percent=percent, compact=compact, day=day, ago=ago,
+    env.filters.update(money=money, signed_money=signed_money, percent=percent, compact=compact, day=day, ago=ago, ahead=ahead,
                        tone=tone, plain=plain, spark=spark)
-    env.globals.update(STAGES=STAGES, SOURCES=SOURCES, chart=line_chart)
+    env.globals.update(STAGES=STAGES, SOURCES=SOURCES, AGENTS=AGENTS, chart=line_chart)
     return env
 
 
@@ -122,11 +136,13 @@ def templates() -> Environment:
 class Desk:
     """The screens and buttons, on one database."""
 
-    def __init__(self, sessions: sessionmaker[Session], settings: Settings, env: Env, *, demo: bool = False):
+    def __init__(self, sessions: sessionmaker[Session], settings: Settings, env: Env, *, demo: bool = False,
+                 runner: Runner | None = None):
         # Screens read in transactions that Postgres itself keeps from writing.
         self.write = sessions
         self.read = sessionmaker(sessions.kw["bind"].execution_options(postgresql_readonly=True))
         self.settings, self.env, self.demo = settings, env, demo
+        self.runner = runner or Runner()
         self.templates = templates()
 
     def page(self, name: str, request: Request, status: int = 200, **values) -> Response:
@@ -139,7 +155,8 @@ class Desk:
         return self.page("home.html", request, account=q.account(s, now), halts=q.halts(s),
                          opens_with=self.settings.account.paper_equity_usd, overview=q.overview(s, now),
                          themes=q.themes(s, now), calendar=q.calendar(s, self.settings, now),
-                         figures=q.figures(s, self.settings, now), forecasts=q.forecasts(s, now, limit=4))
+                         figures=q.figures(s, self.settings, now), forecasts=q.forecasts(s, now, limit=4),
+                         daily=q.daily(s, now, starting=self.runner.working()), trades_on=self.settings.daily.trade)
 
     def themes(self, request: Request, s: Session, now: datetime) -> Response:
         return self.page("themes.html", request, themes=q.themes(s, now))
@@ -179,7 +196,9 @@ class Desk:
 
     def research(self, request: Request, s: Session, now: datetime) -> Response:
         return self.page("research.html", request, health=check_health(self.read, self.settings, self.env), runs=q.runs(s),
-                         busy=q.busy_since(s), spent=spent_today_usd(s), cap=self.settings.budget.daily_cap_usd,
+                         daily=q.daily(s, now, starting=self.runner.working()), mine=self.runner.working(),
+                         problem=self.runner.problem(), scheduled=schedule.is_on() if schedule.on_mac() else None,
+                         start=self.settings.daily.start, spent=spent_today_usd(s), cap=self.settings.budget.daily_cap_usd,
                          billing=self.env.claude_billing)
 
     def search(self, request: Request, s: Session, now: datetime) -> Response:
@@ -192,6 +211,25 @@ class Desk:
         return self.page("search.html", request, words=words, results=results)
 
     # Buttons
+
+    def run_research(self, request: Request) -> Response:
+        if self.demo:
+            raise HTTPException(409, "Sample data can't be researched. Start the app without --demo to run the real research.")
+        with self.read() as s:
+            daily = q.daily(s, datetime.now(UTC), starting=self.runner.working())
+        # A second run on one day uses the plan again, so the page asks first. This catches a page left open.
+        if daily.state != "working" and (not daily.finished or request.query_params.get("again") == "yes"):
+            self.runner.start()
+        return RedirectResponse("/research", 303)
+
+    def pause_research(self, request: Request) -> Response:
+        set_paused(self.write, True)  # first, so that the background job doesn't carry on with a run stopped here
+        self.runner.stop()
+        return RedirectResponse("/research", 303)
+
+    def resume_research(self, request: Request) -> Response:
+        set_paused(self.write, False)
+        return RedirectResponse("/research", 303)
 
     def pause_trading(self, request: Request) -> Response:
         with self.write.begin() as s:
@@ -225,6 +263,8 @@ class Desk:
                 screen("/portfolio", self.portfolio), screen("/markets", self.markets),
                 screen("/company/{ticker}", self.company), screen("/news", self.news), screen("/research", self.research),
                 screen("/search", self.search), screen("/search.json", self.search),
+                button("/research/run", self.run_research), button("/research/pause", self.pause_research),
+                button("/research/resume", self.resume_research),
                 button("/trading/pause", self.pause_trading), button("/trading/resume", self.resume_trading),
                 Mount("/static", StaticFiles(directory=HERE / "static"), name="static")],
             # Other websites open in the same browser must not reach the app under a name of their own.

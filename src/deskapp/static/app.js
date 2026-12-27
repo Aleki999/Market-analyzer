@@ -54,4 +54,17 @@
     if (e.key === "Escape") list.hidden = true;
     if (e.key === "/" && !e.target.closest("input, textarea")) { e.preventDefault(); input.focus(); }
   });
+
+  // While the research works, its part of the page is read again every few seconds.
+  const follow = () => setTimeout(async () => {
+    const old = document.querySelector("[data-live]");
+    if (!old) return;
+    try {
+      const reply = await fetch(location.href);
+      const fresh = reply.ok && new DOMParser().parseFromString(await reply.text(), "text/html").getElementById(old.id);
+      if (fresh && !old.contains(document.activeElement) && fresh.innerHTML !== old.innerHTML) old.replaceWith(fresh);
+    } catch { /* the app was closed. Keep the page and try again */ }
+    follow();
+  }, 5000);
+  follow();
 }

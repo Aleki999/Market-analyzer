@@ -41,6 +41,16 @@ One job collects data every few minutes. The other does the research once a day 
 
 On Linux, `desk schedule on` prints the two lines to add with `crontab -e`.
 
+## Open the app
+
+```sh
+uv run desk init-db           # after an update
+uv run desk-app               # opens http://127.0.0.1:8321 in your browser
+uv run desk-app --demo        # the same with invented sample data, in a separate database
+```
+
+The app shows the daily overview, themes and their company chains, forecasts with their evidence, the simulated portfolio, markets, company pages and news. It has buttons to run, stop or pause the research and to pause simulated trading. It answers only on this computer, reads the database without being able to change it, and writes only when you press a button. A run started there goes on when you close the app. Stop the app with Ctrl+C.
+
 ## Collect data
 
 | Collector | What it saves | What you need in `.env` |

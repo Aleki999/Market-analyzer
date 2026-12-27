@@ -19,12 +19,13 @@ from tradingdesk.calendar import next_trading_day, order_day
 from tradingdesk.collectors import COLLECTORS
 from tradingdesk.collectors.base import new_york
 from tradingdesk.config import ROOT, Settings
+from tradingdesk.daily import STEPS
 from tradingdesk.evidence import add_evidence
 from tradingdesk.paper import settle
 from tradingdesk.risk import price_tick
 from tradingdesk.tables import (
-    AgentRun, Asset, Bar, CalendarEvent, Candidate, ChainLink, CollectorRun, CompanyRelation, Observation,
-    Order, Proposal, RiskDecision, Theme, ThemeChain, ThemeUpdate, Thesis, Triage, Verdict,
+    AgentRun, Asset, Bar, CalendarEvent, Candidate, ChainLink, CollectorRun, CompanyRelation, DailyRun,
+    DailyStep, Observation, Order, Proposal, RiskDecision, Theme, ThemeChain, ThemeUpdate, Thesis, Triage, Verdict,
 )
 
 DAYS = 100  # weekdays of prices
@@ -222,6 +223,7 @@ def fill(sessions: sessionmaker[Session], settings: Settings, now: datetime) -> 
         links = _chains(s, themes, evidence, now)
         _candidates(s, settings, links, now)
         _collectors(s, settings, now)
+        _daily(s, now)
         theses = _forecasts(s, days, themes, links, evidence, now)
     _trades(sessions, settings, days, theses, now)
 
@@ -347,6 +349,18 @@ def _collectors(s: Session, settings: Settings, now: datetime) -> None:
             at = now - timedelta(minutes=1 + i % 5)
             s.add(CollectorRun(collector=name, since=at - timedelta(days=1), started_at=at, finished_at=at,
                                status="succeeded", received=40 + 7 * i, added=12 + 5 * i))
+
+
+def _daily(s: Session, now: datetime) -> None:
+    at = now - timedelta(minutes=138)
+    run = DailyRun(day=now.astimezone(NEW_YORK).date(), trigger="schedule", status="succeeded", started_at=at)
+    s.add(run)
+    s.flush()
+    for step, minutes in zip(STEPS, (2, 6, 1, 14, 31, 3, 4, 1, 5, 12, 38, 2), strict=True):
+        s.add(DailyStep(daily_run_id=run.id, step=step.name, status="succeeded", started_at=at,
+                        finished_at=at + timedelta(minutes=minutes)))
+        at += timedelta(minutes=minutes)
+    run.finished_at = at
 
 
 def _forecasts(s: Session, days: list[date], themes: list[Theme], links: dict[str, ChainLink], evidence: list[int],
