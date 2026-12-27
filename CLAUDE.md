@@ -26,3 +26,4 @@ Models: claude-haiku-5-5 for triage, claude-opus-5-6 for all other agents. Check
 - A collector is a function with `@collector(name, *needed_settings)` in `src/tradingdesk/collectors/`, plus an entry under `collectors` in the settings. It saves only through its `Context`, which dates and deduplicates rows, and downloads only through `Http`, which keeps keys out of errors.
 - Text of social posts is erased after `social_text_days`. Claims and theses can't be edited later, so they must never copy a social post's text; cite its id and use counts instead.
 - `backfilled` rows are dated by when they became public, not by when we saw them. Don't count them as proof that a source works.
+- `triage` rows hold the model's tags and no source text. Signals read `triage` joined to `evidence`, both as of a time. A signal that can't be measured is stored with a null value and a `missing` reason, never as 0.

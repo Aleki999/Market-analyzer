@@ -2,6 +2,7 @@
 
 import json
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Annotated
 
 import anthropic
@@ -20,7 +21,9 @@ from .config import ROOT, Env, load_settings
 from .evidence import add_evidence, withdraw_posts
 from .health import check_health, coverage, due, erase_old_posts
 from .records import SmokeReport
+from .signals import SignalError, compute
 from .tables import AgentRun, Evidence
+from .triage import TriageError, export_labels, score_labels, triage
 
 app = typer.Typer(no_args_is_help=True, add_completion=False, pretty_exceptions_show_locals=False)
 
@@ -48,6 +51,14 @@ def open_database():
     return sessionmaker(create_engine(Env().database_url.get_secret_value()))
 
 
+def open_claude() -> anthropic.Anthropic:
+    key = Env().anthropic_api_key
+    if key is None:
+        typer.echo("Set ANTHROPIC_API_KEY in .env first.", err=True)
+        raise typer.Exit(2)
+    return anthropic.Anthropic(api_key=key.get_secret_value())
+
+
 @app.command("init-db")
 def init_db():
     """Create or upgrade the database tables."""
@@ -58,11 +69,7 @@ def init_db():
 @app.command()
 def smoke(as_of: AsOf = None):
     """Make one small Claude call and show the stored record. Costs a few cents at most."""
-    env, settings, sessions = Env(), load_settings(), open_database()
-    if env.anthropic_api_key is None:
-        typer.echo("Set ANTHROPIC_API_KEY in .env first.", err=True)
-        raise typer.Exit(2)
-    client = anthropic.Anthropic(api_key=env.anthropic_api_key.get_secret_value())
+    settings, sessions, client = load_settings(), open_database(), open_claude()
     with sessions.begin() as session:
         evidence_id, _ = add_evidence(
             session, source="smoke-test", kind="test", title="Transformer order",
@@ -158,6 +165,56 @@ def show_coverage(days: Annotated[int, typer.Option(min=1)] = 5):
     for r in summary:
         typer.echo(f"{r.collector:26}{r.ok:>9}{r.failed:>9}{r.received:>10}{r.received - r.added:>9}  "
                    f"{r.longest_gap or '-'}")
+
+
+@app.command("triage")
+def run_triage(
+    as_of: AsOf = None,
+    days: Annotated[int | None, typer.Option(min=1, help="How far back to look for untagged items.")] = None,
+):
+    """Tag new evidence by topic, company, type and relevance."""
+    settings, sessions, client = load_settings(), open_database(), open_claude()
+    try:
+        result = triage(sessions, settings, client, as_of=parse_as_of(as_of), days=days)
+    except (AgentError, TriageError) as e:
+        typer.echo(str(e), err=True)
+        raise typer.Exit(1) from e
+    typer.echo(f"{result.tagged} tagged, {len(result.failed)} without a usable answer, ${result.cost_usd:.4f}")
+
+
+@app.command("signals")
+def run_signals(as_of: AsOf = None,
+                top: Annotated[int, typer.Option(min=1, help="How many to show of each.")] = 15):
+    """Measure growth in attention, prices and crowding for each topic and ticker, and store it."""
+    try:
+        rows = compute(open_database(), load_settings(), parse_as_of(as_of))
+    except SignalError as e:
+        typer.echo(str(e), err=True)
+        raise typer.Exit(1) from e
+    for name in ("mention_z", "acceleration", "source_spread", "lead_gap", "volume_ratio", "return_5d",
+                 "days_to_cover"):
+        measured = sorted((r for r in rows if r.name == name and r.value is not None), key=lambda r: -r.value)
+        missing = sum(r.name == name and r.value is None for r in rows)
+        typer.echo(f"\n{name}: {len(measured)} measured, {missing} not measurable")
+        for r in measured[:top]:
+            typer.echo(f"  {r.value:>9.2f}  {r.entity_type} {r.entity} {r.source}".rstrip())
+
+
+@app.command("export-labels")
+def run_export(path: Path, count: Annotated[int, typer.Option(min=1)] = 200):
+    """Write random tagged items to a CSV for you to label, without showing the tags."""
+    with open_database()() as session:
+        typer.echo(f"{export_labels(session, path, count)} items written to {path}")
+
+
+@app.command("score-labels")
+def run_score(path: Path):
+    """Compare a filled-in sheet with the tags. Rows without a relevance are skipped."""
+    with open_database()() as session:
+        count, agreement = score_labels(session, path)
+    typer.echo(f"{count} labelled items")
+    for name, share in agreement.items():
+        typer.echo(f"  {share:>5.0%}  {name}")
 
 
 @app.command()

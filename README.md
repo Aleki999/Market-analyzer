@@ -2,7 +2,7 @@
 
 A daily research pipeline in which AI agents find market themes, trace them to companies and argue against each idea, while plain code sizes positions and places orders. It runs on paper money by default.
 
-**Status:** step 2 of 12, the data collectors. Bluesky, the Federal Reserve and the Federal Register have been tested for real. GDELT delivers data but often refuses requests. The others have been tested only against stand-in replies. It does not analyse or trade yet.
+**Status:** step 3 of 12, triage and trend signals. Bluesky, the Federal Reserve and the Federal Register have been tested for real, and GDELT delivers data but often refuses requests. Every other source, and every call to Claude, has been tested only against stand-in replies. It does not choose themes or trade yet.
 
 ## Set up
 
@@ -56,6 +56,38 @@ Alerts go to Telegram if its two settings are filled in, and only when a source 
 **GDELT has holes.** Whole days are missing from its data, and its daily total swings several-fold. Compare a topic by its share of all articles, and don't read a missing day as zero.
 
 **History is marked.** Rows loaded for a past period carry the time they became public and `backfilled = true`. All other rows carry the time this program first saw them.
+
+## Find what is growing
+
+```sh
+uv run desk triage     # a small model tags each new item by topic, company, type and relevance
+uv run desk signals    # plain code measures what is unusual, stores it and prints the top of each list
+```
+
+On the server, run both once an hour: `0 * * * * cd /path/to/market-analyzer && uv run desk triage && uv run desk signals`.
+
+| Signal | Meaning |
+|---|---|
+| `mention_z` | Mentions in the latest day against the past 30 days, per source. Above 2 is unusual. |
+| `acceleration` | The 3-day average divided by the 14-day average. |
+| `source_spread` | How many separate outlets and platforms mentioned it in 3 days. |
+| `return_1d`, `return_5d`, `return_20d` | Price change, also against SPY and the closest sector fund. |
+| `volume_ratio` | The latest day's volume against its 20-day average. |
+| `days_to_cover`, `short_pct_of_shares` | Short interest, with its report date. It uses all shares, so "percent of float" would be higher. |
+| `lead_gap` | The mention score where attention is rising but the linked stocks have not moved more than usual. |
+
+A signal that can't be measured is stored empty with the reason. `mention_z` needs 10 earlier days of data from a source, so most scores appear after about two weeks.
+
+On social platforms each account counts once a day, the same post from 3 or more accounts counts once, and likely promotion is left out. New accounts can't be spotted, because Bluesky's stream does not give an account's age.
+
+**Check the tags yourself** after a few days of data. This writes 200 random items to a spreadsheet without showing the tags. Fill in the last six columns, then score it. The target is 85% agreement.
+
+```sh
+uv run desk export-labels labels/first.csv
+uv run desk score-labels labels/first.csv
+```
+
+Use yes or no for `real_world_action`, 0 to 3 for `relevance`, and the choices in `prompts/triage.md` for the rest. The sheet holds copies of articles and posts, so git ignores it. Delete it when you are done.
 
 ## Tests
 

@@ -38,7 +38,7 @@ def engine():
 def sessions(engine):
     with engine.begin() as c:
         c.execute(text("truncate evidence, agent_runs, observations, bars, collector_runs, "
-                       "collector_states, assets restart identity cascade"))
+                       "collector_states, assets, signals restart identity cascade"))
     return sessionmaker(engine)
 
 
@@ -48,7 +48,7 @@ def settings():
 
 
 class FakeClaude:
-    """Stands in for anthropic.Anthropic. Records requests and returns, or raises, `reply`."""
+    """Stands in for anthropic.Anthropic. Records requests and returns, calls or raises `reply`."""
 
     def __init__(self, reply):
         self.reply, self.requests = reply, []
@@ -58,7 +58,7 @@ class FakeClaude:
         self.requests.append(request)
         if isinstance(self.reply, Exception):
             raise self.reply
-        return self.reply
+        return self.reply(request) if callable(self.reply) else self.reply
 
 
 def reply(text, stop_reason="end_turn", input_tokens=1000, output_tokens=200):
