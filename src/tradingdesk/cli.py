@@ -114,6 +114,7 @@ def collect(
         raise typer.BadParameter(f"{name} is turned off in config/settings.yaml")
     failed = False
     for each in [name] if name else due(sessions, settings, env):
+        typer.echo(f"{each}: running")
         try:
             run = run_collector(sessions, settings, env, each, since=parse_time(since) if since else None)
         except AlreadyRunning:

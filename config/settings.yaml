@@ -21,7 +21,8 @@ limits:
   daily_loss_halt_pct: 2
   kill_switch_drawdown_pct: 10
 
-watchlist: []               # tickers followed closely: 5-minute bars, company facts, cashtags
+watchlist: []               # tickers followed closely: company accounts and cashtags,
+                            # on top of the companies that triage finds in the news
 
 schedules: {}               # New York times, filled in as each job is built
 
@@ -50,20 +51,38 @@ collectors:
   # interval_minutes: how often it runs. An alert goes out after twice this without a success.
   # quiet_hours: alert if runs succeed but nothing new arrives for this long (omit to skip).
   # lookback_days: how far back the first run reaches.
-  alpaca_news: {interval_minutes: 5, quiet_hours: 80, lookback_days: 3}
-  alpaca_bars: {interval_minutes: 60, quiet_hours: 100, lookback_days: 120}
   sec_filings: {interval_minutes: 10, quiet_hours: 100, lookback_days: 1}
   sec_facts: {interval_minutes: 1440, lookback_days: 1}
   fred: {interval_minutes: 360, quiet_hours: 120, lookback_days: 1}
   government: {interval_minutes: 30, quiet_hours: 120, lookback_days: 7}
   gdelt: {interval_minutes: 720, quiet_hours: 48, lookback_days: 90}
   bluesky: {interval_minutes: 10, quiet_hours: 24, lookback_days: 1}
-  finra_short_interest: {interval_minutes: 720, quiet_hours: 600, lookback_days: 120}
+  massive_news: {interval_minutes: 60, quiet_hours: 80, lookback_days: 7}
+  massive_tickers: {interval_minutes: 1440, lookback_days: 1}
+  massive_splits: {interval_minutes: 720, lookback_days: 180}
+  massive_short_interest: {interval_minutes: 720, quiet_hours: 600, lookback_days: 120}
+  # Last, because the first run fetches one day per call and takes about 15 minutes.
+  massive_prices: {interval_minutes: 180, quiet_hours: 110, lookback_days: 100}
   # Off until the owner has described this use to X and set a spending limit. See README.
   x: {enabled: false, interval_minutes: 60, quiet_hours: 24, lookback_days: 1}
 
 x_daily_post_cap: 500       # $0.005 a post, so $2.50 a day at most
 social_text_days: 7         # then the text is erased; counts and ids stay
+
+triage:
+  batch_size: 20
+  text_chars: 1500          # how much of each item the model reads
+  lookback_days: 3          # older items are left alone unless you ask with --days
+  # Routine Federal Register notices. Items whose title contains one of these never reach the model.
+  skip_titles: [Agency Information Collection Activities, Paperwork Reduction Act, Marine Mammal,
+                Endangered Species, Fisheries of the, Fishery Management Council, Sunshine Act Meeting]
+
+signals:
+  baseline_days: 30         # what today is compared with
+  min_baseline_days: 10     # fewer days of data than this gives no score
+  rising_z: 2               # mentions count as rising from this score
+  copied_by: 3              # the same post from this many accounts counts once
+  max_followed: 200         # tickers from relevant news whose company accounts are collected
 
 benchmarks: [SPY, QQQ, IWM, XLB, XLC, XLE, XLF, XLI, XLK, XLP, XLRE, XLU, XLV, XLY]
 
@@ -74,6 +93,7 @@ fred_series: [DFF, DFEDTARU, DGS2, DGS10, T10Y2Y, CPIAUCSL, CPILFESL, PCEPI, PCE
 fred_vintages_from: 2023-01-01
 
 agents:
+  triage: {model: claude-haiku-5-5, effort: low, max_tokens: 8000}
   smoke: {model: claude-opus-5-6, effort: low, max_tokens: 4000}
 
 # USD per million tokens, from platform.claude.com/docs/en/about-claude/pricing (2026-12-27).

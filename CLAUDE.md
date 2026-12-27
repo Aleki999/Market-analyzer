@@ -2,7 +2,7 @@
 
 Purpose: find emerging themes, trace them to linked companies, turn them into scored forecasts, and trade a small set of them within hard limits.
 
-Stack: Python 3.12, Postgres, SQLAlchemy, Pydantic, pytest, the official anthropic SDK, httpx for data sources, alpaca-py for trading (from step 7). Scheduled jobs run on one Linux server. All market times are America/New_York. Store all timestamps in UTC.
+Stack: Python 3.12, Postgres, SQLAlchemy, Pydantic, pytest, the official anthropic SDK, httpx for data sources, the broker's own SDK for live trading (not chosen yet; Alpaca does not accept Canadians). Scheduled jobs run on one Linux server. All market times are America/New_York. Store all timestamps in UTC.
 
 Rules that always apply:
 1. AI agents never hold broker keys, never set position size and never call the executor. They write records to the database. Code does the rest.

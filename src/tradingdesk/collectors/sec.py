@@ -1,4 +1,4 @@
-"""SEC EDGAR: new filings from every company, and reported figures for the watchlist.
+"""SEC EDGAR: new filings from every company, and reported figures for companies we follow.
 
 Docs: https://www.sec.gov/search-filings/edgar-application-programming-interfaces
 Fair access: at most 10 requests a second, with a user agent that names a contact.
@@ -11,12 +11,14 @@ import feedparser
 
 from ..budget import NEW_YORK
 from ..http import Http, SourceError
+from ..triage import followed_tickers
 from .base import Context, collector, html_to_text, new_york
 
 FORMS = ("8-K", "10-Q", "10-K", "S-1")
 PAGE = 100
 MAX_PAGES = 30
 CONCEPTS = (
+    "EntityCommonStockSharesOutstanding",
     "Revenues", "RevenueFromContractWithCustomerExcludingAssessedTax", "GrossProfit",
     "OperatingIncomeLoss", "NetIncomeLoss", "NetCashProvidedByUsedInOperatingActivities",
     "PaymentsToAcquirePropertyPlantAndEquipment", "CashAndCashEquivalentsAtCarryingValue",
@@ -112,15 +114,19 @@ def _save_filing(ctx: Context, http: Http, accession: str, cik: int, tickers: di
 
 @collector("sec_facts", "sec_user_agent")
 def facts(ctx: Context) -> None:
-    if not ctx.settings.watchlist:
+    with ctx.sessions() as session:
+        followed = followed_tickers(session, ctx.settings, ctx.now)
+    if not followed:
         return
     http = _http(ctx)
     companies = {t: cik for cik, names in _tickers(http).items() for t in names}
-    if unknown := set(ctx.settings.watchlist) - companies.keys():
+    if unknown := {t.replace(".", "-") for t in ctx.settings.watchlist} - companies.keys():
         raise SourceError(f"not in the SEC's ticker list: {', '.join(sorted(unknown))}")
-    for ticker in ctx.settings.watchlist:
-        data = http.json(f"https://data.sec.gov/api/xbrl/companyfacts/CIK{companies[ticker]:010}.json")
-        reported = data["facts"].get("us-gaap", {})
+    for ticker in followed:
+        if ticker.replace(".", "-") not in companies:  # the SEC writes BRK-B, and funds have no accounts
+            continue
+        data = http.json(f"https://data.sec.gov/api/xbrl/companyfacts/CIK{companies[ticker.replace(".", "-")]:010}.json")
+        reported = {**data["facts"].get("us-gaap", {}), **data["facts"].get("dei", {})}
         ctx.save_observations(
             dict(series=f"{concept}:{unit}", entity=ticker, version=f["accn"], value=f["val"],
                  period_start=f.get("start", f["end"]), period_end=f["end"],

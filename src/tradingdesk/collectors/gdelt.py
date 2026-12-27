@@ -15,6 +15,10 @@ from ..http import Http, SourceError
 from .base import Context, collector
 
 
+def query_version(query: str) -> str:
+    return hashlib.sha256(query.encode()).hexdigest()[:8]
+
+
 @collector("gdelt")
 def gdelt(ctx: Context) -> None:
     http = ctx.make_http(min_interval=6)
@@ -27,7 +31,7 @@ def gdelt(ctx: Context) -> None:
     if failures:
         raise SourceError("; ".join(failures))
     last = (ctx.now - timedelta(days=1, hours=6)).date()
-    missing = [d for i in range(14) if (d := last - timedelta(days=i)) not in days]
+    missing = [d for i in range(3) if (d := last - timedelta(days=i)) not in days]
     if missing:
         ctx.warning = "GDELT has no data for " + ", ".join(map(str, sorted(missing)))
 
@@ -39,7 +43,7 @@ def _save_topic(ctx: Context, http: Http, topic: str, query: str) -> set[date]:
     if not page.get("timeline"):
         raise SourceError("GDELT returned no timeline")
     # A changed query measures something else, so its counts must not mix with the old ones.
-    version = hashlib.sha256(query.encode()).hexdigest()[:8]
+    version = query_version(query)
     rows = []
     for point in page["timeline"][0]["data"]:
         start = datetime.strptime(point["date"], "%Y%m%dT%H%M%SZ").replace(tzinfo=UTC)

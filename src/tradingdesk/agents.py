@@ -2,13 +2,14 @@
 
 import hashlib
 import json
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 
 import anthropic
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel
 from sqlalchemy.orm import Session, sessionmaker
 
 from .budget import cost_usd, lock_budget, spent_today_usd, worst_case_usd
@@ -29,6 +30,14 @@ class BudgetExceeded(AgentError):
 
 class AgentFailed(AgentError):
     pass
+
+
+class BadReply(AgentFailed):
+    """Claude answered, but the answer was refused, cut short or invalid."""
+
+    def __init__(self, message: str, run_id: int, cost_usd: Decimal):
+        super().__init__(message, run_id)
+        self.cost_usd = cost_usd
 
 
 @dataclass
@@ -55,11 +64,15 @@ def run_agent[T: BaseModel](
     evidence_ids: list[int],
     as_of: datetime | None = None,
     prompts_dir: Path = ROOT / "prompts",
+    text_chars: int | None = None,
+    check: Callable[[T], None] | None = None,
 ) -> AgentResult[T]:
     """Run one agent, record it, and return output whose every claim was found in the evidence.
 
     Raises BudgetExceeded without calling Claude if the call could pass the daily cap, and
-    AgentFailed if the reply is refused, cut short or invalid. Partial output is never returned.
+    AgentFailed if the call fails, as BadReply if the reply is refused, cut short or invalid. `check`
+    can raise ValueError to reject a reply. Partial output is never returned. `text_chars` cuts long
+    items short.
     """
     as_of = as_of or datetime.now(UTC)
     if as_of.tzinfo is None:
@@ -78,7 +91,7 @@ def run_agent[T: BaseModel](
             "evidence": [{
                 "id": e.id, "source": e.source, "kind": e.kind, "author": e.author,
                 "published_at": e.published_at.isoformat() if e.published_at else None,
-                "title": e.title, "text": e.text,
+                "title": e.title, "text": e.text[:text_chars],
             } for e in evidence],
         }, ensure_ascii=False)
 
@@ -135,14 +148,17 @@ def run_agent[T: BaseModel](
     cost = cost_usd(price, **counts)
 
     if reply.stop_reason != "end_turn":
-        finish("failed", error=f"stopped early: {reply.stop_reason}", tokens=counts, cost_usd=cost)
-        raise AgentFailed(f"{name}: stopped early: {reply.stop_reason}", run_id)
+        finish("failed", error=f"stopped early: {reply.stop_reason}", tokens=counts, cost_usd=cost,
+               bad_reply=True)
+        raise BadReply(f"{name}: stopped early: {reply.stop_reason}", run_id, cost)
     try:
         body = next(b.text for b in reversed(reply.content) if b.type == "text")
         output = output_model.model_validate_json(body)
-    except (StopIteration, ValidationError) as e:
-        finish("failed", error=f"invalid output: {e}", tokens=counts, cost_usd=cost)
-        raise AgentFailed(f"{name}: invalid output", run_id) from e
+        if check:
+            check(output)
+    except (StopIteration, ValueError) as e:  # a pydantic ValidationError is a ValueError
+        finish("failed", error=f"invalid output: {e}", tokens=counts, cost_usd=cost, bad_reply=True)
+        raise BadReply(f"{name}: invalid output", run_id, cost) from e
 
     dropped = drop_unsupported_claims(output, evidence)
     finish("succeeded", output=output.model_dump(mode="json"), dropped_claims=dropped,

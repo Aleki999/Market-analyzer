@@ -71,6 +71,24 @@ class Proposal(Record):
     rationale: str
 
 
+EventType = Literal["policy", "economic_data", "earnings", "product", "supply", "demand", "legal",
+                    "security_incident", "personnel", "opinion", "other"]
+
+
+class TriagedItem(Record):
+    evidence_id: int
+    topics: list[str] = Field(description="At most 3")
+    tickers: list[str]
+    event_type: EventType
+    real_world_action: bool
+    relevance: int = Field(ge=0, le=3)
+    manipulation_risk: Literal["low", "medium", "high"]
+
+
+class TriageReport(Record):
+    items: list[TriagedItem]
+
+
 class SmokeReport(Record):
     summary: str
     claims: list[Claim]

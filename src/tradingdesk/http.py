@@ -44,6 +44,8 @@ class Http:
                 problem = f"status {response.status_code}"
                 if response.status_code != 429 and response.status_code < 500:
                     raise SourceError(f"{where}: {problem}: {bytes(body[:200]).decode(errors='replace')}")
+                if response.status_code == 429:
+                    delay = 15.0 * attempt  # limits are often per minute
                 try:
                     delay = max(delay, float(response.headers.get("retry-after", 0)))
                 except ValueError:

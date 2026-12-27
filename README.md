@@ -22,13 +22,12 @@ To see the spending cap work, set `daily_cap_usd` to `0.01` in `config/settings.
 
 | Collector | What it saves | What you need in `.env` |
 |---|---|---|
-| `alpaca_news`, `alpaca_bars` | Company news, daily and 5-minute prices | `ALPACA_API_KEY`, `ALPACA_SECRET_KEY` (free paper-trading keys) |
+| `massive_news`, `massive_prices`, `massive_splits`, `massive_tickers`, `massive_short_interest` | News, daily prices of all US stocks, splits, the list of tickers, short interest | `MASSIVE_API_KEY` ([free](https://massive.com/stocks), end-of-day, personal use) |
 | `sec_filings`, `sec_facts` | 8-K, 10-Q and other filings, company accounts | `SEC_USER_AGENT` (a name and contact address, which the SEC asks for) |
 | `fred` | Economic figures with every revision | `FRED_API_KEY` (free) |
 | `government` | Fed and SEC press releases, Federal Register | `SEC_USER_AGENT` |
 | `gdelt` | Daily count of news articles per topic | nothing |
 | `bluesky` | Public posts that match a topic | nothing |
-| `finra_short_interest` | Short interest, twice a month | `FINRA_CLIENT_ID`, `FINRA_CLIENT_SECRET` (free, non-commercial use) |
 | `x` | A capped sample of posts per topic | `X_BEARER_TOKEN`, and see below |
 
 A collector whose keys are missing is skipped. Topics, the watchlist and each collector's pace are in `config/settings.yaml`.

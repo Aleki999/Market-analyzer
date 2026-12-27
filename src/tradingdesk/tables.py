@@ -112,6 +112,19 @@ class Bar(Base):
     backfilled: Mapped[bool] = mapped_column(server_default=false())
 
 
+class Asset(Base):
+    """A listed US stock or fund, from Massive. Used to reject tickers that don't exist."""
+
+    __tablename__ = "assets"
+    __table_args__ = (UniqueConstraint("symbol"),)
+
+    symbol: Mapped[str]
+    name: Mapped[str | None]
+    kind: Mapped[str | None]  # CS is common stock, ETF a fund
+    exchange: Mapped[str | None]
+    first_seen_at: Mapped[datetime]
+
+
 class CollectorRun(Base):
     __tablename__ = "collector_runs"
     __table_args__ = (
@@ -162,6 +175,50 @@ class AgentRun(Base):
     cost_usd: Mapped[Decimal] = mapped_column(Numeric(12, 6))
     status: Mapped[str]
     error: Mapped[str | None]
+    # Claude answered but the answer was unusable, as opposed to an outage.
+    bad_reply: Mapped[bool] = mapped_column(server_default=false())
+
+
+class Triage(Base):
+    """What the triage agent said about one piece of evidence. Holds no text from it."""
+
+    __tablename__ = "triage"
+    __table_args__ = (
+        UniqueConstraint("evidence_id"),
+        CheckConstraint("relevance between 0 and 3", name="relevance"),
+        CheckConstraint(one_of("manipulation_risk", "low", "medium", "high"), name="manipulation_risk"),
+        Index(None, "seen_at"),
+    )
+
+    run_id: Mapped[int] = mapped_column(ForeignKey("agent_runs.id"))
+    evidence_id: Mapped[int] = mapped_column(ForeignKey("evidence.id"))
+    seen_at: Mapped[datetime]  # the time the triage run was for
+    topics: Mapped[list[str]]
+    tickers: Mapped[list[str]]
+    rejected_tickers: Mapped[list[str]]
+    event_type: Mapped[str]
+    real_world_action: Mapped[bool]
+    relevance: Mapped[int]
+    manipulation_risk: Mapped[str]
+    copy_key: Mapped[str | None]  # equal for social posts with the same words
+
+
+class Signal(Base):
+    """One measurement about a topic or ticker, as it stood at as_of."""
+
+    __tablename__ = "signals"
+    __table_args__ = (
+        UniqueConstraint("as_of", "entity_type", "entity", "name", "source"),
+        CheckConstraint(one_of("entity_type", "topic", "ticker"), name="entity_type"),
+    )
+
+    as_of: Mapped[datetime]
+    entity_type: Mapped[str]
+    entity: Mapped[str]
+    name: Mapped[str]
+    source: Mapped[str] = mapped_column(server_default="")
+    value: Mapped[float | None]  # null when it could not be measured; detail says why
+    detail: Mapped[dict]
 
 
 class Theme(Base):

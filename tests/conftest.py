@@ -38,7 +38,7 @@ def engine():
 def sessions(engine):
     with engine.begin() as c:
         c.execute(text("truncate evidence, agent_runs, observations, bars, collector_runs, "
-                       "collector_states restart identity cascade"))
+                       "collector_states, assets restart identity cascade"))
     return sessionmaker(engine)
 
 

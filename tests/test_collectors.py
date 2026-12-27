@@ -13,13 +13,12 @@ from websockets.sync.server import serve
 
 from tradingdesk import health
 from tradingdesk.alerts import alert_on_changes
-from tradingdesk.collectors import COLLECTORS, bluesky
+from tradingdesk.collectors import COLLECTORS, bluesky, massive
 from tradingdesk.collectors.base import AlreadyRunning, run_collector
-from tradingdesk.collectors.finra import published_by
 from tradingdesk.config import Env
 from tradingdesk.evidence import find_near_duplicate, fingerprint, withdraw_posts
 from tradingdesk.http import Http, SourceError
-from tradingdesk.tables import Bar, CollectorRun, Evidence, Observation
+from tradingdesk.tables import Asset, Bar, CollectorRun, Evidence, Observation
 
 NOW = datetime.now(UTC).replace(microsecond=0)
 
@@ -31,9 +30,9 @@ def ago(**delta) -> str:
 @pytest.fixture
 def env():
     secret = SecretStr("k3y")
-    return Env(_env_file=None, database_url="unused", alpaca_api_key=secret, alpaca_secret_key=secret,
-               sec_user_agent="Test test@example.test", fred_api_key=secret, finra_client_id=secret,
-               finra_client_secret=secret, x_bearer_token=secret, telegram_bot_token=secret,
+    return Env(_env_file=None, database_url="unused", massive_api_key=secret,
+               sec_user_agent="Test test@example.test", fred_api_key=secret,
+               x_bearer_token=secret, telegram_bot_token=secret,
                telegram_chat_id="1")
 
 
@@ -114,49 +113,98 @@ def test_near_duplicates_need_the_same_numbers():
 # --- each source
 
 
-def news_item(id, headline, **changes):
-    return dict(id=id, headline=headline, summary="", content="<p>Body &amp; more</p>", author="A",
-                url="https://n.test/1", symbols=["ACME"], created_at=ago(hours=3),
-                updated_at=ago(hours=2)) | changes
+def news_item(id, title, **changes):
+    return dict(id=str(id), title=title, description="Body", publisher={"name": "Wire"}, tickers=["ACME"],
+                article_url="https://n.test/1", published_utc=ago(hours=2)) | changes
 
 
-def test_alpaca_news_pages_and_marks_near_copies(sessions, settings, env, web):
+def test_news_pages_and_marks_near_copies(sessions, settings, env, web):
     long = "Acme wins a contract to supply 40 large transformers to a utility in the Midwest"
-    web.add("/v1beta1/news", [{"news": [news_item(1, long)], "next_page_token": "p2"},
-                              {"news": [news_item(2, long + " region")], "next_page_token": None}])
-    run = collect(sessions, settings, env, web, "alpaca_news")
+    web.add("/v2/reference/news", {"results": [news_item(1, long)],
+                                   "next_url": "https://api.massive.com/v2/more?cursor=p2"})
+    web.add("cursor=p2", {"results": [news_item(2, long + " region")]})
+    run = collect(sessions, settings, env, web, "massive_news")
     first, second = rows(sessions, Evidence)
     assert (run.received, run.added) == (2, 2)
-    assert first.text == "Body & more" and first.tickers == ["ACME"]
+    assert (first.text, first.author, first.tickers) == ("Body", "Wire", ["ACME"])
     assert second.duplicate_of == first.id
-    assert web.requests[1].url.params["page_token"] == "p2"
-    assert web.requests[0].headers["APCA-API-KEY-ID"] == "k3y"
+    assert all(r.headers["authorization"] == "Bearer k3y" for r in web.requests)
+
+
+def test_the_key_is_not_sent_to_another_host(sessions, settings, env, web):
+    web.add("/v2/reference/news", {"results": [], "next_url": "https://evil.test/v2"})
+    run = run_collector(sessions, settings, env, "massive_news", make_http=web)
+    assert run.status == "failed" and len(web.requests) == 1
 
 
 def test_first_run_rebuilds_history_and_later_runs_date_rows_now(sessions, settings, env, web):
-    web.add("/v1beta1/news", {"news": [news_item(1, "One")], "next_page_token": None})
-    collect(sessions, settings, env, web, "alpaca_news")
-    web.add("/v1beta1/news", {"news": [news_item(1, "One"), news_item(2, "Two")], "next_page_token": None})
-    run = collect(sessions, settings, env, web, "alpaca_news")
+    web.add("/v2/reference/news", {"results": [news_item(1, "One")]})
+    collect(sessions, settings, env, web, "massive_news")
+    web.add("/v2/reference/news", {"results": [news_item(1, "One"), news_item(2, "Two")]})
+    run = collect(sessions, settings, env, web, "massive_news")
     old, new = rows(sessions, Evidence)
     assert (run.received, run.added) == (2, 1)
-    assert old.backfilled and old.first_seen_at == NOW - timedelta(hours=2)  # when last updated
+    assert old.backfilled and old.first_seen_at == NOW - timedelta(hours=2)
     assert not new.backfilled and new.first_seen_at >= NOW
 
 
-def test_alpaca_bars_keep_only_finished_intervals(sessions, settings, env, web):
-    settings.watchlist, settings.benchmarks = ["ACME"], ["SPY"]
-    bar = dict(o=1, h=2, l=0.5, c=1.5, v=1000, n=10, vw=1.2)
-    today = NOW.replace(hour=5, minute=0, second=0)
-    web.add("timeframe=1Day", {"bars": {"SPY": [
-        bar | {"t": (today - timedelta(days=3)).isoformat()}, bar | {"t": NOW.isoformat()}]},
-        "next_page_token": None})
-    web.add("timeframe=5Min", {"bars": {"ACME": [
-        bar | {"t": ago(minutes=30)}, bar | {"t": ago(minutes=17)}]}, "next_page_token": None})
-    collect(sessions, settings, env, web, "alpaca_bars")
-    assert [(b.symbol, b.timeframe) for b in rows(sessions, Bar)] == [("SPY", "1Day"), ("ACME", "5Min")]
-    end = datetime.fromisoformat(web.requests[0].url.params["end"])
-    assert datetime.now(UTC) - end >= timedelta(minutes=16)
+def day_of_prices(*symbols):
+    return {"results": [dict(T=s, o=1, h=2, l=0.5, c=1.5, v=1000, n=10, vw=1.2) for s in symbols]}
+
+
+def test_prices_cover_each_finished_day_once(sessions, settings, env, web, monkeypatch):
+    monkeypatch.setattr(massive, "FEWEST_STOCKS", 2)
+    settings.collectors["massive_prices"].lookback_days = 7
+    holiday = next(d for i in range(2, 6) if (d := NOW.date() - timedelta(days=i)).weekday() < 5)
+    web.add("/grouped/", day_of_prices("SPY", "ACME"))
+    web.add(f"/stocks/{holiday}", {"resultsCount": 0})
+    collect(sessions, settings, env, web, "massive_prices")
+    days = [date.fromisoformat(r.url.path.rsplit("/", 1)[1]) for r in web.requests]
+    assert days == sorted(days) and all(d.weekday() < 5 for d in days)
+    assert all(r.url.params["adjusted"] == "false" for r in web.requests)
+    assert len(rows(sessions, Bar)) == 2 * (len(days) - 1)
+    before = len(web.requests)
+    collect(sessions, settings, env, web, "massive_prices")
+    assert [r.url.path[-10:] for r in web.requests[before:]] == [str(holiday)]
+
+
+def test_prices_wait_for_the_latest_day_but_not_for_an_older_one(sessions, settings, env, web, monkeypatch):
+    monkeypatch.setattr(massive, "FEWEST_STOCKS", 1)
+    refused = httpx.Response(403, json={"status": "NOT_AUTHORIZED"})
+    web.add("/grouped/", refused)
+    assert run_collector(sessions, settings, env, "massive_prices", make_http=web).status == "failed"
+    latest = max(NOW.date() - timedelta(days=i) for i in range(5)
+                 if (NOW - timedelta(days=i)).weekday() < 5
+                 and massive.new_york((NOW - timedelta(days=i)).date(), 20, 15) <= NOW)
+    web.add("/grouped/", day_of_prices("SPY"))
+    web.add(f"/stocks/{latest}", refused)
+    collect(sessions, settings, env, web, "massive_prices")
+    assert latest not in {b.start.date() for b in rows(sessions, Bar)}
+
+
+def test_an_incomplete_day_of_prices_is_a_failure(sessions, settings, env, web):
+    web.add("/grouped/", day_of_prices("SPY"))
+    run = run_collector(sessions, settings, env, "massive_prices", make_http=web)
+    assert run.status == "failed" and "only 1 stocks" in run.error and rows(sessions, Bar) == []
+
+
+def test_splits_store_new_shares_per_old_share(sessions, settings, env, web):
+    web.add("/stocks/v1/splits", {"results": [
+        dict(ticker="ACME", execution_date="2026-12-10", split_from=20, split_to=1,
+             adjustment_type="reverse_split")]})
+    collect(sessions, settings, env, web, "massive_splits")
+    (row,) = rows(sessions, Observation)
+    assert (row.series, row.entity, row.value) == ("split", "ACME", Decimal("0.05"))
+
+
+def test_tickers_are_listed_once(sessions, settings, env, web, monkeypatch):
+    web.add("/v3/reference/tickers", {"results": [dict(ticker="ACME", name="Acme", type="CS",
+                                                       primary_exchange="XNYS")]})
+    assert run_collector(sessions, settings, env, "massive_tickers", make_http=web).status == "failed"
+    monkeypatch.setattr(massive, "FEWEST_STOCKS", 1)
+    collect(sessions, settings, env, web, "massive_tickers")
+    assert collect(sessions, settings, env, web, "massive_tickers").added == 0
+    assert [(a.symbol, a.kind) for a in rows(sessions, Asset)] == [("ACME", "CS")]
 
 
 FILING = """<SEC-DOCUMENT>0000000007-26-000001.txt
@@ -314,30 +362,20 @@ def test_gdelt_saves_the_other_topics_when_one_fails(sessions, settings, env, we
     assert {r.entity for r in rows(sessions, Observation)} == set(list(settings.topics)[1:])
 
 
-def short(symbol, settled="2026-11-30"):
-    return dict(symbolCode=symbol, settlementDate=settled, currentShortPositionQuantity=58_450_000,
-                averageDailyVolumeQuantity=9_000_000, daysToCoverQuantity=6.5, revisionFlag=None)
-
-
-def test_finra_dates_figures_by_publication(sessions, settings, env, web):
-    web.add("access_token", {"access_token": "t"})
-    web.add("consolidatedShortInterest",
-            httpx.Response(200, json=[short("ACME")], headers={"Record-Total": "1"}))
-    collect(sessions, settings, env, web, "finra_short_interest")
+def test_short_interest_is_dated_by_publication(sessions, settings, env, web, monkeypatch):
+    web.add("/short-interest", {"results": [dict(
+        ticker="ACME", settlement_date="2026-11-30", short_interest=58_450_000,
+        avg_daily_volume=9_000_000, days_to_cover=6.5)]})
+    run = run_collector(sessions, settings, env, "massive_short_interest", make_http=web)
+    assert "incomplete" in run.error and rows(sessions, Observation) == []
+    monkeypatch.setattr(massive, "FEWEST_STOCKS", 1)
+    collect(sessions, settings, env, web, "massive_short_interest")
     found = {r.series: r for r in rows(sessions, Observation)}
     assert found["short_shares"].value == 58_450_000 and found["days_to_cover"].value == Decimal("6.5")
-    assert found["short_shares"].first_seen_at.date() == published_by(date(2026, 11, 30)) == date(2026, 12, 14)
-    collect(sessions, settings, env, web, "finra_short_interest")
-    asked = json.loads(web.requests[-1].content)["dateRangeFilters"][0]["startDate"]
-    assert asked == "2026-12-01"
-
-
-def test_finra_short_reply_saves_nothing(sessions, settings, env, web):
-    web.add("access_token", {"access_token": "t"})
-    web.add("consolidatedShortInterest",
-            httpx.Response(200, json=[short("ACME")], headers={"Record-Total": "9"}))
-    run = run_collector(sessions, settings, env, "finra_short_interest", make_http=web)
-    assert run.status == "failed" and rows(sessions, Observation) == []
+    seen = found["short_shares"].first_seen_at.date()
+    assert seen == massive.published_by(date(2026, 11, 30)) == date(2026, 12, 14)
+    collect(sessions, settings, env, web, "massive_short_interest")
+    assert web.requests[-1].url.params["settlement_date.gte"] == "2026-12-01"
 
 
 def test_x_stays_inside_the_daily_cap_and_stores_no_identities(sessions, settings, env, web):
@@ -429,18 +467,18 @@ def test_a_collector_cannot_overlap_itself(sessions, settings, env, web):
 
 
 def test_failure_keeps_the_old_starting_point(sessions, settings, env, web):
-    web.add("/v1beta1/news", {"news": [], "next_page_token": None})
-    first = collect(sessions, settings, env, web, "alpaca_news")
-    web.add("/v1beta1/news", httpx.Response(500))
-    assert run_collector(sessions, settings, env, "alpaca_news", make_http=web).status == "failed"
-    web.add("/v1beta1/news", {"news": [], "next_page_token": None})
-    third = collect(sessions, settings, env, web, "alpaca_news")
+    web.add("/v2/reference/news", {"results": []})
+    first = collect(sessions, settings, env, web, "massive_news")
+    web.add("/v2/reference/news", httpx.Response(500))
+    assert run_collector(sessions, settings, env, "massive_news", make_http=web).status == "failed"
+    web.add("/v2/reference/news", {"results": []})
+    third = collect(sessions, settings, env, web, "massive_news")
     assert third.since == first.started_at - timedelta(hours=1)
 
 
 def test_only_social_text_can_be_erased(sessions, settings, env, web):
-    web.add("/v1beta1/news", {"news": [news_item(1, "One")], "next_page_token": None})
-    collect(sessions, settings, env, web, "alpaca_news")
+    web.add("/v2/reference/news", {"results": [news_item(1, "One")]})
+    collect(sessions, settings, env, web, "massive_news")
     with sessions.begin() as s:
         assert withdraw_posts(s) == 0
     with pytest.raises(DBAPIError, match="cannot be changed"), sessions.begin() as s:
@@ -464,13 +502,13 @@ def record(sessions, name, hours_ago, status="succeeded", added=1):
 
 def test_health_flags_silence_and_missing_keys(sessions, settings, env):
     env.fred_api_key = None
-    record(sessions, "alpaca_news", 0.01)
+    record(sessions, "massive_news", 0.01)
     record(sessions, "gdelt", 30)                    # runs every 12 hours
     record(sessions, "sec_filings", 200)             # last time anything was new
     record(sessions, "sec_filings", 0.01, added=0)
     report = {r.name: r for r in health.check_health(sessions, settings, env)}
     assert set(report) == set(COLLECTORS) == set(settings.collectors)
-    assert report["alpaca_news"].state == "ok"
+    assert report["massive_news"].state == "ok"
     assert "no recent success" in report["gdelt"].detail
     assert "nothing new" in report["sec_filings"].detail
     assert (report["fred"].state, report["fred"].detail) == ("not set", "needs FRED_API_KEY")
@@ -478,11 +516,11 @@ def test_health_flags_silence_and_missing_keys(sessions, settings, env):
 
 
 def test_due_respects_each_interval(sessions, settings, env):
-    record(sessions, "alpaca_news", 0.2)
+    record(sessions, "massive_news", 1.2)
     record(sessions, "gdelt", 0.2)
     record(sessions, "fred", 1, status="failed")  # retried after a tenth of its 6 hours
     ready = health.due(sessions, settings, env)
-    assert "alpaca_news" in ready and "fred" in ready and "gdelt" not in ready and "x" not in ready
+    assert "massive_news" in ready and "fred" in ready and "gdelt" not in ready and "x" not in ready
 
 
 def test_alerts_are_sent_once_per_change(sessions, settings, env, web):
@@ -509,11 +547,11 @@ def test_failed_alert_hides_the_token_and_is_tried_again(sessions, settings, env
 
 
 def test_coverage_counts_rows_repeats_and_gaps(sessions, settings, env, web):
-    web.add("/v1beta1/news", {"news": [news_item(1, "One")], "next_page_token": None})
-    collect(sessions, settings, env, web, "alpaca_news")
-    collect(sessions, settings, env, web, "alpaca_news")
+    web.add("/v2/reference/news", {"results": [news_item(1, "One")]})
+    collect(sessions, settings, env, web, "massive_news")
+    collect(sessions, settings, env, web, "massive_news")
     dates, table, summary = health.coverage(sessions, 5)
-    assert len(dates) == 5 and sum(table["alpaca_news"].values()) == 1
+    assert len(dates) == 5 and sum(table["massive_news"].values()) == 1
     (row,) = summary
     assert (row.ok, row.received, row.added) == (2, 2, 1)
 
@@ -521,7 +559,7 @@ def test_coverage_counts_rows_repeats_and_gaps(sessions, settings, env, web):
 def test_coverage_uses_spy_bars_as_the_trading_calendar(sessions):
     starts = [datetime(2026, 12, day, 5, tzinfo=UTC) for day in (23, 24, 28)]
     with sessions.begin() as s:
-        s.add_all(Bar(symbol="SPY", timeframe="1Day", feed="sip", start=start, open=1, high=1, low=1, close=1,
+        s.add_all(Bar(symbol="SPY", timeframe="1Day", feed="US", start=start, open=1, high=1, low=1, close=1,
                       volume=1, first_seen_at=start + timedelta(hours=16), backfilled=False) for start in starts)
     dates, table, _ = health.coverage(sessions, 2)
     assert dates == [date(2026, 12, 24), date(2026, 12, 28)]

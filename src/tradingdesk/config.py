@@ -71,6 +71,21 @@ class CollectorConfig(Strict):
     lookback_days: int = Field(gt=0)
 
 
+class TriageConfig(Strict):
+    batch_size: int = Field(gt=0, le=50)
+    text_chars: int = Field(gt=0)
+    lookback_days: int = Field(gt=0)
+    skip_titles: list[str]
+
+
+class SignalConfig(Strict):
+    baseline_days: int = Field(ge=14)
+    min_baseline_days: int = Field(ge=5)
+    rising_z: float = Field(gt=0)
+    copied_by: int = Field(ge=2)
+    max_followed: int = Field(ge=0, le=500)
+
+
 class Settings(Strict):
     account: Account
     budget: Budget
@@ -84,6 +99,8 @@ class Settings(Strict):
     benchmarks: list[str]
     fred_series: list[str]
     fred_vintages_from: date
+    triage: TriageConfig
+    signals: SignalConfig
     agents: dict[str, AgentConfig]
     prices: dict[str, ModelPrice]
 
@@ -93,12 +110,9 @@ class Env(BaseSettings):
 
     database_url: SecretStr
     anthropic_api_key: SecretStr | None = None
-    alpaca_api_key: SecretStr | None = None
-    alpaca_secret_key: SecretStr | None = None
+    massive_api_key: SecretStr | None = None
     sec_user_agent: str | None = None
     fred_api_key: SecretStr | None = None
-    finra_client_id: SecretStr | None = None
-    finra_client_secret: SecretStr | None = None
     x_bearer_token: SecretStr | None = None
     telegram_bot_token: SecretStr | None = None
     telegram_chat_id: str | None = None
