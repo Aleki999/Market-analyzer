@@ -1,0 +1,68 @@
+"""Tests run against a real Postgres named by TEST_DATABASE_URL. Its tables are wiped each time."""
+
+import os
+from datetime import UTC, datetime
+from types import SimpleNamespace
+
+import pytest
+from alembic import command
+from alembic.config import Config
+from sqlalchemy import create_engine, text
+from sqlalchemy.engine import make_url
+from sqlalchemy.orm import sessionmaker
+
+from tradingdesk.config import ROOT, load_settings
+
+URL = os.environ.get("TEST_DATABASE_URL", "postgresql+psycopg://desk:desk@localhost:5432/desk_test")
+T0 = datetime(2026, 12, 17, 13, 0, tzinfo=UTC)
+
+
+@pytest.fixture(scope="session")
+def engine():
+    assert make_url(URL).database.endswith("_test"), "refusing to wipe a database not named *_test"
+    previous = os.environ.get("DATABASE_URL")
+    os.environ["DATABASE_URL"] = URL
+    engine = create_engine(URL)
+    with engine.begin() as c:
+        c.execute(text("drop schema public cascade; create schema public"))
+    command.upgrade(Config(ROOT / "alembic.ini"), "head")
+    yield engine
+    engine.dispose()
+    if previous is None:
+        del os.environ["DATABASE_URL"]
+    else:
+        os.environ["DATABASE_URL"] = previous
+
+
+@pytest.fixture
+def sessions(engine):
+    with engine.begin() as c:
+        c.execute(text("truncate evidence, agent_runs restart identity cascade"))
+    return sessionmaker(engine)
+
+
+@pytest.fixture
+def settings():
+    return load_settings()
+
+
+class FakeClaude:
+    """Stands in for anthropic.Anthropic. Records requests and returns, or raises, `reply`."""
+
+    def __init__(self, reply):
+        self.reply, self.requests = reply, []
+        self.messages = SimpleNamespace(create=self._create)
+
+    def _create(self, **request):
+        self.requests.append(request)
+        if isinstance(self.reply, Exception):
+            raise self.reply
+        return self.reply
+
+
+def reply(text, stop_reason="end_turn", input_tokens=1000, output_tokens=200):
+    return SimpleNamespace(
+        stop_reason=stop_reason,
+        content=[SimpleNamespace(type="thinking", thinking=""), SimpleNamespace(type="text", text=text)],
+        usage=SimpleNamespace(input_tokens=input_tokens, output_tokens=output_tokens,
+                              cache_read_input_tokens=0, cache_creation_input_tokens=0))
