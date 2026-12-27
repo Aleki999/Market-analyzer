@@ -1,0 +1,43 @@
+{% import "parts.html" as ui %}
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}{% endblock %} · Desk</title>
+<link rel="icon" href="/static/icon.svg">
+<link rel="stylesheet" href="/static/app.css">
+<script src="/static/app.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<div class="shell">
+<aside class="side">
+  <a class="brand" href="/">{{ ui.mark() }}<span>Desk</span></a>
+  <nav aria-label="Main">
+    {% for href, icon, label in [("/", "home", "Home"), ("/themes", "themes", "Themes"), ("/forecasts", "forecasts", "Forecasts"),
+                                 ("/portfolio", "portfolio", "Portfolio"), ("/markets", "markets", "Markets"),
+                                 ("/news", "news", "News"), ("/research", "research", "Research")] %}
+    {% set here = path == href or (href != "/" and path.startswith(href)) or (href == "/markets" and path.startswith("/company")) %}
+    <a href="{{ href }}"{% if here %} aria-current="page"{% endif %}>{{ ui.icon(icon) }}<span>{{ label }}</span></a>
+    {% endfor %}
+  </nav>
+  <p class="mode"><b>{{ "Practice mode" if mode == "paper" else mode|capitalize ~ " mode" }}</b>Simulated money. No broker is connected.</p>
+</aside>
+<div class="body">
+  <header class="top">
+    <form class="search" action="/search" role="search">
+      {{ ui.icon("search") }}
+      <input id="search" name="q" type="search" placeholder="Search a company or ticker" aria-label="Search a company or ticker" autocomplete="off" maxlength="60">
+      <ul id="found" hidden></ul>
+    </form>
+    {% if demo %}<p class="sample">Sample data: these companies, news and forecasts are invented</p>
+    {% else %}<p class="sample">Practice money</p>{% endif %}
+  </header>
+  <main id="main">
+{% block main %}{% endblock %}
+  </main>
+</div>
+</div>
+</body>
+</html>

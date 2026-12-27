@@ -1,0 +1,89 @@
+{% macro mark() %}<svg class="mark" viewBox="0 0 28 28" aria-hidden="true"><rect width="28" height="28" rx="8"/><path d="M7 18.5l4.6-5 3.6 3L21 9.5"/></svg>{% endmacro %}
+
+{% macro icon(name) %}
+{% set paths = {
+  "home": "M3.5 10.5 12 4l8.5 6.5V20h-6v-5.5h-5V20h-6z",
+  "themes": "M4 17c3 0 3-5 6-5s3 5 6 5 2.500-4 4.500-5M4 10c3 0 3-4 6-4s3 4 6 4 2.500-3 4.500-3.500",
+  "forecasts": "M12 3.500a8.500 8.500 0 1 0 8.500 8.500M12 8a4 4 0 1 0 4 4M12 12l8-8M16.500 3.500V7.500H20.500",
+  "portfolio": "M12 3.500V12h8.500A8.500 8.500 0 1 1 12 3.500zM15.500 4.200A8.500 8.500 0 0 1 19.800 8.500H15.500z",
+  "markets": "M4 20V11M9.300 20V5M14.600 20v-7M20 20V8",
+  "news": "M4 5h13v14H6a2 2 0 0 1-2-2zM17 9h3v8a2 2 0 0 1-2 2M7.500 9h6M7.500 12.500h6M7.500 16h3.500",
+  "research": "M9.500 3.500h5M10.500 3.500v6L5 18.500a1.300 1.300 0 0 0 1.200 2h11.600a1.300 1.300 0 0 0 1.200-2l-5.500-9v-6M7.800 14.500h8.400",
+  "search": "M10.500 4a6.500 6.500 0 1 0 0 13 6.500 6.500 0 0 0 0-13zM15.300 15.300 20 20"} %}
+<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ paths[name] }}"/></svg>
+{% endmacro %}
+
+{# A change with an arrow, so that color is never the only sign. #}
+{% macro move(value, digits=1) %}<span class="move {{ value|tone }}">{{ value|percent(digits) }}</span>{% endmacro %}
+
+{% macro stage(name) %}
+{% set order = ["emerging", "building", "crowded", "fading"] %}
+<span class="stage" title="Stages: emerging, building, crowded, fading">{% for s in order %}<i{% if s == name %} class="on"{% endif %}></i>{% endfor %}<b>{{ STAGES[name] }}</b></span>
+{% endmacro %}
+
+{% macro direction(name) %}<span class="dir {{ name }}">{{ {"bullish": "Should rise", "bearish": "Should fall", "mixed": "Winners and losers", "no_view": "No view"}[name] }}</span>{% endmacro %}
+
+{% macro line(points, label, money=True, reference=None, reference_name="") %}
+{% set c = chart(points, reference) %}
+{% if c %}
+<figure class="chart" data-chart data-money="{{ 1 if money else 0 }}">
+  <div class="plot">
+    <svg viewBox="0 0 1000 300" preserveAspectRatio="none" role="img" aria-label="{{ label }}"><path class="area" d="{{ c.area }}"/><path class="line" d="{{ c.line }}"/></svg>
+    {% for value, top in c.ticks %}<span class="tick" style="top:{{ top|round(2) }}%"><em>{{ "$" if money }}{{ "{:,.0f}".format(value) if value >= 100 else "{:,.2f}".format(value) }}</em></span>{% endfor %}
+    {% if c.baseline is not none %}<span class="base" style="top:{{ c.baseline|round(2) }}%"><em>{{ reference_name }}</em></span>{% endif %}
+    <span class="cursor" hidden><i></i><b></b></span>
+  </div>
+  <figcaption><span>{{ c.start|day }}</span><span>{{ c.end|day }}</span></figcaption>
+  <script type="application/json">{{ c.data|safe }}</script>
+  <details class="rows"><summary>Show as a table</summary><div class="scroll"><table><thead><tr><th>Day</th><th class="n">Value</th></tr></thead><tbody>
+  {% for d, v in c.rows|reverse %}<tr><td>{{ d|day }}</td><td class="n">{{ v|money if money else v }}</td></tr>{% endfor %}
+  </tbody></table></div></details>
+</figure>
+{% endif %}
+{% endmacro %}
+
+{% macro claims(items) %}
+<ul class="claims">
+{% for c in items %}
+  <li><p>{{ c.statement }}</p>
+  <blockquote>{{ c.quote }}</blockquote>
+  <cite>{% if c.url %}<a href="{{ c.url }}" target="_blank" rel="noopener noreferrer">{{ c.outlet }}</a>{% else %}{{ c.outlet }}{% endif %}, {{ c.at|day }}</cite></li>
+{% endfor %}
+</ul>
+{% endmacro %}
+
+{% macro forecast_says(f) %}
+{%- if f.stance == "no_view" %}No view either way{% else %}{{ "Beats" if f.stance == "bullish" else "Lags" }} {{ f.versus }} over {{ f.horizon_days }} trading days{% endif -%}
+{% endmacro %}
+
+{% macro odds(f) %}
+{% if f.stance != "no_view" %}
+<div class="odds" role="img" aria-label="Forecast {{ (100 * f.probability)|round|int }} percent{% if f.review %}, second opinion {{ (100 * f.review.adjusted_probability)|round|int }} percent{% endif %}">
+  <span class="half"></span>
+  <i class="own" style="left:{{ 100 * f.probability }}%"></i>
+  {% if f.review %}<i class="second" style="left:{{ 100 * f.review.adjusted_probability }}%"></i>{% endif %}
+</div>
+{% endif %}
+{% endmacro %}
+
+{% macro verdict(f) %}
+{%- if f.stance == "no_view" %}<span class="tag">No view</span>
+{%- elif not f.review %}<span class="tag">Not reviewed yet</span>
+{%- else %}<span class="tag {{ f.review.verdict }}">{{ {"pass": "Passed review", "weaken": "Weakened in review", "reject": "Rejected in review"}[f.review.verdict] }}</span>{% endif -%}
+{% endmacro %}
+
+{% macro so_far(f) %}
+{%- if f.stance == "no_view" %}<span class="quiet">Nothing to score</span>
+{%- elif f.lead is none %}<span class="quiet">Too early to say</span>
+{%- else %}<span class="move {{ "up" if f.right else "down" }} plain">{{ "Right so far" if f.right else "Wrong so far" }}</span> <span class="quiet">{{ f.lead|percent }} against {{ f.benchmark }}, day {{ f.days }} of {{ f.horizon_days }}</span>{% endif -%}
+{% endmacro %}
+
+{% macro news_list(items) %}
+<ul class="news">
+{% for n in items %}
+  <li><div>{% if n.url %}<a class="title" href="{{ n.url }}" target="_blank" rel="noopener noreferrer">{{ n.title }}</a>{% else %}<span class="title">{{ n.title }}</span>{% endif %}
+  <p>{{ n.outlet }}, {{ n.at|ago }}{% if n.important %} <b>Important</b>{% endif %}</p></div>
+  <div class="chips">{% for t in n.tickers %}<a class="chip" href="/company/{{ t|urlencode }}">{{ t }}</a>{% endfor %}</div></li>
+{% endfor %}
+</ul>
+{% endmacro %}

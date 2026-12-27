@@ -1,0 +1,71 @@
+{% extends "base.html" %}
+{% import "parts.html" as ui with context %}
+{% block title %}Home{% endblock %}
+{% block main %}
+<section class="hero">
+{% if account %}
+  <p class="label">Practice account</p>
+  <h1 class="big">{{ account.equity|money }}</h1>
+  <p class="under">{{ ui.move(account.gain_pct, 2) }} {{ account.gain|signed_money }} since {{ account.opened|day }}{% if account.day_gain is not none %}<span class="quiet">, {{ account.day_gain|signed_money }} on {{ account.day|day }}</span>{% endif %}</p>
+  {% if halts %}<p class="notice">New trades are paused. <a href="/portfolio">See why</a></p>{% endif %}
+  {{ ui.line(account.points, "Value of the practice account", reference=account.start, reference_name="Started with " ~ account.start|money(False)) }}
+{% else %}
+  <p class="label">Practice account</p>
+  <h1>Practice trading hasn't started</h1>
+  <p class="under">The account opens with {{ opens_with|money(False) }} of simulated money the first time the trading step runs. Until then, this page shows the research.</p>
+{% endif %}
+</section>
+
+<div class="split">
+<div>
+<section>
+  <div class="head"><h2>Themes to watch</h2>{% if themes %}<a href="/themes">All {{ themes|length }}</a>{% endif %}</div>
+  {% if themes %}
+  <ul class="list">
+  {% for t in themes[:4] %}
+    <li><a class="row" href="/themes/{{ t.id }}"><span class="grow"><b>{{ t.name }}</b><small>{{ t.change }}</small></span><span class="end">{{ ui.stage(t.stage) }}</span></a></li>
+  {% endfor %}
+  </ul>
+  {% else %}<p class="empty">No themes yet. They appear after the first full research run.</p>{% endif %}
+</section>
+
+<section>
+  <div class="head"><h2>What changed</h2>{% if overview %}<span class="quiet">Written {{ overview.at|ago }}</span>{% endif %}</div>
+  {% if overview %}
+  {% if overview.old %}<p class="notice">This overview is more than four days old.</p>{% endif %}
+  <dl class="brief">
+  {% for area in overview.areas %}
+    <div><dt>{{ area.name }}</dt><dd>{% for c in area.claims %}<p>{{ c.statement }} <cite>{% if c.url %}<a href="{{ c.url }}" target="_blank" rel="noopener noreferrer">{{ c.outlet }}</a>{% else %}{{ c.outlet }}{% endif %}</cite></p>{% endfor %}</dd></div>
+  {% endfor %}
+  </dl>
+  {% else %}<p class="empty">No overview yet. It is written during the morning research run.</p>{% endif %}
+</section>
+</div>
+
+<div class="rail">
+<section>
+  <div class="head"><h2>Latest forecasts</h2></div>
+  {% if forecasts %}
+  <ul class="list">
+  {% for f in forecasts %}
+    <li><a class="row" href="/forecasts/{{ f.id }}"><span class="grow"><b>{{ f.name }}</b><small>{{ ui.forecast_says(f) }}</small></span>
+    <span class="end num">{% if f.stance != "no_view" %}{{ (100 * (f.review.adjusted_probability if f.review else f.probability))|round|int }}%<small>likely</small>{% endif %}</span></a></li>
+  {% endfor %}
+  </ul>
+  {% else %}<p class="empty">No forecasts yet.</p>{% endif %}
+</section>
+<section>
+  <h2>Coming up</h2>
+  {% if calendar %}
+  <ul class="dates">{% for e in calendar[:6] %}<li><time datetime="{{ e.day }}">{{ e.day|day }}</time>{{ e.name }}</li>{% endfor %}</ul>
+  {% else %}<p class="empty">Nothing in the calendar for the next two weeks.</p>{% endif %}
+</section>
+<section>
+  <h2>The economy</h2>
+  {% if figures %}
+  <dl class="figures">{% for f in figures[:6] %}<div><dt>{{ f.name }}</dt><dd>{{ f.value }}<small>{{ f.note }}</small></dd></div>{% endfor %}</dl>
+  {% else %}<p class="empty">No figures yet. They need a free FRED key.</p>{% endif %}
+</section>
+</div>
+</div>
+{% endblock %}

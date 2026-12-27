@@ -1,0 +1,294 @@
+"""The app's web server. It listens on this computer only: `uv run desk-app`, or with `--demo` for sample data."""
+
+import logging
+import threading
+import webbrowser
+from collections.abc import Callable
+from datetime import UTC, date, datetime
+from pathlib import Path
+from typing import Annotated
+from urllib.parse import urlsplit
+
+import typer
+import uvicorn
+from jinja2 import Environment, PackageLoader, StrictUndefined
+from sqlalchemy import create_engine
+from sqlalchemy.engine import make_url
+from sqlalchemy.exc import OperationalError, ProgrammingError
+from sqlalchemy.orm import Session, sessionmaker
+from starlette.applications import Starlette
+from starlette.concurrency import run_in_threadpool
+from starlette.exceptions import HTTPException
+from starlette.middleware import Middleware
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+from starlette.requests import Request
+from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
+from starlette.routing import Mount, Route
+from starlette.staticfiles import StaticFiles
+
+from tradingdesk.budget import NEW_YORK, spent_today_usd
+from tradingdesk.config import Env, Settings, load_settings
+from tradingdesk.health import check_health
+from tradingdesk.paper import only_one, pull_kill_switch, reset_kill_switch
+
+from . import queries as q
+from .charts import line_chart, spark
+from .demo import open_demo
+
+HERE = Path(__file__).parent
+log = logging.getLogger("deskapp")
+STAGES = {"emerging": "Emerging", "building": "Building", "crowded": "Crowded", "fading": "Fading"}
+SOURCES = {
+    "massive_news": "Company news", "massive_prices": "Daily prices", "massive_splits": "Stock splits",
+    "massive_tickers": "List of stocks", "massive_shares": "Share counts", "massive_short_interest": "Short interest",
+    "sec_filings": "Company filings", "sec_annual": "Annual reports", "sec_facts": "Company accounts",
+    "fred": "Economic figures", "fred_calendar": "Economic calendar", "fomc_calendar": "Fed meeting dates",
+    "government": "Government releases", "gdelt": "World news counts", "bluesky": "Bluesky posts", "x": "X posts"}
+
+
+# --- how values are written
+
+
+def money(value: float | None, cents: bool = True) -> str:
+    if value is None:
+        return "–"
+    return f"{'−' if value < 0 else ''}${abs(value):,.{2 if cents else 0}f}"
+
+
+def signed_money(value: float) -> str:
+    return f"{'+' if value >= 0 else '−'}${abs(value):,.2f}"
+
+
+def percent(value: float | None, digits: int = 1) -> str:
+    """A change, from a fraction. A value that rounds to zero carries no sign."""
+    if value is None:
+        return "–"
+    shown = f"{abs(100 * value):,.{digits}f}%"
+    return shown if not float(shown[:-1].replace(",", "")) else f"{'+' if value > 0 else '−'}{shown}"
+
+
+def compact(value: float | None) -> str:
+    if value is None:
+        return "–"
+    for size, letter in ((1e12, "T"), (1e9, "B"), (1e6, "M"), (1e3, "K")):
+        if abs(value) >= size:
+            return f"{value / size:.1f}{letter}"
+    return f"{value:,.0f}"
+
+
+def day(value: date | datetime | None) -> str:
+    if value is None:
+        return "–"
+    if isinstance(value, datetime):
+        value = value.astimezone(NEW_YORK).date()
+    near = abs((datetime.now(NEW_YORK).date() - value).days) < 300  # no doubt about the year
+    return f"{value:%b} {value.day}" + ("" if near else f", {value.year}")
+
+
+def ago(value: datetime | None) -> str:
+    if value is None:
+        return "never"
+    minutes = int((datetime.now(UTC) - value).total_seconds() // 60)
+    if minutes < 1:
+        return "just now"
+    if minutes < 60:
+        return f"{minutes} min ago"
+    if minutes < 24 * 60:
+        return f"{minutes // 60} h ago"
+    return "yesterday" if minutes < 48 * 60 else day(value)
+
+
+def plain(reason: str) -> str:
+    """A reason stored by the risk limits, in the app's words."""
+    return reason.replace("the skeptic", "the second opinion").removeprefix("kill switch: ")
+
+
+def tone(value: float | None) -> str:
+    return "" if value is None or abs(value) < .0005 else "up" if value > 0 else "down"
+
+
+def templates() -> Environment:
+    env = Environment(loader=PackageLoader("deskapp"), autoescape=True, undefined=StrictUndefined,
+                      trim_blocks=True, lstrip_blocks=True)
+    env.filters.update(money=money, signed_money=signed_money, percent=percent, compact=compact, day=day, ago=ago,
+                       tone=tone, plain=plain, spark=spark)
+    env.globals.update(STAGES=STAGES, SOURCES=SOURCES, chart=line_chart)
+    return env
+
+
+# --- the app
+
+
+class Desk:
+    """The screens and buttons, on one database."""
+
+    def __init__(self, sessions: sessionmaker[Session], settings: Settings, env: Env, *, demo: bool = False):
+        # Screens read in transactions that Postgres itself keeps from writing.
+        self.write = sessions
+        self.read = sessionmaker(sessions.kw["bind"].execution_options(postgresql_readonly=True))
+        self.settings, self.env, self.demo = settings, env, demo
+        self.templates = templates()
+
+    def page(self, name: str, request: Request, status: int = 200, **values) -> Response:
+        shared = dict(path=request.url.path, demo=self.demo, mode=self.env.trading_mode, now=datetime.now(UTC))
+        return HTMLResponse(self.templates.get_template(name).render(**shared, **values), status)
+
+    # Screens. Each runs in a worker thread with its own read-only session.
+
+    def home(self, request: Request, s: Session, now: datetime) -> Response:
+        return self.page("home.html", request, account=q.account(s, now), halts=q.halts(s),
+                         opens_with=self.settings.account.paper_equity_usd, overview=q.overview(s, now),
+                         themes=q.themes(s, now), calendar=q.calendar(s, self.settings, now),
+                         figures=q.figures(s, self.settings, now), forecasts=q.forecasts(s, now, limit=4))
+
+    def themes(self, request: Request, s: Session, now: datetime) -> Response:
+        return self.page("themes.html", request, themes=q.themes(s, now))
+
+    def theme(self, request: Request, s: Session, now: datetime) -> Response:
+        return self.page("theme.html", request, theme=found(q.theme(s, request.path_params["id"], now)))
+
+    def forecasts(self, request: Request, s: Session, now: datetime) -> Response:
+        return self.page("forecasts.html", request, forecasts=q.forecasts(s, now))
+
+    def forecast(self, request: Request, s: Session, now: datetime) -> Response:
+        return self.page("forecast.html", request, f=found(q.forecast(s, request.path_params["id"], self.settings, now)))
+
+    def portfolio(self, request: Request, s: Session, now: datetime) -> Response:
+        account = q.account(s, now)
+        return self.page("portfolio.html", request, account=account, halts=q.halts(s), loss=q.pause_after_loss(s, self.settings),
+                         limits=q.limits(s, self.settings, account) if account else [], waiting=q.orders(s, waiting=True),
+                         done=q.orders(s, waiting=False), decisions=q.decisions(s))
+
+    def markets(self, request: Request, s: Session, now: datetime) -> Response:
+        up, down = q.movers(s, now)
+        sectors = sorted(q.funds(s, q.SECTORS, now), key=lambda f: -(f.day or 0))
+        return self.page("markets.html", request, day_shown=q.latest_day(s, now), indexes=q.funds(s, q.INDEXES, now),
+                         sectors=sectors, up=up, down=down, figures=q.figures(s, self.settings, now))
+
+    def company(self, request: Request, s: Session, now: datetime) -> Response:
+        period = request.query_params.get("range", "3m")
+        period = period if period in q.RANGES else "3m"
+        shown = found(q.company(s, request.path_params["ticker"].upper(), period, now))
+        return self.page("company.html", request, c=shown, period=period, ranges=q.RANGES)
+
+    def news(self, request: Request, s: Session, now: datetime) -> Response:
+        kind, important = request.query_params.get("kind"), request.query_params.get("only") == "important"
+        before = request.query_params.get("before", "")
+        items = q.news(s, now, kind=kind, important=important, before=int(before) if before.isdecimal() and len(before) < 18 else None)
+        return self.page("news.html", request, items=items, kind=kind, important=important, kinds=q.KINDS)
+
+    def research(self, request: Request, s: Session, now: datetime) -> Response:
+        return self.page("research.html", request, health=check_health(self.read, self.settings, self.env), runs=q.runs(s),
+                         busy=q.busy_since(s), spent=spent_today_usd(s), cap=self.settings.budget.daily_cap_usd,
+                         billing=self.env.claude_billing)
+
+    def search(self, request: Request, s: Session, now: datetime) -> Response:
+        words = request.query_params.get("q", "")[:60]
+        results = q.search(s, words)
+        if request.url.path.endswith(".json"):
+            return JSONResponse([{"ticker": r.ticker, "name": r.name} for r in results])
+        if len(results) == 1 or (results and results[0].ticker == words.strip().upper()):
+            return RedirectResponse(request.url_for("company", ticker=results[0].ticker), 303)
+        return self.page("search.html", request, words=words, results=results)
+
+    # Buttons
+
+    def pause_trading(self, request: Request) -> Response:
+        with self.write.begin() as s:
+            if not q.halts(s):
+                pull_kill_switch(s, "paused by the owner in the app", datetime.now(UTC))
+        return RedirectResponse("/portfolio", 303)
+
+    def resume_trading(self, request: Request) -> Response:
+        with only_one(self.write), self.write.begin() as s:
+            reset_kill_switch(s, datetime.now(UTC))
+        return RedirectResponse("/portfolio", 303)
+
+    def app(self) -> Starlette:
+        def screen(path: str, show: Callable) -> Route:
+            def handle(request: Request) -> Response:
+                with self.read() as s:
+                    return show(request, s, datetime.now(UTC))
+            return Route(path, handle, name=show.__name__ if not path.endswith(".json") else None)
+
+        def button(path: str, press: Callable) -> Route:
+            async def handle(request: Request) -> Response:
+                if not same_site(request):
+                    raise HTTPException(403, "This button only works from the app itself.")
+                return await run_in_threadpool(press, request)
+            return Route(path, handle, methods=["POST"])
+
+        return Starlette(
+            routes=[
+                screen("/", self.home), screen("/themes", self.themes), screen("/themes/{id:int}", self.theme),
+                screen("/forecasts", self.forecasts), screen("/forecasts/{id:int}", self.forecast),
+                screen("/portfolio", self.portfolio), screen("/markets", self.markets),
+                screen("/company/{ticker}", self.company), screen("/news", self.news), screen("/research", self.research),
+                screen("/search", self.search), screen("/search.json", self.search),
+                button("/trading/pause", self.pause_trading), button("/trading/resume", self.resume_trading),
+                Mount("/static", StaticFiles(directory=HERE / "static"), name="static")],
+            # Other websites open in the same browser must not reach the app under a name of their own.
+            middleware=[Middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"]), Middleware(Headers)],
+            exception_handlers={HTTPException: self.refused, OperationalError: self.no_database, ProgrammingError: self.no_tables})
+
+    def refused(self, request: Request, e: HTTPException) -> Response:
+        missing = e.status_code == 404
+        return self.page("message.html", request, e.status_code, title="Nothing here" if missing else "That didn't work",
+                         text="This page doesn't exist, or its data isn't in the database." if missing else e.detail, command=None)
+
+    def no_database(self, request: Request, e: Exception) -> Response:
+        log.error("database: %s", e)
+        return self.page("message.html", request, 503, title="The database isn't running",
+                         text="Open Docker, then start the database with this command and reload the page.",
+                         command="docker compose up -d --wait")
+
+    def no_tables(self, request: Request, e: Exception) -> Response:
+        log.error("tables: %s", e)
+        return self.page("message.html", request, 503, title="The database needs an update",
+                         text="Run this command, then reload the page.", command="uv run desk init-db")
+
+
+def found(value):
+    if value is None:
+        raise HTTPException(404)
+    return value
+
+
+def same_site(request: Request) -> bool:
+    """Browsers send the page's own address with every form. Another website's form is refused."""
+    origin = request.headers.get("origin")
+    return origin is not None and urlsplit(origin).netloc == request.headers.get("host")
+
+
+class Headers:
+    """Adds headers that keep other sites from framing the app, and the app from loading anything from outside."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        async def add(message):
+            if message["type"] == "http.response.start":
+                message["headers"] = [*message["headers"], (b"content-security-policy", (
+                    b"default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
+                    b"frame-ancestors 'none'; base-uri 'none'; form-action 'self'")),
+                    (b"referrer-policy", b"same-origin"), (b"x-content-type-options", b"nosniff")]
+            await send(message)
+        await self.app(scope, receive, add if scope["type"] == "http" else send)
+
+
+def run(demo: Annotated[bool, typer.Option(help="Show invented sample data, in a separate database.")] = False,
+        port: int = 8321, browser: Annotated[bool, typer.Option(help="Open the app in your browser.")] = True) -> None:
+    """Open your trading app in the browser. Stop it with Ctrl+C."""
+    env, settings = Env(), load_settings()
+    url = make_url(env.database_url.get_secret_value())
+    sessions = open_demo(url, settings) if demo else sessionmaker(create_engine(url, pool_pre_ping=True))
+    address = f"http://127.0.0.1:{port}"
+    typer.echo(f"Your app is at {address}. Press Ctrl+C to stop it.")
+    if browser:
+        threading.Timer(1, webbrowser.open, [address]).start()
+    uvicorn.run(Desk(sessions, settings, env, demo=demo).app(), host="127.0.0.1", port=port, log_level="warning")
+
+
+def main() -> None:
+    typer.run(run)

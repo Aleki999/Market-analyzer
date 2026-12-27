@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+{% import "parts.html" as ui with context %}
+{% block title %}Portfolio{% endblock %}
+{% block main %}
+{% if account %}
+<section class="hero">
+  <p class="label">Practice account</p>
+  <h1 class="big">{{ account.equity|money }}</h1>
+  <p class="under">{{ ui.move(account.gain_pct, 2) }} {{ account.gain|signed_money }} since {{ account.opened|day }}</p>
+  {{ ui.line(account.points, "Value of the practice account", reference=account.start, reference_name="Started with " ~ account.start|money(False)) }}
+</section>
+{% else %}
+<h1>Portfolio</h1>
+<p class="lede">Practice trading hasn't started. The account opens the first time the trading step of the research runs, with the amount set in the settings.</p>
+{% endif %}
+
+<section class="control">
+{% if halts %}
+  <div><h2>New trades are paused</h2><p>{% for h in halts %}{{ (h|plain)[0]|upper }}{{ (h|plain)[1:] }}. {% endfor %}Positions stay, and each keeps its stop.</p></div>
+  <form method="post" action="/trading/resume"><button class="solid">Resume trading</button></form>
+{% else %}
+  <div><h2>New trades are on</h2><p>{% if loss %}None today, because {{ loss }}.{% else %}Pausing cancels waiting buys. Positions stay, and each keeps its stop.{% endif %}</p></div>
+  <form method="post" action="/trading/pause"><button>Pause trading</button></form>
+{% endif %}
+</section>
+
+{% if account %}
+<section>
+  <div class="head"><h2>Positions</h2><span class="quiet">{{ account.cash|money }} in cash</span></div>
+  {% if account.positions %}
+  <div class="scroll"><table class="stack">
+  <thead><tr><th>Company</th><th class="n">Value</th><th class="n">Gain</th><th class="n">Price</th><th class="n">Paid</th><th class="n">Sold below</th></tr></thead><tbody>
+  {% for p in account.positions %}
+  <tr><td><a href="/company/{{ p.ticker|urlencode }}"><b>{{ p.name }}</b></a><small>{{ "%g"|format(p.quantity) }} shares since {{ p.bought_on|day }}, <a href="/forecasts/{{ p.thesis_id }}">why</a></small></td>
+  <td class="n" data-l="Value">{{ p.value|money }}</td><td class="n" data-l="Gain">{{ ui.move(p.gain_pct) }}<small>{{ p.gain|signed_money }}</small></td>
+  <td class="n" data-l="Price">{{ p.price|money }}{% if p.stale %}<small>old price</small>{% endif %}</td><td class="n" data-l="Paid">{{ p.paid|money }}</td><td class="n" data-l="Sold below">{{ p.stop|money }}</td></tr>
+  {% endfor %}
+  </tbody></table></div>
+  {% else %}<p class="empty">Nothing is held at the moment.</p>{% endif %}
+</section>
+{% endif %}
+
+<div class="split even">
+<section>
+  <h2>Safety limits</h2>
+  {% if limits %}
+  <ul class="meters">{% for m in limits %}{% set part = [100 * m.used / m.most, 100]|min if m.most else 100 %}
+  <li><span>{{ m.name }}</span><span class="num">{{ "%.1f"|format(m.used) }}% <small>of {{ "%g"|format(m.most) }}%</small></span><div class="meter"><i class="{{ "full" if m.stops and part >= 80 else "" }}" style="width:{{ part|round(1) }}%"></i></div></li>{% endfor %}</ul>
+  <p class="quiet">The first three are checked when buying. A position that rises can grow past its limit.</p>
+  {% else %}<p class="empty">They show here once the account is open.</p>{% endif %}
+</section>
+<section>
+  <h2>Decisions</h2>
+  {% if decisions %}
+  <ul class="list">{% for d in decisions %}<li><a class="row" href="/forecasts/{{ d.thesis_id }}"><span class="grow"><b>{{ "Buy" if d.action == "buy" else "Sell" }} {{ d.name }}</b><small>{% if d.approved %}Approved by the limits for {{ d.day|day }}{% else %}Refused: {{ (d.reasons|join("; "))|plain }}{% endif %}</small></span></a></li>{% endfor %}</ul>
+  {% else %}<p class="empty">No trade has been proposed yet.</p>{% endif %}
+</section>
+</div>
+
+{% for title, rows in [("Waiting orders", waiting), ("Past orders", done)] if rows %}
+<section><h2>{{ title }}</h2>
+<div class="scroll"><table class="stack"><thead><tr><th>Order</th><th>Day</th><th class="n">Shares</th><th class="n">Price</th><th>Result</th></tr></thead><tbody>
+{% for o in rows %}<tr><td><b>{{ "Buy" if o.buy else "Sell" }} {{ o.name }}</b></td><td data-l="Day">{{ o.day|day }}</td><td class="n" data-l="Shares">{{ "%g"|format(o.quantity) }}</td><td class="n" data-l="Price">{% if o.price %}{{ "" if o.filled else "up to " }}{{ o.price|money }}{% else %}at the opening{% endif %}</td>
+<td data-l="Result">{% if o.filled %}{{ "Bought" if o.buy else "Sold" }}{% if not o.buy %}, {{ o.reason }}{% endif %}{% else %}{{ {"open": "Waiting", "expired": "Price not reached", "cancelled": "Cancelled", "done": "Done"}[o.status] }}{% endif %}</td></tr>{% endfor %}
+</tbody></table></div></section>
+{% endfor %}
+{% endblock %}

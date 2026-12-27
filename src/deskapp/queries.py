@@ -1,0 +1,454 @@
+"""What each screen shows, read from the research system's tables. Nothing here writes.
+
+Every function takes an open session and returns plain values for the templates.
+"""
+
+from collections import defaultdict
+from collections.abc import Iterable, Sequence
+from datetime import UTC, date, datetime, timedelta
+from types import SimpleNamespace as Item
+from urllib.parse import urlsplit
+
+from sqlalchemy import func, or_, select
+from sqlalchemy.orm import Session, aliased
+
+from tradingdesk.budget import NEW_YORK
+from tradingdesk.calendar import horizon_end
+from tradingdesk.chains import last_chain, live_themes
+from tradingdesk.collectors.base import new_york
+from tradingdesk.config import Settings
+from tradingdesk.macro import coming_up, official_figures
+from tradingdesk.paper import day_loss, open_halts, positions
+from tradingdesk.signals import MARKET, crowding, shares_outstanding
+from tradingdesk.tables import (
+    AccountDay, AgentRun, Asset, Bar, ChainLink, CompanyRelation, Evidence, Fill, Observation, Order,
+    Proposal, RiskDecision, Theme, ThemeUpdate, Thesis, Triage, Verdict,
+)
+
+AREAS = {"industry_trends": "Industries", "technology_and_events": "Technology and events",
+         "regulation_spending_courts": "Rules, spending and courts", "trade_and_foreign_affairs": "Trade and foreign affairs",
+         "central_banks": "Central banks", "growth_inflation_jobs_credit": "Growth, prices and jobs"}
+SECTORS = {"XLB": "Materials", "XLC": "Communication", "XLE": "Energy", "XLF": "Financials", "XLI": "Industrials",
+           "XLK": "Technology", "XLP": "Everyday goods", "XLRE": "Real estate", "XLU": "Utilities", "XLV": "Health care",
+           "XLY": "Shopping and leisure"}
+INDEXES = {"SPY": "S&P 500", "QQQ": "Nasdaq 100", "IWM": "Small companies"}
+# How a forecast names what the stock is compared with.
+VERSUS = {"SPY": "the S&P 500", "QQQ": "the Nasdaq 100", "IWM": "small companies", "XLB": "materials stocks",
+          "XLC": "communication stocks", "XLE": "energy stocks", "XLF": "financial stocks", "XLI": "industrial stocks",
+          "XLK": "technology stocks", "XLP": "makers of everyday goods", "XLRE": "real estate stocks", "XLU": "utilities",
+          "XLV": "health care stocks", "XLY": "consumer stocks"}
+STOCKS = ("CS", "ADRC")  # common stock, and foreign companies listed in the US
+MOVER_PRICE, MOVER_VALUE = 5, 20_000_000  # leave out penny stocks and thin trading, which jump every day
+
+
+# --- shared pieces
+
+
+def web_link(url: str | None) -> str | None:
+    """Only ordinary web addresses become links, since the address comes from outside."""
+    return url if url and urlsplit(url).scheme in ("http", "https") else None
+
+
+def sourced(session: Session, claims: Iterable[dict]) -> list[Item]:
+    claims = list(claims)
+    found = {e.id: e for e in session.scalars(select(Evidence).where(
+        Evidence.id.in_({c["evidence_id"] for c in claims})))}
+    shown = []
+    for c in claims:
+        e = found.get(c["evidence_id"])
+        shown.append(Item(statement=c["statement"], quote=c["quote"], url=web_link(e and e.url), outlet=outlet(e) if e else "",
+                          title=e.title if e else "", at=e and (e.published_at or e.first_seen_at)))
+    return shown
+
+
+def outlet(e: Evidence) -> str:
+    host = (urlsplit(e.url or "").hostname or e.source).removeprefix("www.")
+    return e.author if e.author and e.kind != "social" else host
+
+
+def names(session: Session, tickers: Iterable[str]) -> dict[str, str]:
+    found = dict(session.execute(select(Asset.symbol, Asset.name).where(Asset.symbol.in_(set(tickers)))).all())
+    return {t: short_name(found.get(t) or t) for t in tickers}
+
+
+def short_name(name: str) -> str:
+    """Registered names carry the type of share, which says nothing to a reader."""
+    for tail in (" Common Stock", " Class A", " Ordinary Shares", " American Depositary Shares", " Common Shares"):
+        name = name.split(tail)[0]
+    return name.rstrip(" ,-")
+
+
+def history(session: Session, symbols: Iterable[str], since: date, now: datetime) -> dict[str, list[tuple[date, float]]]:
+    """Daily closes, restated for splits that have happened."""
+    symbols, found = set(symbols), defaultdict(list)
+    for symbol, start, close in session.execute(select(Bar.symbol, Bar.start, Bar.close).where(
+            Bar.symbol.in_(symbols), Bar.timeframe == "1Day", Bar.start >= new_york(since), Bar.first_seen_at <= now)
+            .order_by(Bar.start)):
+        found[symbol].append((start.astimezone(NEW_YORK).date(), close))
+    today = now.astimezone(NEW_YORK).date()
+    for symbol, day, ratio in session.execute(select(
+            Observation.entity, Observation.period_end, Observation.value).where(
+            Observation.series == "split", Observation.entity.in_(symbols), Observation.period_end <= today)):
+        rows = found.get(symbol)
+        if rows and rows[-1][0] >= day:
+            found[symbol] = [(d, c / float(ratio)) if d < day else (d, c) for d, c in rows]
+    return dict(found)
+
+
+def change(rows: Sequence[tuple[date, float]] | None, days: int) -> float | None:
+    if not rows or len(rows) <= days or not rows[-1 - days][1]:
+        return None
+    return rows[-1][1] / rows[-1 - days][1] - 1
+
+
+# --- account
+
+
+def account(session: Session, now: datetime) -> Item | None:
+    """The practice account after its latest settled day, or none if it was never opened."""
+    days = session.scalars(select(AccountDay).order_by(AccountDay.day)).all()
+    if not days:
+        return None
+    first, last = days[0], days[-1]
+    held = [p for p in positions(session, last.day, now)]
+    named = names(session, [p.entry.ticker for p in held])
+    return Item(
+        day=last.day, equity=last.equity, cash=last.cash, start=first.equity, opened=first.day,
+        gain=last.equity - first.equity, gain_pct=last.equity / first.equity - 1,
+        day_gain=last.equity - days[-2].equity if len(days) > 1 else None,
+        day_pct=last.equity / days[-2].equity - 1 if len(days) > 1 else None,
+        points=[(d.day, d.equity) for d in days], invested=sum(p.value for p in held),
+        positions=[Item(ticker=p.entry.ticker, name=named[p.entry.ticker], quantity=p.quantity, paid=p.paid, price=p.price,
+                        value=p.value, gain=(p.price - p.paid) * p.quantity, gain_pct=p.price / p.paid - 1, stop=p.stop,
+                        bought_on=p.bought_on, max_days=p.entry.max_days, theme_id=p.theme_id, thesis_id=p.entry.thesis_id,
+                        stale=p.priced_on != last.day) for p in sorted(held, key=lambda p: -p.value)])
+
+
+def halts(session: Session) -> list[str]:
+    return open_halts(session)
+
+
+def limits(session: Session, settings: Settings, shown: Item) -> list[Item]:
+    """How much of each limit the positions use."""
+    rules, by_theme = settings.limits, defaultdict(float)
+    for p in shown.positions:
+        by_theme[p.theme_id] += p.value
+    used = [Item(name="Invested in total", used=100 * shown.invested / shown.equity, most=rules.max_invested_pct, stops=False)]
+    if by_theme:
+        theme_id, value = max(by_theme.items(), key=lambda kv: kv[1])
+        used.append(Item(name=f"Largest theme: {session.get_one(Theme, theme_id).name}", used=100 * value / shown.equity,
+                         most=rules.max_theme_exposure_pct, stops=False))
+        top = shown.positions[0]
+        used.append(Item(name=f"Largest position: {top.name}", used=100 * top.value / shown.equity, most=rules.max_position_pct, stops=False))
+    peak = max(v for _, v in shown.points)
+    used.append(Item(name="Below its highest value", used=100 * (1 - shown.equity / peak), most=rules.kill_switch_drawdown_pct, stops=True))
+    return used
+
+
+def orders(session: Session, *, waiting: bool, limit: int = 20) -> list[Item]:
+    rows = session.execute(select(Order, Fill).outerjoin(Fill, Fill.order_id == Order.id).where(
+        Order.status == "open" if waiting else Order.status != "open")
+        .order_by(func.coalesce(Fill.day, Order.day).desc(), Order.id.desc()).limit(limit)).all()
+    named = names(session, [o.ticker for o, _ in rows])
+    return [Item(ticker=o.ticker, name=named[o.ticker], buy=o.kind == "entry", kind=o.kind, day=f.day if f else o.day,
+                 quantity=f.quantity if f else o.quantity, price=f.price if f else o.limit_price, status=o.status,
+                 filled=f is not None, reason=o.reason) for o, f in rows]
+
+
+def decisions(session: Session, limit: int = 12) -> list[Item]:
+    """What the limits made of each proposal, newest first."""
+    rows = session.execute(select(Proposal, RiskDecision).join(RiskDecision, RiskDecision.proposal_id == Proposal.id)
+                           .order_by(Proposal.id.desc()).limit(limit)).all()
+    named = names(session, [p.ticker for p, _ in rows])
+    return [Item(ticker=p.ticker, name=named[p.ticker], action=p.action, day=p.day, approved=d.approved, reasons=d.reasons,
+                 thesis_id=p.thesis_id, rationale=p.rationale) for p, d in rows]
+
+
+def pause_after_loss(session: Session, settings: Settings) -> str | None:
+    return day_loss(session, settings)
+
+
+# --- today
+
+
+def overview(session: Session, now: datetime) -> Item | None:
+    """The facts of the latest daily overview, by subject."""
+    run = session.scalars(select(AgentRun).where(
+        AgentRun.agent == "macro_themes", AgentRun.status == "succeeded", AgentRun.as_of <= now,
+        AgentRun.output.is_not(None)).order_by(AgentRun.as_of.desc(), AgentRun.id.desc()).limit(1)).first()
+    if run is None or not run.output:
+        return None
+    areas = [(AREAS.get(a["area"], a["area"]), sourced(session, a["claims"])) for a in run.output.get("overview", [])]
+    return Item(at=run.as_of, old=now - run.as_of > timedelta(days=4), areas=[Item(name=n, claims=c) for n, c in areas if c])
+
+
+def calendar(session: Session, settings: Settings, now: datetime) -> list[Item]:
+    return [Item(day=date.fromisoformat(e["day"]), name=e["event"]) for e in coming_up(session, settings, now)]
+
+
+def figures(session: Session, settings: Settings, now: datetime) -> list[Item]:
+    shown = []
+    for f in official_figures(session, settings, now):
+        yearly, before = f.get("percent_change_on_year"), f.get("previous")
+        if yearly is not None:
+            value, note = f"{yearly:+.1f}%", "over a year"
+        elif f["unit"] == "thousands" and before is not None:
+            value, note = f"{(f['value'] - before) * 1000:+,.0f}", "jobs on the month"
+        elif f["unit"] in ("percent", "percentage points"):
+            value, note = f"{f['value']:.2f}%", "" if before is None or before == f["value"] else f"was {before:.2f}%"
+        else:
+            value, note = f"{f['value']:,.1f}", "" if before is None else f"was {before:,.1f}"
+        shown.append(Item(name=f["name"], value=value, note=note, day=date.fromisoformat(f["date"])))
+    return shown
+
+
+# --- themes
+
+
+def themes(session: Session, now: datetime) -> list[Item]:
+    live = live_themes(session, now)
+    first = dict(session.execute(select(Theme.id, Theme.first_seen_at).where(Theme.id.in_([t.theme_id for t in live]))).all())
+    found = []
+    for t in live:
+        chain = last_chain(session, t.theme_id, now)
+        companies = session.execute(select(ChainLink.ticker, ChainLink.company).where(
+            ChainLink.run_id == chain.run_id).order_by(ChainLink.hop, ChainLink.id)).all() if chain else []
+        found.append(Item(id=t.theme_id, name=t.name, summary=t.summary, stage=t.stage, direction=t.direction,
+                          confidence=t.confidence, change=t.change, first=first[t.theme_id], at=t.as_of, rank=t.rank,
+                          companies=list(dict.fromkeys(c.ticker or c.company for c in companies))))
+    return found
+
+
+def theme(session: Session, theme_id: int, now: datetime) -> Item | None:
+    updates = session.scalars(select(ThemeUpdate).where(ThemeUpdate.theme_id == theme_id, ThemeUpdate.as_of <= now)
+                              .order_by(ThemeUpdate.as_of.desc(), ThemeUpdate.id.desc())).all()
+    if not updates:
+        return None
+    latest = updates[0]
+    # Only what changed is worth reading: the first view, then each new stage.
+    turns = [u for i, u in enumerate(updates) if i == len(updates) - 1 or u.stage != updates[i + 1].stage]
+    return Item(
+        **{k: getattr(latest, k) for k in ("name", "summary", "stage", "direction", "confidence", "gains", "loses",
+                                           "expected_signs", "disproof", "change", "horizon_days")},
+        id=theme_id, at=latest.as_of, first=session.get_one(Theme, theme_id).first_seen_at,
+        live=any(t.theme_id == theme_id for t in live_themes(session, now)), turns=turns,
+        claims=sourced(session, latest.claims), chain=chain(session, theme_id, now), forecasts=forecasts(session, now, theme_id=theme_id))
+
+
+def chain(session: Session, theme_id: int, now: datetime) -> Item | None:
+    """The latest trace of a theme to companies, as a tree."""
+    trace = last_chain(session, theme_id, now)
+    if trace is None:
+        return None
+    links = session.scalars(select(ChainLink).where(ChainLink.run_id == trace.run_id).order_by(ChainLink.id)).all()
+    prices = history(session, {k.ticker for k in links if k.ticker}, now.date() - timedelta(days=45), now)
+    nodes = {k.id: Item(id=k.id, company=short_name(k.company), ticker=k.ticker, product=k.product, mechanism=k.mechanism,
+                        bullish=k.direction == "bullish", hop=k.hop, share=k.revenue_exposure_pct, confidence=k.confidence,
+                        month=change(prices.get(k.ticker), 20), claims=sourced(session, k.claims), children=[]) for k in links}
+    for k in links:
+        if k.parent_link_id in nodes:
+            nodes[k.parent_link_id].children.append(nodes[k.id])
+    return Item(at=trace.as_of, roots=[nodes[k.id] for k in links if k.parent_link_id not in nodes], links=list(nodes.values()))
+
+
+# --- forecasts
+
+
+def forecasts(session: Session, now: datetime, *, theme_id: int | None = None, ticker: str | None = None,
+              limit: int = 100) -> list[Item]:
+    """Forecasts that were not replaced by a newer one, newest first."""
+    newer = aliased(Thesis)
+    query = select(Thesis).where(Thesis.created_at <= now, ~select(newer.id).where(newer.supersedes_id == Thesis.id).exists())
+    if theme_id is not None:
+        query = query.where(Thesis.theme_id == theme_id)
+    if ticker is not None:
+        query = query.where(Thesis.ticker == ticker)
+    return _forecasts(session, session.scalars(query.order_by(Thesis.created_at.desc(), Thesis.id.desc()).limit(limit)).all(), now)
+
+
+def forecast(session: Session, thesis_id: int, settings: Settings, now: datetime) -> Item | None:
+    row = session.get(Thesis, thesis_id)
+    if row is None:
+        return None
+    shown, = _forecasts(session, [row], now)
+    path, link = [], session.get(ChainLink, row.link_id) if row.link_id else None
+    while link:
+        path.insert(0, Item(company=short_name(link.company), ticker=link.ticker, product=link.product, mechanism=link.mechanism))
+        link = session.get(ChainLink, link.parent_link_id) if link.parent_link_id else None
+    shown.path, shown.claims = path, sourced(session, row.claims)
+    shown.ends = horizon_end(settings, row.created_at, row.horizon_days)
+    shown.review_claims = sourced(session, shown.review.claims) if shown.review else []
+    shown.theme = session.get_one(Theme, row.theme_id).name
+    shown.newer = session.scalar(select(Thesis.id).where(Thesis.supersedes_id == thesis_id))
+    return shown
+
+
+def _forecasts(session: Session, rows: Sequence[Thesis], now: datetime) -> list[Item]:
+    if not rows:
+        return []
+    named = names(session, [t.ticker for t in rows])
+    latest = select(func.max(Verdict.id)).where(Verdict.thesis_id.in_([t.id for t in rows])).group_by(Verdict.thesis_id)
+    reviews = {v.thesis_id: v for v in session.scalars(select(Verdict).where(Verdict.id.in_(latest)))}
+    prices = history(session, {x for t in rows for x in (t.ticker, t.benchmark)},
+                     min(t.created_at for t in rows).date() - timedelta(days=10), now)
+    shown = []
+    for t in rows:
+        lead, days = _lead(prices.get(t.ticker), prices.get(t.benchmark), t.created_at, t.horizon_days)
+        shown.append(Item(
+            **{k: getattr(t, k) for k in ("id", "ticker", "theme_id", "stance", "trade_type", "probability", "benchmark",
+                                          "horizon_days", "summary", "catalysts", "counterargument", "invalidation", "crowding_risk")},
+            name=named[t.ticker], at=t.created_at, review=reviews.get(t.id), lead=lead, days=days,
+            versus=VERSUS.get(t.benchmark, t.benchmark),
+            right=None if lead is None or t.stance == "no_view" else (lead > 0) == (t.stance == "bullish")))
+    return shown
+
+
+def _lead(own, other, made: datetime, horizon: int) -> tuple[float | None, int]:
+    """How far the stock is ahead of its benchmark since the last close before the forecast, up to the end of
+    its horizon, and how many trading days that covers."""
+    day = made.astimezone(NEW_YORK).date()
+    market = dict(other or [])
+    shared = [(d, c, market[d]) for d, c in own or [] if d in market]
+    before = [row for row in shared if d_before(row[0], day, made)]
+    after = [row for row in shared if not d_before(row[0], day, made)][:horizon]
+    if not before or not after:
+        return None, 0
+    start, end = before[-1], after[-1]
+    return end[1] / start[1] - end[2] / start[2], len(after)
+
+
+def d_before(price_day: date, day: date, made: datetime) -> bool:
+    """Whether that day's close was already known when the forecast was made."""
+    return price_day < day or (price_day == day and made.astimezone(NEW_YORK).hour >= 16)
+
+
+# --- markets
+
+
+def latest_day(session: Session, now: datetime) -> date | None:
+    """SPY's prices arrive last, so its latest day is the latest full one."""
+    start = session.scalar(select(func.max(Bar.start)).where(
+        Bar.symbol == MARKET, Bar.timeframe == "1Day", Bar.first_seen_at <= now))
+    return start and start.astimezone(NEW_YORK).date()
+
+
+def funds(session: Session, wanted: dict[str, str], now: datetime) -> list[Item]:
+    prices = history(session, wanted, now.date() - timedelta(days=100), now)
+    return [Item(ticker=t, name=name, price=prices[t][-1][1], day=change(prices[t], 1), month=change(prices[t], 20),
+                 values=[c for _, c in prices[t]][-60:]) for t, name in wanted.items() if t in prices]
+
+
+def movers(session: Session, now: datetime, count: int = 8) -> tuple[list[Item], list[Item]]:
+    """The largest rises and falls of the latest day among stocks that trade enough to matter."""
+    days = session.scalars(select(Bar.start).where(
+        Bar.symbol == MARKET, Bar.timeframe == "1Day", Bar.first_seen_at <= now).order_by(Bar.start.desc()).limit(2)).all()
+    if len(days) < 2:
+        return [], []
+    last, before = aliased(Bar), aliased(Bar)
+    split = select(Observation.id).where(Observation.series == "split", Observation.entity == last.symbol,
+                                         Observation.period_end == days[0].astimezone(NEW_YORK).date())
+    moved = (last.close / before.close - 1).label("moved")
+    query = select(last.symbol, Asset.name, last.close, moved).join(before, (before.symbol == last.symbol) & (
+        before.timeframe == last.timeframe) & (before.feed == last.feed)).join(Asset, Asset.symbol == last.symbol).where(
+        last.timeframe == "1Day", last.start == days[0], before.start == days[1], before.close >= MOVER_PRICE,
+        last.close * last.volume >= MOVER_VALUE, Asset.kind.in_(STOCKS), ~split.exists())
+    up, down = (session.execute(query.order_by(order).limit(count)).all() for order in (moved.desc(), moved))
+    return ([Item(ticker=r.symbol, name=short_name(r.name or r.symbol), price=r.close, day=r.moved) for r in up if r.moved > 0],
+            [Item(ticker=r.symbol, name=short_name(r.name or r.symbol), price=r.close, day=r.moved) for r in down if r.moved < 0])
+
+
+def search(session: Session, words: str, limit: int = 8) -> list[Item]:
+    words = words.strip()
+    if not words:
+        return []
+    exact, start = words.upper(), words.replace("\\", "").replace("%", "").replace("_", "")
+    rows = session.execute(select(Asset.symbol, Asset.name).where(or_(
+        Asset.symbol.ilike(f"{start}%"), Asset.name.ilike(f"{start}%"), Asset.name.ilike(f"% {start}%")))
+        .order_by((Asset.symbol == exact).desc(), Asset.kind.in_(STOCKS).desc(), Asset.name.ilike(f"{start}%").desc(),
+                  func.length(Asset.symbol), Asset.symbol).limit(limit)).all() if start else []
+    return [Item(ticker=r.symbol, name=short_name(r.name or r.symbol)) for r in rows]
+
+
+RANGES = {"1m": ("1 month", 31), "3m": ("3 months", 92), "1y": ("1 year", 366), "all": ("All", 10_000)}
+
+
+def company(session: Session, ticker: str, period: str, now: datetime) -> Item | None:
+    asset = session.scalar(select(Asset).where(Asset.symbol == ticker))
+    rows = history(session, [ticker], now.date() - timedelta(days=10_000), now).get(ticker, [])
+    if asset is None and not rows:
+        return None
+    shares, short = shares_outstanding(session, ticker, now), {r.name: r for r in crowding(session, ticker, now)}
+    shown = [r for r in rows if r[0] >= now.date() - timedelta(days=RANGES[period][1])]
+    last = session.scalars(select(Bar).where(Bar.symbol == ticker, Bar.timeframe == "1Day", Bar.first_seen_at <= now)
+                           .order_by(Bar.start.desc()).limit(1)).first()
+    year = [c for d, c in rows if d >= now.date() - timedelta(days=365)]
+    links = session.execute(select(ChainLink, Theme).join(Theme, Theme.id == ChainLink.theme_id).where(
+        ChainLink.ticker == ticker).order_by(ChainLink.id.desc())).all()
+    seen, reasons = set(), []
+    for link, about in links:  # the newest trace of each theme
+        if about.id not in seen:
+            seen.add(about.id)
+            reasons.append(Item(theme_id=about.id, theme=about.name, product=link.product, mechanism=link.mechanism,
+                                bullish=link.direction == "bullish", hop=link.hop))
+    ties = session.scalars(select(CompanyRelation).where(or_(
+        CompanyRelation.ticker == ticker, CompanyRelation.other_ticker == ticker))
+        .order_by(CompanyRelation.id.desc()).limit(40)).all()
+    return Item(
+        ticker=ticker, name=short_name(asset.name if asset and asset.name else ticker), fund=bool(asset and asset.kind == "ETF"),
+        price=rows[-1][1] if rows else None, day=rows[-1][0] if rows else None, moves=[
+            ("1 day", change(rows, 1)), ("1 week", change(rows, 5)), ("1 month", change(rows, 20))],
+        points=shown, traded=last and last.volume, low=min(year) if year else None, high=max(year) if year else None,
+        value=shares[0] * rows[-1][1] if shares and rows else None, short=short["short_pct_of_shares"].value,
+        short_day=short["short_pct_of_shares"].detail.get("settled"), reasons=reasons,
+        forecasts=forecasts(session, now, ticker=ticker, limit=10), news=news(session, now, ticker=ticker, limit=12),
+        ties=_ties(ties, ticker))
+
+
+def _ties(rows: Sequence[CompanyRelation], ticker: str) -> list[Item]:
+    """Each tie once, seen from this company. A supplier's customer is, from the other side, a buyer."""
+    mirror = {"supplier": "customer", "customer": "supplier"}
+    ties = {}
+    for r in rows:
+        own = r.ticker == ticker
+        kind = r.relation if own else mirror.get(r.relation)
+        name, symbol = (r.other, r.other_ticker) if own else (r.company, r.ticker)
+        if kind:
+            ties.setdefault((kind, symbol or name), Item(kind=kind, name=short_name(name), ticker=symbol, quote=r.quote))
+    return sorted(ties.values(), key=lambda t: (t.kind, t.name))
+
+
+# --- news
+
+
+KINDS = {"news": "News", "filing": "Company filings", "macro": "Government"}
+
+
+def news(session: Session, now: datetime, *, ticker: str | None = None, kind: str | None = None, important: bool = False,
+         before: int | None = None, limit: int = 40) -> list[Item]:
+    """Collected items, newest first, without near-copies. Social posts are only ever counted, never shown."""
+    query = select(Evidence, Triage).outerjoin(Triage, Triage.evidence_id == Evidence.id).where(
+        Evidence.kind.in_([kind] if kind in KINDS else list(KINDS)), Evidence.duplicate_of.is_(None),
+        Evidence.first_seen_at <= now)
+    if ticker:
+        query = query.where(or_(Evidence.tickers.contains([ticker]), Triage.tickers.contains([ticker])))
+    if important:
+        query = query.where(Triage.relevance == 3)
+    if before:
+        query = query.where(Evidence.id < before)
+    rows = session.execute(query.order_by(Evidence.id.desc()).limit(limit)).all()
+    return [Item(id=e.id, title=e.title, url=web_link(e.url), outlet=outlet(e), at=e.published_at or e.first_seen_at,
+                 tickers=list(dict.fromkeys(t.tickers if t else e.tickers))[:4], important=bool(t and t.relevance == 3),
+                 kind=KINDS[e.kind]) for e, t in rows]
+
+
+# --- the research itself
+
+
+def runs(session: Session, limit: int = 15) -> list[AgentRun]:
+    return list(session.scalars(select(AgentRun).order_by(AgentRun.id.desc()).limit(limit)))
+
+
+def busy_since(session: Session) -> datetime | None:
+    """When an agent that is still at work started, if one is."""
+    return session.scalar(select(func.min(AgentRun.started_at)).where(
+        AgentRun.status == "running", AgentRun.started_at > datetime.now(UTC) - timedelta(minutes=30)))

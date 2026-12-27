@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% import "parts.html" as ui with context %}
+{% block title %}{{ f.name }} forecast{% endblock %}
+{% block main %}
+<a class="back" href="/forecasts">Forecasts</a>
+<p class="label"><a href="/company/{{ f.ticker|urlencode }}">{{ f.name }}, {{ f.ticker }}</a></p>
+<h1>{{ ui.forecast_says(f) }}</h1>
+<div class="meta">{{ ui.verdict(f) }}<span class="quiet">Made {{ f.at|day }}{% if f.stance != "no_view" %}, ends {{ f.ends|day }}{% endif %}</span></div>
+{% if f.newer %}<p class="notice">A newer forecast replaces this one. <a href="/forecasts/{{ f.newer }}">Open it</a></p>{% endif %}
+{% if f.stance != "no_view" %}
+<div class="versus">
+  <div><b class="num">{{ (100 * f.probability)|round|int }}%</b><span>Forecast</span></div>
+  <div><b class="num">{% if f.review %}{{ (100 * f.review.adjusted_probability)|round|int }}%{% else %}–{% endif %}</b><span>Second opinion</span></div>
+  <div class="so"><b>{{ ui.so_far(f) }}</b><span>{% if f.lead is not none %}Its own price move minus that of {{ f.versus }}{% else %}Needs prices from after the forecast{% endif %}</span></div>
+</div>
+{% endif %}
+<div class="split">
+<div>
+<section><h2>The case</h2><p class="case">{{ f.summary }}</p></section>
+{% if f.path %}<section><h2>How the theme reaches it</h2><ol class="path"><li><a href="/themes/{{ f.theme_id }}">{{ f.theme }}</a></li>{% for p in f.path %}<li><b>{{ p.company }}</b>{{ p.mechanism }}</li>{% endfor %}</ol></section>{% endif %}
+<section><h2>The evidence</h2>{{ ui.claims(f.claims) }}</section>
+</div>
+<div class="rail">
+{% if f.review %}<section><h2>What the second opinion found</h2><ul class="plain">{% for r in f.review.reasons %}<li>{{ r }}</li>{% endfor %}</ul>
+{% if f.review.failed_claims %}<h3>Claims that did not hold up</h3><ul class="plain">{% for c in f.review.failed_claims %}<li>{{ c }}</li>{% endfor %}</ul>{% endif %}
+{% if f.review_claims %}{{ ui.claims(f.review_claims) }}{% endif %}</section>{% endif %}
+{% if f.counterargument %}<section><h2>The case against</h2><p>{{ f.counterargument }}</p></section>{% endif %}
+{% if f.invalidation %}<section><h2>It is wrong if</h2><p>{{ f.invalidation }}</p></section>{% endif %}
+{% if f.catalysts %}<section><h2>What could move it</h2><ul class="plain">{% for c in f.catalysts %}<li>{{ c }}</li>{% endfor %}</ul></section>{% endif %}
+</div>
+</div>
+{% endblock %}

@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% import "parts.html" as ui with context %}
+{% block title %}Research{% endblock %}
+{% block main %}
+<h1>Research</h1>
+<p class="lede">Collects news through the day, then finds themes, traces companies, writes forecasts and proposes practice trades.</p>
+<section>
+  {% set bad = health|selectattr("state", "equalto", "problem")|list %}
+  <div class="head"><h2>Sources</h2><span class="quiet">{{ health|selectattr("state", "equalto", "ok")|list|length }} working{% if bad %}, {{ bad|length }} with a problem{% endif %}</span></div>
+  <ul class="sources">{% for h in health|sort(attribute="state", reverse=True) %}
+  <li class="{{ {"ok": "ok", "problem": "bad", "not set": "off"}[h.state] }}"><b>{{ SOURCES.get(h.name, h.name) }}</b><span>{% if h.state == "ok" %}{{ "{:,}".format(h.rows_24h) }} new in a day{% elif h.state == "problem" %}Problem: {{ h.detail }}{% else %}Off: {{ h.detail }}{% endif %}</span></li>{% endfor %}</ul>
+</section>
+<section>
+  <div class="head"><h2>Agents at work</h2><span class="quiet">{% if billing == "plan" %}Covered by your Claude plan{% else %}${{ "%.2f"|format(spent) }} of ${{ "%.2f"|format(cap) }} spent today{% endif %}</span></div>
+  {% if runs %}<div class="scroll"><table class="stack"><thead><tr><th>Agent</th><th>Started</th><th>Result</th></tr></thead><tbody>{% for r in runs %}<tr><td><b>{{ r.agent|replace("_", " ")|capitalize }}</b></td><td data-l="Started">{{ r.started_at|ago }}</td><td data-l="Result">{{ {"running": "Working", "succeeded": "Done", "failed": "Failed", "blocked": "Stopped by the spending cap"}[r.status] }}{% if r.error %}<small>{{ r.error|truncate(160) }}</small>{% endif %}</td></tr>{% endfor %}</tbody></table></div>
+  {% else %}<p class="empty">No agent has run yet.</p>{% endif %}
+</section>
+{% endblock %}

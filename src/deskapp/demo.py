@@ -1,0 +1,417 @@
+"""Sample data for looking at the app before the research has run.
+
+It fills a separate database whose name ends in `_demo`. Companies, news and forecasts are invented.
+Trades are not: they go through the real simulator (`tradingdesk.paper`), so the account adds up.
+"""
+
+import os
+import random
+from datetime import UTC, date, datetime, timedelta
+
+from alembic import command
+from alembic.config import Config
+from sqlalchemy import create_engine, text
+from sqlalchemy.engine import URL
+from sqlalchemy.orm import Session, sessionmaker
+
+from tradingdesk.budget import NEW_YORK
+from tradingdesk.calendar import next_trading_day, order_day
+from tradingdesk.collectors import COLLECTORS
+from tradingdesk.collectors.base import new_york
+from tradingdesk.config import ROOT, Settings
+from tradingdesk.evidence import add_evidence
+from tradingdesk.paper import settle
+from tradingdesk.risk import price_tick
+from tradingdesk.tables import (
+    AgentRun, Asset, Bar, CalendarEvent, Candidate, ChainLink, CollectorRun, CompanyRelation, Observation,
+    Order, Proposal, RiskDecision, Theme, ThemeChain, ThemeUpdate, Thesis, Triage, Verdict,
+)
+
+DAYS = 100  # weekdays of prices
+ACCOUNT_DAYS = 34  # trading days since the practice account opened
+
+FUNDS = {"SPY": ("S&P 500 fund", 684, .0004), "QQQ": ("Nasdaq 100 fund", 622, .0006), "IWM": ("Small companies fund", 251, .0001),
+         "XLB": ("Materials fund", 91, .0002), "XLC": ("Communication fund", 117, .0003), "XLE": ("Energy fund", 88, -.0004),
+         "XLF": ("Financials fund", 54, .0002), "XLI": ("Industrials fund", 156, .0009), "XLK": ("Technology fund", 289, .0007),
+         "XLP": ("Consumer staples fund", 78, -.0003), "XLRE": ("Real estate fund", 41, -.0001),
+         "XLU": ("Utilities fund", 88, .001), "XLV": ("Health care fund", 153, .0003),
+         "XLY": ("Consumer discretionary fund", 238, .0001)}
+
+# Ticker: name, starting price, daily drift, daily swing, millions of shares.
+COMPANIES = {
+    "NGTX": ("Northgrid Transformers", 61.4, .0046, .019, 118), "ALDS": ("Alder Specialty Steel", 38.2, .0028, .018, 164),
+    "KSTL": ("Kestrel Insulating Oils", 17.9, .0021, .021, 72), "HVLC": ("Havelock Cable", 84.6, .0024, .016, 95),
+    "PRWS": ("Prairie Switchgear", 29.7, .0009, .022, 60), "CLRP": ("Clearpath Pipe", 44.3, .0022, .017, 88),
+    "BRSS": ("Brasswell Valves", 26.8, .0031, .02, 51), "TRNX": ("Trenchline Equipment", 112.5, .0007, .015, 140),
+    "ORAX": ("Oravex Capsules", 52.1, .0017, .02, 130), "SNKR": ("Sunday Snacks", 71.9, -.0021, .013, 310),
+    "MDWL": ("Meadowell Pharma", 203.4, .0012, .016, 420), "LGHT": ("Lighterage Lines", 33.6, -.0034, .023, 76),
+    "PNTN": ("Pontoon Containers", 21.2, -.0018, .022, 98), "SKYF": ("Skyferry Drones", 9.4, .0052, .038, 84),
+    "RURL": ("Ruralink Pharmacies", 18.8, .0008, .019, 67), "CELL": ("Cellwright Batteries", 14.6, .0011, .029, 150)}
+
+# What the sample news says: ticker or none, outlet, title, sentence that is quoted, age in days.
+NEWS = [
+    ("NGTX", "Grid Weekly", "Transformer waits stretch to four years as data centers sign up for power",
+     "Utilities now wait up to four years for a large power transformer, twice as long as in 2023.", .3),
+    ("NGTX", "Northgrid Transformers", "Northgrid books record orders and adds a second plant",
+     "Orders on hand rose 46% to $3.1 billion, and the new plant opens in the second quarter.", 46),
+    ("ALDS", "Metals Ledger", "Only three mills in North America make the steel transformers need",
+     "Alder is one of three North American makers of the electrical steel used in transformer cores.", 6),
+    ("ALDS", "Alder Specialty Steel", "Alder annual report",
+     "Electrical steel made up 38% of our revenue this year.", 21),
+    ("KSTL", "Kestrel Insulating Oils", "Kestrel signs a five-year supply deal with Northgrid",
+     "Kestrel will supply all insulating oil for Northgrid's new plant for five years.", 3),
+    ("HVLC", "Havelock Cable", "Havelock raises its outlook on grid demand",
+     "Power cable for utilities is 61% of our sales and the fastest growing part.", 33),
+    ("CLRP", "Public Works Today", "Cities speed up lead pipe replacement ahead of the deadline",
+     "Forty-two cities moved their lead pipe replacement forward by at least two years.", .6),
+    ("BRSS", "Brasswell Valves", "Brasswell quarterly report",
+     "Water utilities bought 54% of the valves we sold this quarter.", 12),
+    (None, "Environment desk", "Agency releases $4.2 billion for water pipes",
+     "The agency released $4.2 billion in loans and grants for replacing lead service lines.", 1.1),
+    ("ORAX", "Pharma Current", "Weight-loss tablets win over patients who avoid injections",
+     "Prescriptions for the tablet form passed one million in its first ten weeks.", 14),
+    ("SNKR", "Retail Brief", "Snack makers see smaller baskets in homes that take weight-loss drugs",
+     "Households with a user bought 9% fewer salty snacks than before.", 13),
+    ("LGHT", "Harbor Notes", "Carriers return to the canal as insurance costs fall",
+     "Two of the five largest carriers sent their ships back through the canal this month.", .8),
+    ("SKYF", "Aviation Monitor", "Regulator clears longer drone flights over farmland",
+     "The final rule allows flights beyond the pilot's sight in thinly populated areas from March.", 5),
+    ("RURL", "Skyferry Drones", "Skyferry and Ruralink will deliver medicine in nine states",
+     "Ruralink will offer drone delivery from 210 pharmacies in nine states.", 6),
+    (None, "Central bank watch", "Fed holds rates and signals patience",
+     "The committee left its target range unchanged and said it wants to see more progress on inflation.", 5),
+    (None, "Labor report", "Hiring cooled again in November",
+     "Employers added 71,000 jobs in November, fewer than in October.", 9)]
+
+THEMES = [
+    dict(name="Data centers are outgrowing the power grid", stage="building", direction="bullish", confidence=.78,
+         horizon_days=90, seen=26, news=[0, 1, 2],
+         summary="New data centers need more power than the grid can deliver, so utilities are ordering transformers and "
+                 "cable years ahead. The few companies that make them can raise prices.",
+         gains=["Electrical equipment", "Specialty steel", "Cable makers"], loses=["Utilities that must buy late"],
+         expected_signs=["More utilities raise their spending plans in January", "Transformer makers report longer waiting times"],
+         disproof="Large technology companies cancel or delay data center orders, or waiting times start to shorten.",
+         change="A trade report now puts the wait at four years, up from three."),
+    dict(name="Cities are replacing lead pipes sooner", stage="emerging", direction="bullish", confidence=.64,
+         horizon_days=120, seen=8, news=[6, 8],
+         summary="New federal money and a firm deadline are pushing cities to replace lead water pipes years earlier than "
+                 "planned. Demand for pipes and valves rises before most investors have noticed.",
+         gains=["Pipe and valve makers", "Trenching equipment"], loses=["City budgets"],
+         expected_signs=["More cities publish earlier start dates", "Pipe makers report larger orders"],
+         disproof="The deadline is moved back, or the money is paid out more slowly than announced.",
+         change="The agency released the first $4.2 billion."),
+    dict(name="Weight-loss drugs are moving to tablets", stage="building", direction="mixed", confidence=.7,
+         horizon_days=90, seen=19, news=[9, 10],
+         summary="Tablets reach people who would not take injections. Drug and capsule makers gain, while snack makers sell less.",
+         gains=["Drug makers", "Capsule makers"], loses=["Snack makers"],
+         expected_signs=["Weekly prescriptions keep rising", "Food companies mention smaller baskets"],
+         disproof="Many patients stop within three months, or insurers refuse to pay for tablets.",
+         change="Prescriptions passed one million."),
+    dict(name="Drones can fly further over farmland", stage="emerging", direction="bullish", confidence=.52,
+         horizon_days=60, seen=5, news=[12, 13],
+         summary="A final rule allows long drone flights in thinly populated areas from March. Rural pharmacies are the first "
+                 "customers.",
+         gains=["Drone operators", "Rural pharmacies"], loses=["Local couriers"],
+         expected_signs=["More delivery contracts before March"], disproof="A court suspends the rule.",
+         change="New theme."),
+    dict(name="Ships are returning to the short route", stage="fading", direction="bearish", confidence=.66,
+         horizon_days=45, seen=29, news=[11],
+         summary="Shorter routes free up ships, so freight prices and the profits of shipping lines fall.",
+         gains=["Importers"], loses=["Shipping lines", "Container lessors"],
+         expected_signs=["Freight prices fall for a third week"], disproof="Attacks resume and insurers raise prices again.",
+         change="Two more carriers went back, and prices already reflect most of it.")]
+
+# Per theme: key, parent, ticker or name, product, mechanism, direction, share of revenue, sure, news item.
+CHAINS = {
+    0: [("a", None, "NGTX", "Large power transformers", "Utilities order years ahead, so its order book and prices rise.", "bullish", None, .9, 1),
+        ("b", "a", "ALDS", "Electrical steel", "Every transformer core needs this steel, and only three mills in North America make it.", "bullish", 38, .8, 3),
+        ("c", "a", "KSTL", "Insulating oil", "Large transformers are filled with it, and Northgrid buys from Kestrel alone.", "bullish", None, .75, 4),
+        ("d", "b", "Tanager Silicon", "Silicon for steel", "Electrical steel needs high-purity silicon. The company is private.", "bullish", None, .5, 2),
+        ("e", None, "HVLC", "Power cable", "New connections to the grid need cable as well as transformers.", "bullish", 61, .85, 5),
+        ("f", "e", "PRWS", "Switchgear", "Each new connection needs switches that cut the power safely.", "bullish", None, .6, 0)],
+    1: [("a", None, "CLRP", "Water pipes", "Cities buy its pipes when they replace lead lines.", "bullish", None, .8, 6),
+        ("b", "a", "BRSS", "Service valves", "Every replaced line gets a new valve.", "bullish", 54, .75, 7),
+        ("c", None, "TRNX", "Trenching machines", "Contractors need more machines to open the streets.", "bullish", None, .55, 6)],
+    2: [("a", None, "MDWL", "Weight-loss tablets", "It sells the best-known tablet.", "bullish", None, .8, 9),
+        ("b", "a", "ORAX", "Capsules and coatings", "It makes the coating that lets the drug survive the stomach.", "bullish", None, .7, 9),
+        ("c", None, "SNKR", "Salty snacks", "Households that take the drug buy fewer snacks.", "bearish", None, .65, 10)],
+    3: [("a", None, "SKYF", "Drone delivery", "The rule allows the long flights its business depends on.", "bullish", None, .7, 12),
+        ("b", "a", "RURL", "Rural pharmacies", "Delivery by drone brings customers who live far away.", "bullish", None, .5, 13)],
+    4: [("a", None, "LGHT", "Container shipping", "Shorter trips free up ships, and freight prices fall.", "bearish", None, .75, 11),
+        ("b", "a", "PNTN", "Container leasing", "Shipping lines return leased containers when trips get shorter.", "bearish", None, .6, 11)]}
+
+# Ticker, theme, stance, type, probability, benchmark, days, age in trading days, verdict, the skeptic's probability, texts.
+FORECASTS = [
+    ("NGTX", 0, "bullish", "fundamental", .66, "XLI", 40, 26, "pass", .61, [1],
+     "Orders grew 46% and the wait for a transformer is still getting longer. A second plant lets Northgrid turn those orders into sales next year.",
+     "The stock has already risen a lot, so much of this may be in the price.", "Orders fall for one quarter, or the new plant is delayed past June.",
+     ["The growth in orders is confirmed by the company's own report.", "The price already reflects part of it, so I lowered the odds a little."]),
+    ("HVLC", 0, "bullish", "fundamental", .62, "XLI", 60, 17, "pass", .58, [5],
+     "Utility cable is most of its sales and the fastest growing part, and the company just raised its outlook.",
+     "Copper prices can eat the gain, because contracts pass on higher costs with a delay.", "The company lowers its outlook, or copper rises more than 15%.",
+     ["The sales share is stated by the company.", "Copper is a real risk, but contracts limit it."]),
+    ("BRSS", 1, "bullish", "fundamental", .63, "XLI", 60, 7, "pass", .59, [7],
+     "More than half of its valves go to water utilities, and every replaced lead line needs one. Few analysts cover the company.",
+     "Cities are slow buyers, so orders may arrive after this forecast ends.", "The next quarterly report shows no growth in orders from utilities.",
+     ["The link from pipes to valves is well supported.", "Timing is the weak point."]),
+    ("ALDS", 0, "bullish", "fundamental", .6, "XLB", 60, 2, "weaken", .54, [3, 2],
+     "It is one of three makers of a steel that every transformer needs, and that steel is 38% of its sales.",
+     "The other 62% of its sales depend on cars, where demand is falling.", "A new mill is announced, or car demand drops faster than steel for the grid grows.",
+     ["The shortage is well documented.", "The forecast understates how much the car business can weigh on results."]),
+    ("SKYF", 3, "bullish", "event", .57, "IWM", 40, 1, "reject", .46, [12, 13],
+     "The new rule removes the biggest limit on its business and takes effect in March.",
+     "The company loses money and may sell new shares.", "The rule is suspended, or new shares are sold below today's price.",
+     ["The rule was expected for months, and the stock has nearly doubled.", "No source shows how much money the new flights bring in."]),
+    ("SNKR", 2, "bearish", "fundamental", .58, "XLP", 60, 5, "pass", .56, [10],
+     "Homes that take weight-loss drugs buy 9% fewer salty snacks, and tablets reach far more homes than injections did.",
+     "The company can raise prices or sell smaller packs.", "The next report shows sales volumes growing again.",
+     ["The effect is measured, but only in a survey."]),
+    ("MDWL", 2, "no_view", "fundamental", .5, "XLV", 60, 5, None, None, [9],
+     "Demand is strong, but the price already assumes several more years of it. The evidence does not favor either side.",
+     "", "", [])]
+
+BUYS = {"NGTX": 25, "HVLC": 16, "BRSS": 6}  # ticker and how many trading days ago it was bought
+
+OVERVIEW = [("industry_trends", [(0, "Large power transformers now take up to four years to arrive"),
+                                 (9, "Weight-loss tablets passed one million prescriptions in ten weeks")]),
+            ("regulation_spending_courts", [(8, "$4.2 billion was released to replace lead water pipes"),
+                                            (12, "Drones may fly beyond the pilot's sight over farmland from March")]),
+            ("trade_and_foreign_affairs", [(11, "Two of the five largest carriers are back on the shorter sea route")]),
+            ("central_banks", [(14, "The Fed left its interest rate unchanged")]),
+            ("growth_inflation_jobs_credit", [(15, "Employers added 71,000 jobs in November, fewer than in October")]),
+            ("technology_and_events", [])]
+
+FIGURES = {"DFEDTARU": (3.75, 3.75, 1), "UNRATE": (4.4, 4.3, 30), "CPIAUCSL": (325.4, 324.9, 30), "DGS10": (4.12, 4.15, 1),
+           "DGS2": (3.55, 3.56, 1), "PAYEMS": (159_700, 159_629, 30), "DTWEXBGS": (120.8, 121.1, 1)}
+
+
+def open_demo(url: URL, settings: Settings, now: datetime | None = None) -> sessionmaker[Session]:
+    """Create or refill the sample database next to the real one. Its name must end in `_demo`."""
+    url = url.set(database=f"{(url.database or 'desk').removesuffix('_demo')}_demo")
+    server = create_engine(url.set(database="postgres"), isolation_level="AUTOCOMMIT")
+    with server.connect() as c:
+        if not c.scalar(text("select 1 from pg_database where datname = :name"), {"name": url.database}):
+            c.execute(text(f'create database "{url.database}"'))
+    server.dispose()
+    engine = create_engine(url)
+    with engine.begin() as c:
+        c.execute(text("drop schema public cascade; create schema public"))
+    # The migrations read this variable. It stays set, so nothing in a demo can reach the real database.
+    os.environ["DATABASE_URL"] = url.render_as_string(hide_password=False)
+    command.upgrade(Config(ROOT / "alembic.ini"), "head")
+    sessions = sessionmaker(engine)
+    fill(sessions, settings, now or datetime.now(UTC))
+    return sessions
+
+
+def fill(sessions: sessionmaker[Session], settings: Settings, now: datetime) -> None:
+    rng = random.Random(11)
+    days = _price_days(settings, now)
+    with sessions.begin() as s:
+        _prices(s, rng, days)
+        run = _run(s, "macro_research", now - timedelta(hours=2, minutes=9), minutes=4)
+        evidence = [_news(s, i, now) for i in range(len(NEWS))]
+        _figures(s, now)
+        overview = [{"area": area, "claims": [_claim(evidence, i, said) for i, said in facts]} for area, facts in OVERVIEW]
+        run = _run(s, "macro_themes", now - timedelta(hours=2, minutes=5), minutes=3, output={
+            "overview": overview, "upcoming": [], "themes": [], "ended": []})
+        s.add_all(Triage(run_id=run.id, evidence_id=i, seen_at=now - timedelta(hours=1), topics=["sample"],
+                         tickers=[t] if t else [], rejected_tickers=[], event_type="other", real_world_action=True,
+                         relevance=3 - (n % 2), manipulation_risk="low") for n, ((t, *_), i) in enumerate(zip(NEWS, evidence)))
+        themes = _themes(s, run, evidence, now)
+        links = _chains(s, themes, evidence, now)
+        _candidates(s, settings, links, now)
+        _collectors(s, settings, now)
+        theses = _forecasts(s, days, themes, links, evidence, now)
+    _trades(sessions, settings, days, theses, now)
+
+
+def _price_days(settings: Settings, now: datetime) -> list[date]:
+    """The last trading days whose prices would have arrived by now."""
+    found, day = [], now.astimezone(NEW_YORK).date()
+    while len(found) < DAYS:
+        if day.weekday() < 5 and day not in settings.market_holidays and new_york(day, 20, 15) <= now:
+            found.append(day)
+        day -= timedelta(days=1)
+    return found[::-1]
+
+
+def _prices(s: Session, rng: random.Random, days: list[date]) -> None:
+    seen = datetime.combine(days[0], datetime.min.time(), UTC)
+    market = [rng.gauss(0, .007) for _ in days]
+    drift_away = sum(market) / len(market)
+    market = [m - drift_away for m in market]  # so that the index ends near where it began
+    for symbol, (name, price, drift, swing, shares) in {
+            **{k: (n, p, d, .004, 900) for k, (n, p, d) in FUNDS.items()}, **COMPANIES}.items():
+        fund = symbol in FUNDS
+        s.add(Asset(symbol=symbol, name=name, kind="ETF" if fund else "CS", exchange="XNYS", first_seen_at=seen))
+        if not fund:
+            s.add(Observation(source="demo", series="shares_outstanding", entity=symbol, period_start=days[-9],
+                              period_end=days[-9], value=shares * 1_000_000, first_seen_at=seen))
+        for day, shared in zip(days, market):
+            before, price = price, price * (1 + drift + shared + rng.gauss(0, 0 if symbol == "SPY" else swing))
+            opened = before + (price - before) * rng.uniform(0, .5)
+            wide = price * swing * .35
+            volume = (60e6 if fund else shares * 9_000) * rng.uniform(.7, 1.5)
+            s.add(Bar(symbol=symbol, timeframe="1Day", feed="US", start=new_york(day), open=round(opened, 2),
+                      high=round(max(opened, price) + wide, 2), low=round(min(opened, price) - wide, 2), close=round(price, 2),
+                      volume=round(volume), first_seen_at=new_york(day, 20, 15)))
+
+
+def _run(s: Session, agent: str, at: datetime, minutes: float = 2, output: dict | None = None) -> AgentRun:
+    run = AgentRun(agent=agent, prompt_version="sample", model="claude-opus-5-6", as_of=at, started_at=at,
+                   finished_at=at + timedelta(minutes=minutes), inputs={}, input_evidence_ids=[], output=output,
+                   billing="plan", cost_usd=0, status="succeeded")
+    s.add(run)
+    s.flush()
+    return run
+
+
+def _news(s: Session, index: int, now: datetime) -> int:
+    ticker, outlet, title, sentence, age = NEWS[index]
+    at = now - timedelta(days=age)
+    return add_evidence(s, source="sample", kind="news", url=f"https://example.com/news/{index + 1}", author=outlet,
+                        title=title, text=f"{title}. {sentence}", published_at=at, first_seen_at=at,
+                        tickers=[ticker] if ticker else [])[0]
+
+
+def _claim(evidence: list[int], index: int, statement: str | None = None) -> dict:
+    return {"statement": statement or NEWS[index][3], "evidence_id": evidence[index], "quote": NEWS[index][3]}
+
+
+def _figures(s: Session, now: datetime) -> None:
+    for series, (value, before, step) in FIGURES.items():
+        day = now.date() - timedelta(days=3 if step == 1 else 27)
+        for on, number in ((day, value), (day - timedelta(days=step), before), (day - timedelta(days=365), value / 1.027)):
+            s.add(Observation(source="fred", series=series, period_start=on, period_end=on, value=number,
+                              first_seen_at=now - timedelta(days=2)))
+    today = now.astimezone(NEW_YORK).date()
+    for ahead, name in ((2, "Pending home sales"), (4, "Weekly jobless claims"), (9, "Jobs report"), (12, "Consumer prices")):
+        s.add(CalendarEvent(source="sample", name=name, day=today + timedelta(days=ahead), first_seen_at=now - timedelta(days=9)))
+
+
+def _themes(s: Session, run: AgentRun, evidence: list[int], now: datetime) -> list[Theme]:
+    found = []
+    for rank, t in enumerate(THEMES, 1):
+        first = now - timedelta(days=t["seen"])
+        theme = Theme(run_id=run.id, name=t["name"], first_seen_at=first)
+        s.add(theme)
+        s.flush()
+        fields = {k: v for k, v in t.items() if k not in ("seen", "news")} | {
+            "claims": [_claim(evidence, i) for i in t["news"]]}
+        if t["seen"] > 7:  # how it looked when it was first found
+            old = _run(s, "macro_themes", first)
+            s.add(ThemeUpdate(theme_id=theme.id, run_id=old.id, as_of=first, rank=rank, **fields | {
+                "stage": "building" if t["stage"] == "fading" else "emerging",
+                "confidence": round(t["confidence"] - .14, 2), "change": "New theme."}))
+        s.add(ThemeUpdate(theme_id=theme.id, run_id=run.id, as_of=run.as_of, rank=rank, **fields))
+        found.append(theme)
+    return found
+
+
+def _chains(s: Session, themes: list[Theme], evidence: list[int], now: datetime) -> dict[str, ChainLink]:
+    links: dict[str, ChainLink] = {}
+    for index, rows in CHAINS.items():
+        run = _run(s, "chain_links", now - timedelta(hours=1, minutes=50 - 5 * index))
+        s.add(ThemeChain(theme_id=themes[index].id, run_id=run.id, as_of=run.as_of, stage=THEMES[index]["stage"]))
+        made: dict[str, ChainLink] = {}
+        for key, parent, who, product, why, direction, share, sure, item in rows:
+            name = COMPANIES[who][0] if who in COMPANIES else who
+            link = ChainLink(
+                run_id=run.id, theme_id=themes[index].id, parent_link_id=made[parent].id if parent else None,
+                hop=made[parent].hop + 1 if parent else 1, need=product, product=product, company=name,
+                ticker=who if who in COMPANIES else None, mechanism=why, direction=direction, revenue_exposure_pct=share,
+                effect="results", confidence=sure, claims=[_claim(evidence, item)], created_at=run.as_of)
+            s.add(link)
+            s.flush()
+            made[key] = links[who] = link
+    for company, relation, other, item in (("NGTX", "supplier", "KSTL", 4), ("NGTX", "supplier", "ALDS", 2),
+                                           ("SKYF", "customer", "RURL", 13)):
+        s.add(CompanyRelation(
+            run_id=run.id, evidence_id=evidence[item], company=COMPANIES[company][0], company_key=COMPANIES[company][0].lower(),
+            ticker=company, relation=relation, other=COMPANIES[other][0], other_key=COMPANIES[other][0].lower(),
+            other_ticker=other, quote=NEWS[item][3], source_date=now - timedelta(days=NEWS[item][4]), first_seen_at=now))
+    return links
+
+
+def _candidates(s: Session, settings: Settings, links: dict[str, ChainLink], now: datetime) -> None:
+    listed = sorted((k for k in links.values() if k.ticker), key=lambda k: (-k.confidence, k.ticker))
+    s.add_all(Candidate(as_of=now - timedelta(hours=1), ticker=k.ticker, theme_id=k.theme_id, link_id=k.id, direction=k.direction,
+                        small_risky=k.ticker == "SKYF", score=round(k.confidence * .5, 3), rank=i, selected=i <= 4,
+                        detail={"company": k.company, "hop": k.hop}) for i, k in enumerate(listed, 1))
+
+
+def _collectors(s: Session, settings: Settings, now: datetime) -> None:
+    for i, name in enumerate(sorted(COLLECTORS)):
+        if settings.collectors[name].enabled:
+            at = now - timedelta(minutes=1 + i % 5)
+            s.add(CollectorRun(collector=name, since=at - timedelta(days=1), started_at=at, finished_at=at,
+                               status="succeeded", received=40 + 7 * i, added=12 + 5 * i))
+
+
+def _forecasts(s: Session, days: list[date], themes: list[Theme], links: dict[str, ChainLink], evidence: list[int],
+               now: datetime) -> dict[str, Thesis]:
+    made = {}
+    for ticker, theme, stance, kind, odds, benchmark, horizon, age, verdict, second, items, summary, against, wrong, reasons in FORECASTS:
+        at = min(new_york(days[-age], 7), now - timedelta(minutes=30))
+        run = _run(s, "thesis", at)
+        thesis = Thesis(
+            run_id=run.id, theme_id=themes[theme].id, ticker=ticker, stance=stance, trade_type=kind, probability=odds,
+            benchmark=benchmark, horizon_days=horizon, link_id=links[ticker].id, summary=summary,
+            catalysts=THEMES[theme]["expected_signs"], counterargument=against, invalidation=wrong, crowding_risk="medium",
+            claims=[_claim(evidence, i) for i in items], created_at=at)
+        s.add(thesis)
+        s.flush()
+        made[ticker] = thesis
+        if verdict:
+            s.add(Verdict(run_id=_run(s, "skeptic", at + timedelta(minutes=4)).id, thesis_id=thesis.id, verdict=verdict,
+                          adjusted_probability=second, reasons=reasons, failed_claims=[], created_at=at + timedelta(minutes=5)))
+    s.expunge_all()
+    return made
+
+
+def _trades(sessions: sessionmaker[Session], settings: Settings, days: list[date], theses: dict[str, Thesis],
+            now: datetime) -> None:
+    """Open the account, then live through each day with the real simulator."""
+    for back in range(ACCOUNT_DAYS, 0, -1):
+        day = days[-back]
+        settle(sessions, settings, new_york(day, 21))
+        for ticker, ago in BUYS.items():
+            if back == ago + 1:
+                _buy(sessions, settings, theses[ticker], day, next_trading_day(settings, day), new_york(day, 21))
+    with sessions.begin() as s:
+        day = order_day(settings, now)
+        run = _run(s, "portfolio_manager", now - timedelta(minutes=20))
+        for ticker, reasons in (("ALDS", []), ("SKYF", ["the skeptic rejected it"])):
+            thesis = theses[ticker]
+            p = Proposal(run_id=run.id, thesis_id=thesis.id, ticker=ticker, action="buy", priority=1, rationale=thesis.summary,
+                         day=day, created_at=run.as_of)
+            s.add(p)
+            s.flush()
+            order = None if reasons else _order(s, settings, thesis, days[-1], day, run.as_of)
+            s.add(RiskDecision(proposal_id=p.id, approved=not reasons, reasons=reasons, order_id=order and order.id,
+                               detail={"decided_by": "" if reasons else "position size"}, created_at=run.as_of))
+
+
+def _buy(sessions, settings: Settings, thesis: Thesis, close_day: date, day: date, now: datetime) -> None:
+    with sessions.begin() as s:
+        run = _run(s, "portfolio_manager", now)
+        p = Proposal(run_id=run.id, thesis_id=thesis.id, ticker=thesis.ticker, action="buy", priority=1,
+                     rationale=thesis.summary, day=day, created_at=now)
+        s.add(p)
+        s.flush()
+        order = _order(s, settings, thesis, close_day, day, now)
+        s.add(RiskDecision(proposal_id=p.id, approved=True, reasons=[], order_id=order.id,
+                           detail={"decided_by": "position size"}, created_at=now))
+
+
+def _order(s: Session, settings: Settings, thesis: Thesis, close_day: date, day: date, now: datetime) -> Order:
+    close = s.query(Bar.close).filter(Bar.symbol == thesis.ticker, Bar.start == new_york(close_day)).scalar()
+    limit = price_tick(close * 1.02)
+    order = Order(client_order_id=f"{day:%Y%m%d}-{thesis.ticker}-buy", mode="paper", thesis_id=thesis.id, ticker=thesis.ticker,
+                  kind="entry", day=day, quantity=int(settings.account.paper_equity_usd * .05 / limit), limit_price=limit,
+                  stop_price=price_tick(close * .88), max_days=thesis.horizon_days, small_risky=False,
+                  reason=f"forecast #{thesis.id}", status="open", created_at=now)
+    s.add(order)
+    s.flush()
+    return order
