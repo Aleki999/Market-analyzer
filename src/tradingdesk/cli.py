@@ -7,6 +7,7 @@ from typing import Annotated
 
 import anthropic
 import typer
+import yaml
 from alembic import command
 from alembic.config import Config
 from sqlalchemy import create_engine, select
@@ -15,8 +16,10 @@ from sqlalchemy.orm import sessionmaker
 from .agents import AgentError, run_agent
 from .alerts import alert_on_changes
 from .budget import spent_today_usd
+from .chains import ChainError, check_chain, map_chains, rank_candidates
 from .collectors import COLLECTORS
 from .collectors.base import AlreadyRunning, run_collector
+from .companies import read_reports
 from .config import ROOT, Env, load_settings
 from .evidence import add_evidence, withdraw_posts
 from .health import check_health, coverage, due, erase_old_posts
@@ -245,6 +248,94 @@ def run_macro(as_of: AsOf = None):
                + "".join(f"\n  - {c['statement']} ({c['reason']})" for c in result.dropped_claims))
     typer.echo((f"{result.pages} web pages read" if result.searched else "Replay, so no web search")
                + f", ${result.cost_usd:.4f}")
+
+
+@app.command("chain")
+def run_chain(as_of: AsOf = None):
+    """Trace themes that are new or have changed stage to the companies they affect."""
+    settings, sessions, client = load_settings(), open_database(), open_claude()
+    try:
+        job = map_chains(sessions, settings, client, as_of=parse_as_of(as_of) if as_of else None)
+    except (AgentError, ChainError) as e:
+        typer.echo(str(e), err=True)
+        raise typer.Exit(1) from e
+    for result in job.done:
+        typer.echo(f"\n{result.theme} (#{result.theme_id})")
+        for link in result.links:
+            pad = "  " * link.hop
+            exposure = "unknown" if link.revenue_exposure_pct is None else f"{link.revenue_exposure_pct:g}%"
+            typer.echo(f"{pad}{link.hop}. {link.company} ({link.ticker or 'no US ticker'}, {link.direction}, "
+                       f"{link.confidence:.0%} sure, exposure {exposure}): {link.product}\n{pad}   {link.mechanism}")
+            for c in link.claims:
+                typer.echo(f'{pad}   [{c.evidence_id}] "{c.quote}"')
+        for name in result.unsupported:
+            typer.echo(f"  Left out, no supported claim: {name}")
+        for name in result.rejected_tickers:
+            typer.echo(f"  Ticker rejected: {name}")
+        typer.echo(f"  {result.ties} new ties in the company map, {len(result.dropped_claims)} claims dropped, "
+                   f"{result.pages} web pages read, ${result.cost_usd:.4f}")
+    for name in job.failed:
+        typer.echo(f"No usable answer for {name}", err=True)
+    if job.waiting:
+        typer.echo(f"\nLeft for the next run: {'; '.join(job.waiting)}")
+    if job.stopped_by:
+        typer.echo(f"Stopped: {job.stopped_by}", err=True)
+    if job.failed or job.stopped_by:
+        raise typer.Exit(1)
+    if not job.done:
+        typer.echo("No theme is new or has changed stage.")
+
+
+@app.command("candidates")
+def run_candidates(as_of: AsOf = None):
+    """Rank the companies that the current themes lead to, by code, and select the best few."""
+    rows = rank_candidates(open_database(), load_settings(), parse_as_of(as_of))
+
+    def number(value, form: str) -> str:
+        return "?" if value is None else format(value, form)
+
+    if not rows:
+        typer.echo("No listed companies yet: run `desk chain` first.")
+    for c in rows:
+        d = c.detail
+        mark = "*" if c.selected else " "
+        typer.echo(f"{mark} {c.rank or '-':>3} {c.ticker:6} {c.direction:8} score {number(c.score, '.3f'):>5}  "
+                   f"${number(d['close'], '.2f')}  value ${number(d['market_value'], ',.0f')}  "
+                   f"trades ${number(d['dollar_volume'], ',.0f')} a day  "
+                   f"since theme {number(d.get('since_theme'), '+.1%')}"
+                   + (f"  small_risky: {', '.join(d['small_risky_because'])}" if c.small_risky else "")
+                   + (f"  not ranked: {d['missing']}" if "missing" in d else ""))
+
+
+@app.command("map-companies")
+def run_map_companies(as_of: AsOf = None):
+    """Read annual reports of companies in the chains, and add their named customers and suppliers."""
+    settings, sessions, client = load_settings(), open_database(), open_claude()
+    try:
+        result = read_reports(sessions, settings, client, as_of=parse_as_of(as_of))
+    except AgentError as e:
+        typer.echo(str(e), err=True)
+        raise typer.Exit(1) from e
+    typer.echo(f"{result.read} reports read, {result.unusable} without a usable answer, {result.ties} new ties, "
+               f"{result.dropped} claims dropped, ${result.cost_usd:.4f}")
+
+
+@app.command("check-chains")
+def run_check_chains(path: Path):
+    """Test the chain mapper on supply chains you know. Costs about as much as `desk chain` per theme."""
+    known = yaml.safe_load(path.read_text())
+    if not isinstance(known, list) or not all(isinstance(k, dict) and k.get("theme") and k.get("expected") for k in known):
+        raise typer.BadParameter("the file needs a list of entries, each with `theme` and `expected`")
+    settings, sessions, client = load_settings(), open_database(), open_claude()
+    for entry in known:
+        try:
+            check = check_chain(sessions, settings, client, entry["theme"], [str(e) for e in entry["expected"]])
+        except AgentError as e:
+            typer.echo(str(e), err=True)
+            raise typer.Exit(1) from e
+        typer.echo(f"\n{check.theme}: {len(check.found)} of {len(entry['expected'])} found, ${check.cost_usd:.4f}")
+        for name in ("found", "missed", "unsupported", "others"):
+            typer.echo(f"  {name}: {', '.join(getattr(check, name)) or 'none'}")
 
 
 @app.command("export-labels")

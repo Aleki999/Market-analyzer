@@ -11,6 +11,7 @@ import feedparser
 
 from ..budget import NEW_YORK
 from ..http import Http, SourceError
+from ..companies import chain_tickers
 from ..triage import followed_tickers
 from .base import Context, collector, html_to_text, new_york
 
@@ -106,16 +107,36 @@ def _save_filing(ctx: Context, http: Http, accession: str, cik: int, tickers: di
             parts.append(f"[{kind}]\n{html_to_text(body[1])}")
     items = re.findall(r"^ITEM INFORMATION:\s*(.+)$", raw, re.M)
     ctx.save_evidence(
-        kind="filing", external_id=accession, author=company,
+        source="sec_filings", kind="filing", external_id=accession, author=company,
         url=f"https://www.sec.gov/Archives/edgar/data/{cik}/{accession}-index.html",
         title=f"{company}: {form}" + (f" ({'; '.join(i.strip() for i in items)})" if items else ""),
         text="\n\n".join(parts), tickers=tickers.get(cik, []), published_at=accepted, public_at=accepted)
 
 
+@collector("sec_annual", "sec_user_agent")
+def annual_reports(ctx: Context) -> None:
+    """The latest annual report of each company that a theme led to, for the company map."""
+    ctx.rebuilding = True  # an old report must not look like today's news
+    with ctx.sessions() as session:
+        wanted = chain_tickers(session, ctx.settings, ctx.now)
+    if not wanted:
+        return
+    http = _http(ctx)
+    by_company = _tickers(http)
+    companies = {t: cik for cik, names in by_company.items() for t in names}
+    for cik in dict.fromkeys(companies[t.replace(".", "-")] for t in wanted if t.replace(".", "-") in companies):
+        recent = http.json(f"https://data.sec.gov/submissions/CIK{cik:010}.json")["filings"]["recent"]
+        # Newest first. Foreign companies file other forms and are left out.
+        accession = next((a for a, form in zip(recent["accessionNumber"], recent["form"]) if form == "10-K"), None)
+        if accession and not ctx.has_evidence(accession, "sec_filings"):
+            _save_filing(ctx, http, accession, cik, by_company)
+
+
 @collector("sec_facts", "sec_user_agent")
 def facts(ctx: Context) -> None:
     with ctx.sessions() as session:
-        followed = followed_tickers(session, ctx.settings, ctx.now)
+        followed = list(dict.fromkeys([*chain_tickers(session, ctx.settings, ctx.now),
+                                       *followed_tickers(session, ctx.settings, ctx.now)]))
     if not followed:
         return
     http = _http(ctx)

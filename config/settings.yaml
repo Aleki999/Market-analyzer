@@ -52,6 +52,7 @@ collectors:
   # quiet_hours: alert if runs succeed but nothing new arrives for this long (omit to skip).
   # lookback_days: how far back the first run reaches.
   sec_filings: {interval_minutes: 10, quiet_hours: 100, lookback_days: 1}
+  sec_annual: {interval_minutes: 1440, lookback_days: 1}
   sec_facts: {interval_minutes: 1440, lookback_days: 1}
   fred_calendar: {interval_minutes: 720, lookback_days: 1}
   fomc_calendar: {interval_minutes: 1440, lookback_days: 1}
@@ -93,6 +94,14 @@ macro:
   calendar_days: 14         # about 10 trading days
   history_days: 30          # a theme not seen for this long starts afresh
 
+chains:
+  themes_per_day: 2         # new or changed themes traced to companies, most important first
+  candidates_per_day: 4     # companies passed on for deeper research
+  max_evidence: 40
+  max_map_rows: 100         # known supplier and customer links shown to the agent
+  filings_per_day: 5        # annual reports read for the company map, a few cents each
+  filing_chars: 16000       # passages about customers and suppliers, not the whole report
+
 benchmarks: [SPY, QQQ, IWM, XLB, XLC, XLE, XLF, XLI, XLK, XLP, XLRE, XLU, XLV, XLY]
 
 fred_series: [DFF, DFEDTARU, DGS2, DGS10, T10Y2Y, CPIAUCSL, CPILFESL, PCEPI, PCEPILFE,
@@ -107,6 +116,10 @@ agents:
   macro_research: {model: claude-opus-5-6, effort: medium, max_tokens: 12000,
                    web: {searches: 6, pages: 8, page_tokens: 5000}}
   macro_themes: {model: claude-opus-5-6, effort: high, max_tokens: 20000}
+  chain_research: {model: claude-opus-5-6, effort: medium, max_tokens: 12000,
+                   web: {searches: 4, pages: 6, page_tokens: 5000}}
+  chain_links: {model: claude-opus-5-6, effort: high, max_tokens: 20000}
+  company_map: {model: claude-opus-5-6, effort: low, max_tokens: 6000}
   smoke: {model: claude-opus-5-6, effort: low, max_tokens: 4000}
 
 web_search_usd: 0.01        # $10 per 1,000 searches, from the same page as the prices below

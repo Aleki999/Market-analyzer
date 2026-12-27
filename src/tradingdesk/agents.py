@@ -111,6 +111,7 @@ def run_agent[T: BaseModel](
     as_of: datetime | None = None,
     prompts_dir: Path = ROOT / "prompts",
     text_chars: int | None = None,
+    excerpts: dict[int, str] | None = None,
     check: Callable[[T], None] | None = None,
 ) -> AgentResult[T]:
     """Run one agent, record it, and return output whose every claim was found in the evidence.
@@ -118,7 +119,7 @@ def run_agent[T: BaseModel](
     Raises BudgetExceeded without calling Claude if the call could pass the daily cap, and
     AgentFailed if the call fails, as BadReply if the reply is refused, cut short or invalid. `check`
     can raise ValueError to reject a reply. Partial output is never returned. `text_chars` cuts long
-    items short, except web pages.
+    items short, except web pages. `excerpts` replaces the text shown of an item with parts of it.
 
     An agent with `web` in its settings searches the web and answers in free text, so its output model
     has the one field `text`. Its result lists the pages it read, for the caller to save as evidence.
@@ -143,7 +144,7 @@ def run_agent[T: BaseModel](
                 "published_at": e.published_at.isoformat() if e.published_at else None,
                 "title": e.title,
                 # Web pages were already cut to size when Claude opened them.
-                "text": e.text if e.kind == "web" else e.text[:text_chars],
+                "text": (excerpts or {}).get(e.id) or (e.text if e.kind == "web" else e.text[:text_chars]),
                 **({"url": e.url} if e.kind == "web" else {}),
             } for e in evidence],
         }, ensure_ascii=False)

@@ -591,3 +591,19 @@ def test_fomc_calendar_reads_the_decision_day(sessions, settings, env, web):
     collect(sessions, settings, env, web, "fomc_calendar")
     assert sorted((e.day, e.name) for e in rows(sessions, CalendarEvent)) == [
         (date(year, 1, 27), "FOMC rate decision"), (date(year, 5, 1), "FOMC rate decision and projections")]
+
+
+def test_annual_reports_are_fetched_once_and_dated_when_filed(sessions, settings, env, web):
+    settings.watchlist = ["ACME"]
+    raw = ("<ACCEPTANCE-DATETIME>20260225163000\nCONFORMED SUBMISSION TYPE:\t10-K\n"
+           "COMPANY CONFORMED NAME:\tACME CORP\n<DOCUMENT>\n<TYPE>10-K\n<TEXT><p>Gridco is a customer.</p></TEXT>")
+    web.add("company_tickers", {"0": {"cik_str": 7, "ticker": "ACME", "title": "Acme"}})
+    web.add("submissions/CIK0000000007", {"filings": {"recent": {
+        "accessionNumber": ["0000000007-26-000009", "0000000007-26-000002", "0000000007-25-000002"],
+        "form": ["8-K", "10-K", "10-K"]}}})
+    web.add("0000000007-26-000002.txt", raw)
+    for _ in range(2):  # the second run is no longer a first run, and the date must still be the filing's
+        collect(sessions, settings, env, web, "sec_annual")
+    report, = rows(sessions, Evidence)
+    assert (report.source, report.title, report.tickers) == ("sec_filings", "ACME CORP: 10-K", ["ACME"])
+    assert report.backfilled and report.first_seen_at == report.published_at

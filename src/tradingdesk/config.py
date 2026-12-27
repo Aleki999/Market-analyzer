@@ -101,6 +101,15 @@ class MacroConfig(Strict):
     history_days: int = Field(gt=0)
 
 
+class ChainConfig(Strict):
+    themes_per_day: int = Field(gt=0)
+    candidates_per_day: int = Field(gt=0)
+    max_evidence: int = Field(gt=0, le=200)
+    max_map_rows: int = Field(ge=0)
+    filings_per_day: int = Field(ge=0)
+    filing_chars: int = Field(gt=0)
+
+
 class Settings(Strict):
     account: Account
     budget: Budget
@@ -117,6 +126,7 @@ class Settings(Strict):
     triage: TriageConfig
     signals: SignalConfig
     macro: MacroConfig
+    chains: ChainConfig
     agents: dict[str, AgentConfig]
     prices: dict[str, ModelPrice]
     web_search_usd: float = Field(ge=0)  # per search

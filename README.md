@@ -2,7 +2,7 @@
 
 A daily research pipeline in which AI agents find market themes, trace them to companies and argue against each idea, while plain code sizes positions and places orders. It runs on paper money by default.
 
-**Status:** step 4 of 12, the daily overview and themes. Bluesky, the Federal Reserve, its meeting calendar and the Federal Register have been tested for real, and GDELT delivers data but often refuses requests. Every other source, and every call to Claude, has been tested only against stand-in replies. It does not trace themes to companies or trade yet.
+**Status:** step 5 of 12, from daily themes to a short list of companies. Bluesky, the Federal Reserve, its meeting calendar and the Federal Register have been tested for real, and GDELT delivers data but often refuses requests. Every other source, and every call to Claude, has been tested only against stand-in replies. It does not judge companies or trade yet.
 
 ## Set up
 
@@ -23,7 +23,7 @@ To see the spending cap work, set `daily_cap_usd` to `0.01` in `config/settings.
 | Collector | What it saves | What you need in `.env` |
 |---|---|---|
 | `massive_news`, `massive_prices`, `massive_splits`, `massive_tickers`, `massive_short_interest` | News, daily prices of all US stocks, splits, the list of tickers, short interest | `MASSIVE_API_KEY` ([free](https://massive.com/stocks), end-of-day, personal use) |
-| `sec_filings`, `sec_facts` | 8-K, 10-Q and other filings, company accounts | `SEC_USER_AGENT` (a name and contact address, which the SEC asks for) |
+| `sec_filings`, `sec_annual`, `sec_facts` | New 8-K, 10-Q and other filings, then the latest annual report and the accounts of companies we follow | `SEC_USER_AGENT` (a name and contact address, which the SEC asks for) |
 | `fred` | Economic figures with every revision | `FRED_API_KEY` (free) |
 | `fred_calendar` | When those figures are next published | `FRED_API_KEY` |
 | `fomc_calendar` | Dates of Federal Reserve rate decisions | nothing |
@@ -106,6 +106,7 @@ On the server, run it at 06:00 New York time on weekdays, after a fresh triage:
 ```
 CRON_TZ=America/New_York
 0 6 * * 1-5 cd /path/to/market-analyzer && uv run desk triage && uv run desk signals && uv run desk macro
+30 6 * * 1-5 cd /path/to/market-analyzer && (uv run desk chain; uv run desk collect sec_facts; uv run desk candidates; uv run desk collect sec_annual; uv run desk map-companies)
 ```
 
 It also runs on market holidays, which costs one run and does no harm.
@@ -113,6 +114,42 @@ It also runs on market holidays, which costs one run and does no harm.
 `--as-of` replays a past moment without web search. It refuses if later themes already exist, so use a separate database for replays.
 
 **Check it yourself** for ten days: read the overview and look for a claim that its quote does not support. Code checks that a quote is real, not that it proves the point.
+
+## Trace themes to companies
+
+```sh
+uv run desk chain                # trace new or changed themes, at most 2 a day
+uv run desk collect sec_facts    # share counts and accounts of the companies it found
+uv run desk candidates           # rank them with plain code and mark the best 4
+uv run desk collect sec_annual   # their latest annual reports
+uv run desk map-companies        # read who their customers and suppliers are
+```
+
+`chain` also runs in two stages: one agent searches the web, the next writes the links, up to four steps out from the theme. A link without a verified quote is dropped, and so is everything that follows from it. A ticker is kept only if it is listed and its registered name resembles the company's. A share of revenue is kept only if a quote contains the number.
+
+The company map (`company_relations`) grows with every chain and annual report. Each tie has its quote, source and date, and later chains start from it. Only annual reports of companies that a theme led to are read, at most 5 a day. Many reports name no customer.
+
+`candidates` multiplies four numbers from 0 to 1:
+
+| Part | Meaning |
+|---|---|
+| confidence | How sure the agent was of each link, multiplied along the chain |
+| exposure | 1 if at least half of revenue depends on the product, 0.25 if none does or no source says |
+| room | 1 if the stock has not moved in the expected direction in 5 days, 0.5 after its usual 5-day move, less after more |
+| liquidity | 1 if the largest allowed position is within 1% of a day's trading |
+
+These weights are a starting point, not a tested formula. A stock below $5, or worth under $300 million or an unknown amount, is labelled `small_risky` and never dropped for it. A stock without recent prices is listed but not ranked.
+
+**Check it on chains you know.** Write five of them in a file such as `labels/chains.yaml`. The agent sees the theme but never the companies you expect.
+
+```yaml
+- theme: Utilities order transformers years ahead because data centers need power
+  expected: [Eaton, Hubbell]     # names or tickers
+```
+
+```sh
+uv run desk check-chains labels/chains.yaml   # found, missed, unsupported and other companies
+```
 
 ## Tests
 
@@ -125,6 +162,6 @@ uv run pytest
 
 Before each call, the runner reserves the most that call could cost. If that would pass the daily cap, the call is refused. When the reply arrives, the reserve is replaced by the real cost. A lost connection keeps its reserve, because the call may still have been billed. The day starts at midnight in New York.
 
-An agent that searches the web reads everything it has found again before each new search, so its cost is harder to predict. `desk macro` reserves about $5 before searching. That is a cautious estimate, not a strict limit, because a long PDF can exceed the page size. If the day has less than that left, the run is refused.
+An agent that searches the web reads everything it has found again before each new search, so its cost is harder to predict. `desk macro` reserves about $5 before searching. That is a cautious estimate, not a strict limit, because a long PDF can exceed the page size. If the day has less than that left, the run is refused. Each theme in `desk chain` reserves about $3 in the same way, and themes that do not fit wait for the next run.
 
 The cap relies on the prices in `config/settings.yaml`, so update them if Anthropic changes its prices. Set a spending limit in the Claude Console as well.

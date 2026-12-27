@@ -4,7 +4,6 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
-from urllib.parse import urlsplit
 
 import anthropic
 from rapidfuzz import fuzz
@@ -12,12 +11,12 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.orm import Session, sessionmaker
 
-from .agents import WebPage, run_agent
 from .budget import NEW_YORK
 from .config import Settings
-from .evidence import add_evidence, normalize
-from .records import MacroReport, ResearchNotes
+from .evidence import normalize
+from .records import MacroReport
 from .records import Theme as ThemeRecord
+from .stages import research_and_write
 from .tables import CalendarEvent, Evidence, Signal, Theme, ThemeUpdate, Triage
 
 MAX_THEMES = 8
@@ -63,26 +62,19 @@ def macro(sessions: sessionmaker[Session], settings: Settings, client: anthropic
     if not ids:
         raise MacroError("no relevant tagged evidence in that period: run `desk collect` and `desk triage`")
 
-    pages, cost, moment = [], Decimal(0), now
-    if live:
-        notes = run_agent(sessions, settings, client, "macro_research", ResearchNotes, inputs=inputs,
-                          evidence_ids=ids, as_of=now, text_chars=settings.macro.research_chars)
-        pages, cost = notes.pages, notes.cost_usd
-        moment = datetime.now(UTC)
-        ids += [i for i in save_pages(sessions, pages, moment) if i not in ids]
-        inputs = inputs | {"research_notes": notes.output.text}
-
     known = {t["theme_id"]: t["name"] for t in earlier}
-    reply = run_agent(sessions, settings, client, "macro_themes", MacroReport, inputs=inputs,
-                      evidence_ids=ids, as_of=moment, text_chars=settings.macro.write_up_chars,
-                      check=lambda report: _check(report, known))
+    reply = research_and_write(
+        sessions, settings, client, researcher="macro_research", writer="macro_themes",
+        output_model=MacroReport, inputs=inputs, evidence_ids=ids, now=now, live=live,
+        research_chars=settings.macro.research_chars, write_up_chars=settings.macro.write_up_chars,
+        check=lambda report: _check(report, known))
     report = reply.output
     unsupported = [t.name for t in report.themes if not t.claims]
     report.themes = [t for t in report.themes if t.claims]
     report.upcoming = [u for u in report.upcoming if u.claims]
-    themes = save_themes(sessions, report.themes, known, reply.run_id, moment)
-    return MacroResult(report, themes, calendar, reply.dropped_claims, unsupported, len(pages),
-                       cost + reply.cost_usd, live)
+    themes = save_themes(sessions, report.themes, known, reply.run_id, reply.moment)
+    return MacroResult(report, themes, calendar, reply.dropped_claims, unsupported, reply.pages,
+                       reply.cost_usd, live)
 
 
 # --- what the agents are shown
@@ -144,13 +136,6 @@ def earlier_themes(session: Session, settings: Settings, now: datetime) -> list[
 
 
 # --- what is kept
-
-
-def save_pages(sessions: sessionmaker[Session], pages: Sequence[WebPage], moment: datetime) -> list[int]:
-    with sessions.begin() as session:
-        return [add_evidence(session, source="web", kind="web", external_id=p.url, url=p.url,
-                             author=urlsplit(p.url).hostname, title=p.title.replace("\x00", ""),
-                             text=p.text.replace("\x00", ""), first_seen_at=moment)[0] for p in pages]
 
 
 def _check(report: MacroReport, known: dict[int, str]) -> None:

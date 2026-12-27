@@ -75,9 +75,34 @@ class ChainLink(Record):
     ticker: str | None
     mechanism: str
     direction: Literal["bullish", "bearish"]
-    revenue_exposure_pct: float | None = Field(ge=0, le=100, description="null if unknown")
+    revenue_exposure_pct: float | None = Field(
+        ge=0, le=100, description="Share of the company's revenue, null unless a quote shows the number")
+    effect: Literal["results", "sentiment", "unknown"] = Field(
+        description="Whether it would show in reported results or mainly in how traders feel")
     confidence: Probability
     claims: list[Claim]
+
+
+class Relation(Record):
+    """`other` is a supplier, customer or substitute of `company`, or a material it needs."""
+
+    company: str
+    ticker: str | None
+    relation: Literal["supplier", "customer", "substitute", "material"]
+    other: str
+    other_ticker: str | None
+    revenue_pct: float | None = Field(
+        ge=0, le=100, description="For a customer, its share of the company's revenue if the quote says")
+    claims: list[Claim]
+
+
+class ChainReport(Record):
+    links: list[ChainLink] = Field(description="At most 30, each parent before its children")
+    relations: list[Relation] = Field(description="Lasting business ties that the evidence states")
+
+
+class CompanyMapReport(Record):
+    relations: list[Relation]
 
 
 class Thesis(Record):

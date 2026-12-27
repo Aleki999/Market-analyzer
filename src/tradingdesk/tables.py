@@ -274,6 +274,70 @@ class ThemeUpdate(Base):
     claims: Mapped[list[dict]]
 
 
+class ThemeChain(Base):
+    """That a theme was traced to companies, and at which stage. Its links share the run_id."""
+
+    __tablename__ = "theme_chains"
+    __table_args__ = (UniqueConstraint("run_id"), Index(None, "theme_id", "as_of"))
+
+    theme_id: Mapped[int] = mapped_column(ForeignKey("themes.id"))
+    run_id: Mapped[int] = mapped_column(ForeignKey("agent_runs.id"))
+    as_of: Mapped[datetime]
+    stage: Mapped[str]
+
+
+class CompanyRelation(Base):
+    """One sourced statement that `other` is a supplier, customer, substitute or material of a company.
+
+    A newer source for the same tie is a new row, so the map shows how fresh each tie is.
+    """
+
+    __tablename__ = "company_relations"
+    __table_args__ = (
+        UniqueConstraint("company_key", "relation", "other_key", "evidence_id"),
+        CheckConstraint(one_of("relation", "supplier", "customer", "substitute", "material"), name="relation"),
+        CheckConstraint("revenue_pct between 0 and 100", name="revenue_pct"),
+        Index(None, "ticker"),
+        Index(None, "other_ticker"),
+        Index(None, "other_key"),
+    )
+
+    run_id: Mapped[int] = mapped_column(ForeignKey("agent_runs.id"))
+    evidence_id: Mapped[int] = mapped_column(ForeignKey("evidence.id"))
+    company: Mapped[str]
+    company_key: Mapped[str]  # the name in lower case without "Inc" and the like
+    ticker: Mapped[str | None]
+    relation: Mapped[str]
+    other: Mapped[str]
+    other_key: Mapped[str]
+    other_ticker: Mapped[str | None]
+    revenue_pct: Mapped[float | None]
+    quote: Mapped[str]
+    source_date: Mapped[datetime | None]
+    first_seen_at: Mapped[datetime]
+
+
+class Candidate(Base):
+    """A company that a theme points to, with what code measured about its stock at as_of."""
+
+    __tablename__ = "candidates"
+    __table_args__ = (
+        UniqueConstraint("as_of", "ticker"),
+        CheckConstraint(one_of("direction", "bullish", "bearish"), name="direction"),
+    )
+
+    as_of: Mapped[datetime]
+    ticker: Mapped[str]
+    theme_id: Mapped[int] = mapped_column(ForeignKey("themes.id"))
+    link_id: Mapped[int] = mapped_column(ForeignKey("chain_links.id"))
+    direction: Mapped[str]
+    small_risky: Mapped[bool]
+    score: Mapped[float | None]  # null when it can't be ranked; detail says why
+    rank: Mapped[int | None]
+    selected: Mapped[bool]
+    detail: Mapped[dict]
+
+
 class ChainLink(Base):
     __tablename__ = "chain_links"
     __table_args__ = (
@@ -294,6 +358,7 @@ class ChainLink(Base):
     mechanism: Mapped[str]
     direction: Mapped[str]
     revenue_exposure_pct: Mapped[float | None]
+    effect: Mapped[str]
     confidence: Mapped[float]
     claims: Mapped[list[dict]]
     created_at: Mapped[datetime]

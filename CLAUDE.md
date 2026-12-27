@@ -30,3 +30,7 @@ Models: claude-haiku-5-5 for triage, claude-opus-5-6 for all other agents. Check
 - An agent with `web` in its settings searches the web and answers in free text. Its pages must be saved with `save_pages` before another agent can cite them. Web pages are not triaged, so our own research can't raise a topic's mention count.
 - Social posts are never shown to an agent that writes claims. They reach it as counts in the signals.
 - `themes` holds a theme's lasting id. What each run said is a row in `theme_updates`.
+- An agent with a research stage goes through `research_and_write` in `stages.py`, which saves the pages and skips the web in a replay.
+- `chain_links` rows belong to the chain in `theme_chains` with the same `run_id`. Read only a theme's latest chain, since older ones are history.
+- A number an agent reports about a company is kept only if one of its quotes contains it (`states` in `companies.py`).
+- The chain mapper must not see the expected companies of `check-chains`.

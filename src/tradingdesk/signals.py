@@ -65,7 +65,7 @@ def compute(sessions: sessionmaker[Session], settings: Settings, as_of: datetime
         recent = [m for m in mentions if m.age < RECENT_DAYS]
         topics = sorted({*settings.topics, *(t for m in recent if m.relevance for t in m.topics)})
         tickers = sorted({*settings.watchlist, *(t for m in recent if m.relevance >= 2 for t in m.tickers)})
-        prices = _Prices(session, settings, as_of, [*tickers, *(t for m in mentions if m.age < 14 and m.relevance >= 2 for t in m.tickers)])
+        prices = Prices(session, settings, as_of, [*tickers, *(t for m in mentions if m.age < 14 and m.relevance >= 2 for t in m.tickers)])
 
         rows: list[Row] = []
         for kind, names in (("topic", topics), ("ticker", tickers)):
@@ -79,7 +79,7 @@ def compute(sessions: sessionmaker[Session], settings: Settings, as_of: datetime
                              default=None)
                 if kind == "ticker":
                     rows += prices.rows(name)
-                    rows += _crowding(session, name, as_of)
+                    rows += crowding(session, name, as_of)
                     linked = [name]
                 else:
                     linked = _linked_tickers(about)
@@ -217,7 +217,7 @@ def _linked_tickers(mentions: Iterable[Mention], limit: int = 10) -> list[str]:
     return [t for t, _ in sorted(named.items(), key=lambda kv: (-kv[1], kv[0]))[:limit]]
 
 
-class _Prices:
+class Prices:
     def __init__(self, session: Session, settings: Settings, as_of: datetime, tickers: list[str]):
         self.as_of, self.session = as_of, session
         self.sectors = [b for b in settings.benchmarks if b.startswith(SECTORS)]
@@ -242,6 +242,22 @@ class _Prices:
                 for earlier in [d for d in bars if d < day]:
                     close, volume = bars[earlier]
                     bars[earlier] = close / float(ratio), volume * float(ratio)
+
+    def close(self, symbol: str) -> float | None:
+        """The close on the latest trading day, or null if it is old or the stock did not trade."""
+        latest = None if self.old else self.series.get(symbol, {}).get(self.calendar[-1])
+        return latest and latest[0]
+
+    def dollar_volume(self, symbol: str) -> float | None:
+        """The average of the past 20 trading days. A day without trades counts as zero."""
+        if self.old or len(self.calendar) < 20 or symbol not in self.series:
+            return None
+        return mean(c * v for c, v in (self.series[symbol].get(d, (0, 0)) for d in self.calendar[-20:]))
+
+    def days_since(self, moment: datetime) -> int | None:
+        """Trading days from the last close before that moment to the latest one."""
+        before = [d for d in self.calendar if d < moment.astimezone(NEW_YORK).date()]
+        return len(self.calendar) - len(before) if before and not self.old else None
 
     def change(self, symbol: str, days: int) -> float | None:
         """Return over the past trading days, or null if the stock did not trade at either end."""
@@ -307,7 +323,7 @@ class _Prices:
         return [*rows, volume]
 
 
-def _crowding(session: Session, symbol: str, as_of: datetime) -> list[Row]:
+def crowding(session: Session, symbol: str, as_of: datetime) -> list[Row]:
     """Short interest, which is reported twice a month and is about two weeks old when published."""
     def latest(series: str, limit: int = 1) -> list[tuple[date, float]]:
         return [(d, float(v)) for d, v in session.execute(
@@ -339,7 +355,7 @@ def _crowding(session: Session, symbol: str, as_of: datetime) -> list[Row]:
     return [row, percent]
 
 
-def _lead_gap(kind: str, name: str, rising: float | None, linked: list[str], prices: _Prices,
+def _lead_gap(kind: str, name: str, rising: float | None, linked: list[str], prices: Prices,
               config: SignalConfig) -> Row:
     """The mention score where attention is rising but the linked stocks have not moved, otherwise 0."""
     row = Row(kind, name, "lead_gap", detail={"tickers": linked})
