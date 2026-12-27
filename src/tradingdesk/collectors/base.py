@@ -17,7 +17,7 @@ from ..budget import NEW_YORK
 from ..config import Env, Settings
 from ..evidence import add_evidence, find_near_duplicate, fingerprint
 from ..http import Http
-from ..tables import Bar, CollectorRun, CollectorState, Evidence, Observation
+from ..tables import Bar, CalendarEvent, CollectorRun, CollectorState, Evidence, Observation
 
 COMPARED_KINDS = ("news", "macro", "web")
 
@@ -118,6 +118,21 @@ class Context:
         self._insert(Observation, ({"source": self.name, "entity": "", "version": "",
                                     **{k: v for k, v in r.items() if k != "public_at"},
                                     **self._seen(r["public_at"])} for r in rows))
+
+    def save_calendar(self, events: Iterable[tuple[date, str]]) -> None:
+        """Replace this source's future events. A date that disappeared is marked, not deleted."""
+        events, today = set(events), self.now.astimezone(NEW_YORK).date()
+        self.received += len(events)
+        with self.sessions.begin() as session:
+            known = {(e.day, e.name): e for e in session.scalars(select(CalendarEvent).where(
+                CalendarEvent.source == self.name, CalendarEvent.day >= today,
+                CalendarEvent.withdrawn_at.is_(None)))}
+            for key in known.keys() - events:
+                known[key].withdrawn_at = self.now
+            new = [e for e in events - known.keys() if e[0] >= today]
+            session.add_all(CalendarEvent(source=self.name, day=day, name=name, first_seen_at=self.now)
+                            for day, name in new)
+        self.added += len(new)
 
     def save_bars(self, rows: Iterable[dict]) -> None:
         self._insert(Bar, ({**{k: v for k, v in r.items() if k != "public_at"},

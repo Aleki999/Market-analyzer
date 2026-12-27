@@ -2,7 +2,7 @@
 
 A daily research pipeline in which AI agents find market themes, trace them to companies and argue against each idea, while plain code sizes positions and places orders. It runs on paper money by default.
 
-**Status:** step 3 of 12, triage and trend signals. Bluesky, the Federal Reserve and the Federal Register have been tested for real, and GDELT delivers data but often refuses requests. Every other source, and every call to Claude, has been tested only against stand-in replies. It does not choose themes or trade yet.
+**Status:** step 4 of 12, the daily overview and themes. Bluesky, the Federal Reserve, its meeting calendar and the Federal Register have been tested for real, and GDELT delivers data but often refuses requests. Every other source, and every call to Claude, has been tested only against stand-in replies. It does not trace themes to companies or trade yet.
 
 ## Set up
 
@@ -25,6 +25,8 @@ To see the spending cap work, set `daily_cap_usd` to `0.01` in `config/settings.
 | `massive_news`, `massive_prices`, `massive_splits`, `massive_tickers`, `massive_short_interest` | News, daily prices of all US stocks, splits, the list of tickers, short interest | `MASSIVE_API_KEY` ([free](https://massive.com/stocks), end-of-day, personal use) |
 | `sec_filings`, `sec_facts` | 8-K, 10-Q and other filings, company accounts | `SEC_USER_AGENT` (a name and contact address, which the SEC asks for) |
 | `fred` | Economic figures with every revision | `FRED_API_KEY` (free) |
+| `fred_calendar` | When those figures are next published | `FRED_API_KEY` |
+| `fomc_calendar` | Dates of Federal Reserve rate decisions | nothing |
 | `government` | Fed and SEC press releases, Federal Register | `SEC_USER_AGENT` |
 | `gdelt` | Daily count of news articles per topic | nothing |
 | `bluesky` | Public posts that match a topic | nothing |
@@ -89,6 +91,29 @@ uv run desk score-labels labels/first.csv
 
 Use yes or no for `real_world_action`, 0 to 3 for `relevance`, and the choices in `prompts/triage.md` for the rest. The sheet holds copies of articles and posts, so git ignores it. Delete it when you are done.
 
+## Write the daily overview
+
+```sh
+uv run desk macro      # needs triage and signals from the past 24 hours
+```
+
+It runs two agents. The first searches the web and opens pages, starting from the most relevant tagged items, the signals, the calendar and the earlier themes. Each page it reads is saved as evidence. The second has no web access. It writes the overview and up to 8 themes, and every fact must quote the saved evidence word for word. Code drops any claim whose quote is not there, and any theme left without a claim.
+
+A theme keeps its id from day to day, so its stage and wording can be followed in `theme_updates`. A theme that is not mentioned for 30 days starts afresh.
+
+On the server, run it at 06:00 New York time on weekdays, after a fresh triage:
+
+```
+CRON_TZ=America/New_York
+0 6 * * 1-5 cd /path/to/market-analyzer && uv run desk triage && uv run desk signals && uv run desk macro
+```
+
+It also runs on market holidays, which costs one run and does no harm.
+
+`--as-of` replays a past moment without web search. It refuses if later themes already exist, so use a separate database for replays.
+
+**Check it yourself** for ten days: read the overview and look for a claim that its quote does not support. Code checks that a quote is real, not that it proves the point.
+
 ## Tests
 
 ```sh
@@ -99,5 +124,7 @@ uv run pytest
 ## How the spending cap works
 
 Before each call, the runner reserves the most that call could cost. If that would pass the daily cap, the call is refused. When the reply arrives, the reserve is replaced by the real cost. A lost connection keeps its reserve, because the call may still have been billed. The day starts at midnight in New York.
+
+An agent that searches the web reads everything it has found again before each new search, so its cost is harder to predict. `desk macro` reserves about $5 before searching. That is a cautious estimate, not a strict limit, because a long PDF can exceed the page size. If the day has less than that left, the run is refused.
 
 The cap relies on the prices in `config/settings.yaml`, so update them if Anthropic changes its prices. Set a spending limit in the Claude Console as well.

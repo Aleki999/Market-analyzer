@@ -53,6 +53,8 @@ collectors:
   # lookback_days: how far back the first run reaches.
   sec_filings: {interval_minutes: 10, quiet_hours: 100, lookback_days: 1}
   sec_facts: {interval_minutes: 1440, lookback_days: 1}
+  fred_calendar: {interval_minutes: 720, lookback_days: 1}
+  fomc_calendar: {interval_minutes: 1440, lookback_days: 1}
   fred: {interval_minutes: 360, quiet_hours: 120, lookback_days: 1}
   government: {interval_minutes: 30, quiet_hours: 120, lookback_days: 7}
   gdelt: {interval_minutes: 720, quiet_hours: 48, lookback_days: 90}
@@ -84,6 +86,13 @@ signals:
   copied_by: 3              # the same post from this many accounts counts once
   max_followed: 200         # tickers from relevant news whose company accounts are collected
 
+macro:
+  max_evidence: 60          # tagged items shown to the macro agent, most relevant first
+  research_chars: 300       # how much of each item the research stage reads
+  write_up_chars: 3000      # how much of each item and web page the write-up reads
+  calendar_days: 14         # about 10 trading days
+  history_days: 30          # a theme not seen for this long starts afresh
+
 benchmarks: [SPY, QQQ, IWM, XLB, XLC, XLE, XLF, XLI, XLK, XLP, XLRE, XLU, XLV, XLY]
 
 fred_series: [DFF, DFEDTARU, DGS2, DGS10, T10Y2Y, CPIAUCSL, CPILFESL, PCEPI, PCEPILFE,
@@ -94,7 +103,13 @@ fred_vintages_from: 2023-01-01
 
 agents:
   triage: {model: claude-haiku-5-5, effort: low, max_tokens: 8000}
+  # The macro job runs two agents. The first may search the web, the second only writes.
+  macro_research: {model: claude-opus-5-6, effort: medium, max_tokens: 12000,
+                   web: {searches: 6, pages: 8, page_tokens: 5000}}
+  macro_themes: {model: claude-opus-5-6, effort: high, max_tokens: 20000}
   smoke: {model: claude-opus-5-6, effort: low, max_tokens: 4000}
+
+web_search_usd: 0.01        # $10 per 1,000 searches, from the same page as the prices below
 
 # USD per million tokens, from platform.claude.com/docs/en/about-claude/pricing (2026-12-27).
 # long_* prices apply to the whole request once its prompt exceeds long_prompt_tokens.

@@ -40,10 +40,17 @@ class Limits(Strict):
     kill_switch_drawdown_pct: float = Field(gt=0, le=100)
 
 
+class WebLimits(Strict):
+    searches: int = Field(gt=0, le=20)
+    pages: int = Field(gt=0, le=20)
+    page_tokens: int = Field(gt=0)
+
+
 class AgentConfig(Strict):
     model: str
     effort: Literal["low", "medium", "high", "xhigh", "max"] = "medium"
     max_tokens: int = Field(default=16000, gt=0, le=20000)  # larger replies need streaming
+    web: WebLimits | None = None  # set only for agents that may search the web
 
 
 class ModelPrice(Strict):
@@ -86,6 +93,14 @@ class SignalConfig(Strict):
     max_followed: int = Field(ge=0, le=500)
 
 
+class MacroConfig(Strict):
+    max_evidence: int = Field(gt=0, le=200)
+    research_chars: int = Field(gt=0)
+    write_up_chars: int = Field(gt=0)
+    calendar_days: int = Field(gt=0)
+    history_days: int = Field(gt=0)
+
+
 class Settings(Strict):
     account: Account
     budget: Budget
@@ -101,8 +116,10 @@ class Settings(Strict):
     fred_vintages_from: date
     triage: TriageConfig
     signals: SignalConfig
+    macro: MacroConfig
     agents: dict[str, AgentConfig]
     prices: dict[str, ModelPrice]
+    web_search_usd: float = Field(ge=0)  # per search
 
 
 class Env(BaseSettings):

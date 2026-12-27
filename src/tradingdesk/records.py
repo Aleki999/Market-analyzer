@@ -1,5 +1,6 @@
 """What agents return. Ids, timestamps and run links are added by code, not by agents."""
 
+from datetime import date
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -18,13 +19,50 @@ class Claim(Record):
 
 
 class Theme(Record):
+    theme_id: int | None = Field(description="Id of the earlier theme this continues, null if new")
     name: str
-    summary: str
+    summary: str = Field(description="The cause, and who has to change their behavior")
+    gains: list[str] = Field(description="Industries that gain")
+    loses: list[str] = Field(description="Industries that lose")
+    expected_signs: list[str] = Field(description="What to expect within two weeks if it is real")
+    disproof: str = Field(description="What would show that it is not real")
+    change: str = Field(description="What changed since the earlier list, and why")
     stage: Literal["emerging", "building", "crowded", "fading"]
     direction: Literal["bullish", "bearish", "mixed"]
     horizon_days: int = Field(gt=0)
     confidence: Probability
     claims: list[Claim]
+
+
+Area = Literal["growth_inflation_jobs_credit", "central_banks", "trade_and_foreign_affairs",
+               "regulation_spending_courts", "technology_and_events", "industry_trends"]
+
+
+class AreaReview(Record):
+    area: Area
+    claims: list[Claim] = Field(description="What changed, one claim per fact. Empty if nothing did.")
+
+
+class Upcoming(Record):
+    day: date
+    event: str
+    claims: list[Claim]
+
+
+class EndedTheme(Record):
+    theme_id: int
+    reason: str
+
+
+class MacroReport(Record):
+    overview: list[AreaReview]
+    upcoming: list[Upcoming] = Field(description="Events that the supplied calendar lacks")
+    themes: list[Theme] = Field(description="At most 8, most important first")
+    ended: list[EndedTheme] = Field(description="Earlier themes left out this time")
+
+
+class ResearchNotes(Record):
+    text: str
 
 
 class ChainLink(Record):

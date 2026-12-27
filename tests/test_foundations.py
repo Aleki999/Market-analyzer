@@ -184,9 +184,7 @@ def test_forecasts_are_frozen(sessions):
             insert into agent_runs (agent, prompt_version, model, as_of, inputs, input_evidence_ids,
                                     cost_usd, status)
                 values ('a', 'v', 'm', now(), '{}', '{}', 0, 'succeeded');
-            insert into themes (run_id, name, summary, stage, direction, horizon_days, confidence,
-                                claims, first_seen_at)
-                values (1, 'n', 's', 'emerging', 'bullish', 5, 0.5, '[]', now());
+            insert into themes (run_id, name, first_seen_at) values (1, 'n', now());
             insert into theses (run_id, theme_id, ticker, stance, trade_type, probability, benchmark,
                                 horizon_days, catalysts, counterargument, invalidation,
                                 crowding_risk, claims, created_at)

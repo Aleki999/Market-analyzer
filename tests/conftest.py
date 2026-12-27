@@ -1,6 +1,7 @@
 """Tests run against a real Postgres named by TEST_DATABASE_URL. Its tables are wiped each time."""
 
 import os
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from types import SimpleNamespace
 
@@ -38,7 +39,7 @@ def engine():
 def sessions(engine):
     with engine.begin() as c:
         c.execute(text("truncate evidence, agent_runs, observations, bars, collector_runs, "
-                       "collector_states, assets, signals restart identity cascade"))
+                       "collector_states, assets, signals, calendar_events restart identity cascade"))
     return sessionmaker(engine)
 
 
@@ -52,7 +53,7 @@ class FakeClaude:
 
     def __init__(self, reply):
         self.reply, self.requests = reply, []
-        self.messages = SimpleNamespace(create=self._create)
+        self.messages = SimpleNamespace(create=self._create, stream=self._stream)
 
     def _create(self, **request):
         self.requests.append(request)
@@ -60,10 +61,16 @@ class FakeClaude:
             raise self.reply
         return self.reply(request) if callable(self.reply) else self.reply
 
+    @contextmanager
+    def _stream(self, **request):
+        yield SimpleNamespace(get_final_message=lambda: self._create(**request))
 
-def reply(text, stop_reason="end_turn", input_tokens=1000, output_tokens=200):
+
+def reply(text, stop_reason="end_turn", input_tokens=1000, output_tokens=200, searches=0, before=()):
     return SimpleNamespace(
         stop_reason=stop_reason,
-        content=[SimpleNamespace(type="thinking", thinking=""), SimpleNamespace(type="text", text=text)],
+        content=[SimpleNamespace(type="thinking", thinking=""), *before,
+                 SimpleNamespace(type="text", text=text, citations=None)],
         usage=SimpleNamespace(input_tokens=input_tokens, output_tokens=output_tokens,
-                              cache_read_input_tokens=0, cache_creation_input_tokens=0))
+                              cache_read_input_tokens=0, cache_creation_input_tokens=0,
+                              server_tool_use=SimpleNamespace(web_search_requests=searches)))

@@ -125,6 +125,19 @@ class Asset(Base):
     first_seen_at: Mapped[datetime]
 
 
+class CalendarEvent(Base):
+    """A scheduled event, such as a data release. A date that moves is withdrawn and a new row added."""
+
+    __tablename__ = "calendar_events"
+    __table_args__ = (UniqueConstraint("source", "name", "day", "first_seen_at"), Index(None, "day"))
+
+    source: Mapped[str]
+    name: Mapped[str]
+    day: Mapped[date]
+    first_seen_at: Mapped[datetime]
+    withdrawn_at: Mapped[datetime | None]
+
+
 class CollectorRun(Base):
     __tablename__ = "collector_runs"
     __table_args__ = (
@@ -222,22 +235,43 @@ class Signal(Base):
 
 
 class Theme(Base):
+    """The lasting identity of a theme. What each run said about it is in theme_updates."""
+
     __tablename__ = "themes"
+
+    run_id: Mapped[int] = mapped_column(ForeignKey("agent_runs.id"))  # the run that first named it
+    name: Mapped[str]
+    first_seen_at: Mapped[datetime]
+
+
+class ThemeUpdate(Base):
+    """One run's view of a theme."""
+
+    __tablename__ = "theme_updates"
     __table_args__ = (
+        UniqueConstraint("theme_id", "run_id"),
         CheckConstraint(one_of("stage", "emerging", "building", "crowded", "fading"), name="stage"),
         CheckConstraint(one_of("direction", "bullish", "bearish", "mixed"), name="direction"),
         CheckConstraint("confidence between 0 and 1", name="confidence"),
+        Index(None, "as_of"),
     )
 
+    theme_id: Mapped[int] = mapped_column(ForeignKey("themes.id"))
     run_id: Mapped[int] = mapped_column(ForeignKey("agent_runs.id"))
-    name: Mapped[str]
+    as_of: Mapped[datetime]
+    rank: Mapped[int]  # 1 is the most important
+    name: Mapped[str]  # the wording this run used
     summary: Mapped[str]
     stage: Mapped[str]
     direction: Mapped[str]
+    gains: Mapped[list[str]]
+    loses: Mapped[list[str]]
+    expected_signs: Mapped[list[str]]
+    disproof: Mapped[str]
+    change: Mapped[str]
     horizon_days: Mapped[int]
     confidence: Mapped[float]
     claims: Mapped[list[dict]]
-    first_seen_at: Mapped[datetime]
 
 
 class ChainLink(Base):

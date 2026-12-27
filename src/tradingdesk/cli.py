@@ -20,6 +20,7 @@ from .collectors.base import AlreadyRunning, run_collector
 from .config import ROOT, Env, load_settings
 from .evidence import add_evidence, withdraw_posts
 from .health import check_health, coverage, due, erase_old_posts
+from .macro import MacroError, macro
 from .records import SmokeReport
 from .signals import SignalError, compute
 from .tables import AgentRun, Evidence
@@ -198,6 +199,52 @@ def run_signals(as_of: AsOf = None,
         typer.echo(f"\n{name}: {len(measured)} measured, {missing} not measurable")
         for r in measured[:top]:
             typer.echo(f"  {r.value:>9.2f}  {r.entity_type} {r.entity} {r.source}".rstrip())
+
+
+@app.command("macro")
+def run_macro(as_of: AsOf = None):
+    """Write the daily overview and choose themes. Searches the web, except with --as-of."""
+    settings, sessions, client = load_settings(), open_database(), open_claude()
+    try:
+        result = macro(sessions, settings, client, as_of=parse_as_of(as_of) if as_of else None)
+    except (AgentError, MacroError) as e:
+        typer.echo(str(e), err=True)
+        raise typer.Exit(1) from e
+    with sessions() as session:
+        cited = {c.evidence_id for part in (result.report.overview, result.report.upcoming, result.report.themes)
+                 for item in part for c in item.claims}
+        links = {e.id: e.url or e.source for e in session.scalars(select(Evidence).where(Evidence.id.in_(cited)))}
+
+    def show(claims, indent="  "):
+        for c in claims:
+            typer.echo(f'{indent}- {c.statement}\n{indent}  [{c.evidence_id}] "{c.quote}" {links[c.evidence_id]}')
+
+    for area in result.report.overview:
+        typer.echo(f"\n{area.area.replace('_', ' ').upper()}" + ("" if area.claims else ": nothing sourced"))
+        show(area.claims)
+    typer.echo("\nCOMING UP" + ("" if result.calendar else ": nothing in the calendar"))
+    for event in result.calendar:
+        typer.echo(f"  {event['day']}  {event['event']}")
+    for event in result.report.upcoming:
+        typer.echo(f"  {event.day}  {event.event}")
+        show(event.claims, "    ")
+    typer.echo("\nTHEMES")
+    for rank, (theme_id, new, theme) in enumerate(result.themes, 1):
+        typer.echo(f"\n{rank}. {theme.name} (#{theme_id}, {'new' if new else 'continued'}, {theme.stage}, "
+                   f"{theme.direction}, {theme.confidence:.0%} over {theme.horizon_days} days)\n"
+                   f"  {theme.summary}\n  Gains: {', '.join(theme.gains) or 'none named'}. "
+                   f"Loses: {', '.join(theme.loses) or 'none named'}.\n"
+                   f"  Expect: {'; '.join(theme.expected_signs)}\n  Disproof: {theme.disproof}\n"
+                   f"  Change: {theme.change}")
+        show(theme.claims)
+    for ended in result.report.ended:
+        typer.echo(f"\nEnded #{ended.theme_id}: {ended.reason}")
+    for name in result.unsupported_themes:
+        typer.echo(f"\nDiscarded, no supported claim: {name}")
+    typer.echo(f"\n{len(result.dropped_claims)} claims dropped"
+               + "".join(f"\n  - {c['statement']} ({c['reason']})" for c in result.dropped_claims))
+    typer.echo((f"{result.pages} web pages read" if result.searched else "Replay, so no web search")
+               + f", ${result.cost_usd:.4f}")
 
 
 @app.command("export-labels")

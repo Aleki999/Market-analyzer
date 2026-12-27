@@ -27,3 +27,6 @@ Models: claude-haiku-5-5 for triage, claude-opus-5-6 for all other agents. Check
 - Text of social posts is erased after `social_text_days`. Claims and theses can't be edited later, so they must never copy a social post's text; cite its id and use counts instead.
 - `backfilled` rows are dated by when they became public, not by when we saw them. Don't count them as proof that a source works.
 - `triage` rows hold the model's tags and no source text. Signals read `triage` joined to `evidence`, both as of a time. A signal that can't be measured is stored with a null value and a `missing` reason, never as 0.
+- An agent with `web` in its settings searches the web and answers in free text. Its pages must be saved with `save_pages` before another agent can cite them. Web pages are not triaged, so our own research can't raise a topic's mention count.
+- Social posts are never shown to an agent that writes claims. They reach it as counts in the signals.
+- `themes` holds a theme's lasting id. What each run said is a row in `theme_updates`.

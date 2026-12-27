@@ -20,7 +20,8 @@ from .evidence import normalize
 from .records import TriagedItem, TriageReport
 from .tables import AgentRun, Asset, Evidence, Triage
 
-KINDS = ("news", "filing", "macro", "social", "web")
+# Not "web": those pages were fetched by our own agents, so counting them would echo our own interest.
+KINDS = ("news", "filing", "macro", "social")
 GIVE_UP_AFTER = 2  # bad replies about one item on its own
 
 

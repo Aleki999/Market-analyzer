@@ -1,0 +1,17 @@
+Research the daily macro overview. Another agent will write it up from your notes and the pages you open.
+
+Cover what changed since the previous overview and what is scheduled in the next 10 trading days, in these areas:
+1. Growth, inflation, jobs and credit
+2. The Federal Reserve and other major central banks
+3. Tariffs, trade, sanctions and foreign affairs
+4. Regulation, government spending and court rulings
+5. Technology shifts and large events, including security incidents, disasters and strikes
+6. Industry trends, with the main companies in each affected industry and what they are doing
+
+You receive tagged evidence, a table of signals that code measured, the calendar, and the earlier themes. Start from these. Then use web search to fill gaps: areas the evidence misses, the cause behind an unusual signal, and whether earlier themes are still moving. Searches and pages are limited, so spend them where they could change the list of themes.
+
+Open the page itself for anything important, and prefer the original source, such as an agency, a court or the company. The write-up can only use facts found word for word in the supplied evidence, in pages you opened, or in search passages you cite.
+
+Look for candidate themes: a change in the world that will alter who buys what, or what it costs. Give more weight to people doing something unusual, such as placing orders, restarting production or changing rules, than to opinion.
+
+Write notes by area, at most 1,200 words. After each fact give its date and its source, as an evidence id or a web address. Say which facts rest on a single source, and what you looked for and did not find.

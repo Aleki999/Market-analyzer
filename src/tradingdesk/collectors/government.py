@@ -7,10 +7,12 @@ copy, because federalregister.gov puts an "are you human" page in front of its o
 Docs: https://www.federalreserve.gov/feeds, https://www.federalregister.gov/developers
 """
 
+import re
 from calendar import timegm
 from datetime import UTC, date, datetime
 
 import feedparser
+from bs4 import BeautifulSoup
 
 from ..budget import NEW_YORK
 from ..http import SourceError
@@ -64,3 +66,21 @@ def government(ctx: Context) -> None:
                                   title=f"{doc['type']}: {doc['title']}",
                                   published_at=published, public_at=published)
             url, params = page.get("next_page_url"), None  # that link already holds the parameters
+
+
+@collector("fomc_calendar")
+def fomc_calendar(ctx: Context) -> None:
+    """The last day of each Federal Reserve rate meeting, when the decision is announced."""
+    page = ctx.make_http().get("https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm").text
+    events = []
+    for panel in BeautifulSoup(page, "lxml").select(".panel"):
+        year = re.match(r"(\d{4}) FOMC Meetings", panel.get_text(" ", strip=True))
+        for meeting in panel.select(".fomc-meeting") if year else ():
+            month = meeting.select_one(".fomc-meeting__month").get_text(strip=True).split("/")[-1]
+            days = meeting.select_one(".fomc-meeting__date").get_text(strip=True)
+            if found := re.fullmatch(r"(?:\d+-)?(\d+)(\*?)", days):  # others are votes held in writing
+                day = datetime.strptime(f"{month[:3]} {found[1]} {year[1]}", "%b %d %Y").date()
+                events.append((day, "FOMC rate decision" + (" and projections" if found[2] else "")))
+    if not any(day >= ctx.now.astimezone(NEW_YORK).date() for day, _ in events):
+        raise SourceError("no future FOMC meeting found on the page")
+    ctx.save_calendar(events)

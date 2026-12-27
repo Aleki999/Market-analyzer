@@ -7,10 +7,11 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
-from .config import ModelPrice
+from .config import ModelPrice, WebLimits
 from .tables import AgentRun
 
 NEW_YORK = ZoneInfo("America/New_York")
+SEARCH_TOKENS = 10_000  # generous guess at the size of one search's results
 _BUDGET_LOCK = 7_301_001  # arbitrary key for the advisory lock
 
 
@@ -28,6 +29,20 @@ def cost_usd(price: ModelPrice, *, input_tokens: int, output_tokens: int,
 def worst_case_usd(price: ModelPrice, prompt: str, max_tokens: int) -> Decimal:
     """An upper bound: one token per two bytes is well above what real text uses."""
     return cost_usd(price, input_tokens=len(prompt.encode()) // 2 + 1000, output_tokens=max_tokens)
+
+
+def worst_case_web_usd(price: ModelPrice, prompt: str, max_tokens: int, web: WebLimits,
+                       search_usd: float) -> Decimal:
+    """A cautious estimate for an agent that searches the web.
+
+    Claude reads everything found so far again before each search or page. This assumes one at a time
+    with the largest results first. PDFs can exceed page_tokens, so it is not a strict bound.
+    """
+    results = [SEARCH_TOKENS] * web.searches + [web.page_tokens] * web.pages
+    read = (len(prompt.encode()) // 2 + 1000) * (len(results) + 1)
+    read += sum(size * (len(results) - i) for i, size in enumerate(results))
+    return (cost_usd(price, input_tokens=read, output_tokens=max_tokens)
+            + Decimal(str(search_usd)) * web.searches)
 
 
 def spent_today_usd(session: Session, now: datetime | None = None) -> Decimal:

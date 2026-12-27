@@ -18,7 +18,7 @@ from tradingdesk.collectors.base import AlreadyRunning, run_collector
 from tradingdesk.config import Env
 from tradingdesk.evidence import find_near_duplicate, fingerprint, withdraw_posts
 from tradingdesk.http import Http, SourceError
-from tradingdesk.tables import Asset, Bar, CollectorRun, Evidence, Observation
+from tradingdesk.tables import Asset, Bar, CalendarEvent, CollectorRun, Evidence, Observation
 
 NOW = datetime.now(UTC).replace(microsecond=0)
 
@@ -564,3 +564,30 @@ def test_coverage_uses_spy_bars_as_the_trading_calendar(sessions):
     dates, table, _ = health.coverage(sessions, 2)
     assert dates == [date(2026, 12, 24), date(2026, 12, 28)]
     assert table["bars 1Day"] == {date(2026, 12, 24): 1, date(2026, 12, 28): 1}
+
+
+def test_release_calendar_skips_daily_series_and_marks_moved_dates(sessions, settings, env, web):
+    settings.fred_series = ["CPIAUCSL", "CPILFESL", "DGS10"]
+    soon, later = (NOW.date() + timedelta(days=d) for d in (5, 9))
+    web.add("series/release", {"releases": [{"id": 10, "name": "Consumer Price Index"}]})
+    web.add("series_id=DGS10", {"releases": [{"id": 18, "name": "H.15"}]})
+    web.add("release_id=18", {"release_dates": [
+        {"release_id": 18, "date": str(NOW.date() + timedelta(days=d))} for d in range(20, 0, -1)]})
+    web.add("release_id=10", [{"release_dates": [{"release_id": 10, "date": str(d)} for d in dates]}
+                              for dates in ((soon, "2026-01-13"), (later, "2026-01-13"))])
+    collect(sessions, settings, env, web, "fred_calendar")
+    collect(sessions, settings, env, web, "fred_calendar")
+    assert [(e.name, e.day, e.withdrawn_at is None) for e in rows(sessions, CalendarEvent)] == [
+        ("Consumer Price Index", soon, False), ("Consumer Price Index", later, True)]
+
+
+def test_fomc_calendar_reads_the_decision_day(sessions, settings, env, web):
+    year = NOW.year + 1
+    meeting = ('<div class="fomc-meeting"><div class="fomc-meeting__month">{}</div>'
+               '<div class="fomc-meeting__date">{}</div></div>')
+    web.add("fomccalendars", f'<div class="panel"><h4>{year} FOMC Meetings</h4>'
+            + meeting.format("January", "26-27") + meeting.format("Apr/May", "30-1*")
+            + meeting.format("August", "22 (notation vote)") + "</div>")
+    collect(sessions, settings, env, web, "fomc_calendar")
+    assert sorted((e.day, e.name) for e in rows(sessions, CalendarEvent)) == [
+        (date(year, 1, 27), "FOMC rate decision"), (date(year, 5, 1), "FOMC rate decision and projections")]
