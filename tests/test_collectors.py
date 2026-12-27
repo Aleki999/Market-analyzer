@@ -279,6 +279,8 @@ def test_government_reads_feeds_and_the_federal_register(sessions, settings, env
     run = collect(sessions, settings, env, web, "government")
     found = rows(sessions, Evidence)
     assert run.received == 0
+    told = {r.url.host for r in web.requests if "example.test" in r.headers["user-agent"]}
+    assert told == {"www.sec.gov"}
     assert [(r.source, r.text) for r in found] == [
         ("federal_reserve", "The Committee decided."), ("sec_press", "The Commission voted."),
         ("federal_register", "By the authority vested in me")]

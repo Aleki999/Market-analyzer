@@ -25,16 +25,19 @@ AGENCIES = ("trade-representative-office-of-united-states", "commerce-department
 
 @collector("government", "sec_user_agent")
 def government(ctx: Context) -> None:
-    http = ctx.make_http(min_interval=0.5, headers={"User-Agent": ctx.env.sec_user_agent})
+    http = ctx.make_http(min_interval=0.5)
+    # The owner's contact details go to the SEC, which asks for them, and to nobody else.
+    sec = ctx.make_http(min_interval=0.5, headers={"User-Agent": ctx.env.sec_user_agent})
     for source, url in FEEDS.items():
-        feed = feedparser.parse(http.get(url).content)
+        site = sec if source == "sec_press" else http
+        feed = feedparser.parse(site.get(url).content)
         if not feed.entries:
             raise SourceError(f"{source}: the feed is empty or unreadable")
         for entry in feed.entries:
             published = datetime.fromtimestamp(timegm(entry.published_parsed), UTC)
             if published < ctx.since or ctx.has_evidence(entry.link, source):
                 continue
-            page = html_to_text(http.get(entry.link).text)
+            page = html_to_text(site.get(entry.link).text)
             ctx.save_evidence(source=source, kind="macro", external_id=entry.link, url=entry.link,
                               title=html_to_text(entry.title), text=page,
                               published_at=published, public_at=published)
