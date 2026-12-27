@@ -270,11 +270,11 @@ def test_government_reads_feeds_and_the_federal_register(sessions, settings, env
     web.add("a.htm", "<html><nav>Menu</nav><div id='article'>The Committee decided.</div></html>")
     web.add("b.htm", "<html><main>The Commission voted.</main></html>")
     doc = dict(type="Presidential Document", title="Adjusting Tariffs", abstract=None, document_number="26-1",
-               html_url="https://fr.test/1", raw_text_url="https://fr.test/1.txt",
+               html_url="https://fr.test/1", pdf_url="https://www.govinfo.gov/content/pkg/FR-1/pdf/26-1.pdf",
                publication_date=(NOW - timedelta(days=1)).date().isoformat())
     web.add("documents.json", {"count": 0})  # the reply when nothing matches has no results
     web.add("PRESDOCU", {"results": [doc], "next_page_url": None})
-    web.add("1.txt", "By the authority vested in me")
+    web.add("/FR-1/html/26-1.htm", "By the authority vested in me")
     collect(sessions, settings, env, web, "government")
     run = collect(sessions, settings, env, web, "government")
     found = rows(sessions, Evidence)
@@ -292,7 +292,8 @@ def test_gdelt_waits_for_a_day_to_settle(sessions, settings, env, web):
     web.add("gdeltproject", {"timeline": [{"series": "Article Count", "data": [
         {"date": day.strftime("%Y%m%dT000000Z"), "value": 12, "norm": 3000},
         {"date": NOW.strftime("%Y%m%dT000000Z"), "value": 1, "norm": 50}]}]})
-    collect(sessions, settings, env, web, "gdelt")
+    run = collect(sessions, settings, env, web, "gdelt")
+    assert "no data for" in run.error and str(day.date()) not in run.error
     assert [(r.series, r.entity, r.value, r.period_end) for r in rows(sessions, Observation)] == [
         ("articles", "tariffs", 12, day.date()), ("all_articles", "tariffs", 3000, day.date())]
 
@@ -301,6 +302,16 @@ def test_gdelt_plain_text_error_is_a_failure(sessions, settings, env, web):
     web.add("gdeltproject", "Your query was too short.")
     run = run_collector(sessions, settings, env, "gdelt", make_http=web)
     assert run.status == "failed" and "too short" in run.error
+
+
+def test_gdelt_saves_the_other_topics_when_one_fails(sessions, settings, env, web):
+    day = NOW - timedelta(days=5)
+    good = {"timeline": [{"series": "Article Count", "data": [
+        {"date": day.strftime("%Y%m%dT000000Z"), "value": 12, "norm": 3000}]}]}
+    web.add("gdeltproject", ["Your query was too short.", good])
+    run = run_collector(sessions, settings, env, "gdelt", make_http=web)
+    assert run.status == "failed" and run.error.count("too short") == 1
+    assert {r.entity for r in rows(sessions, Observation)} == set(list(settings.topics)[1:])
 
 
 def short(symbol, settled="2026-11-30"):

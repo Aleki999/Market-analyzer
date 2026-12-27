@@ -2,7 +2,8 @@
 
 Treasury, USTR, Commerce and the White House offer no press-release feed that could be confirmed,
 so their actions come from the Federal Register, which prints them a day or more later. Same-day
-coverage comes from the news collector.
+coverage comes from the news collector. Full texts come from govinfo.gov, the government's official
+copy, because federalregister.gov puts an "are you human" page in front of its own.
 Docs: https://www.federalreserve.gov/feeds, https://www.federalregister.gov/developers
 """
 
@@ -47,13 +48,16 @@ def government(ctx: Context) -> None:
         params = {**condition, "per_page": 100, "order": "oldest",
                   "conditions[publication_date][gte]": ctx.since.astimezone(NEW_YORK).date().isoformat(),
                   "fields[]": ["title", "type", "abstract", "document_number", "html_url",
-                               "raw_text_url", "publication_date"]}
+                               "pdf_url", "publication_date"]}
         while url:
             page = http.json(url, params=params)
             for doc in page.get("results", []):
                 if ctx.has_evidence(doc["document_number"], "federal_register"):
                     continue
-                text = doc["abstract"] or html_to_text(http.get(doc["raw_text_url"]).text)
+                text = doc["abstract"]
+                if not text:  # .../pdf/2026-1.pdf is also there as .../html/2026-1.htm
+                    page_url = doc["pdf_url"].replace("/pdf/", "/html/").removesuffix(".pdf") + ".htm"
+                    text = html_to_text(http.get(page_url).text)
                 published = new_york(date.fromisoformat(doc["publication_date"]), 8, 45)
                 ctx.save_evidence(source="federal_register", kind="macro", text=text,
                                   external_id=doc["document_number"], url=doc["html_url"],

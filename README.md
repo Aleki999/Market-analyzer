@@ -2,7 +2,7 @@
 
 A daily research pipeline in which AI agents find market themes, trace them to companies and argue against each idea, while plain code sizes positions and places orders. It runs on paper money by default.
 
-**Status:** step 2 of 12, the data collectors. They have been tested only against stand-in replies, not against the real services. It does not analyse or trade yet.
+**Status:** step 2 of 12, the data collectors. Bluesky, the Federal Reserve and the Federal Register have been tested for real. GDELT delivers data but often refuses requests. The others have been tested only against stand-in replies. It does not analyse or trade yet.
 
 ## Set up
 
@@ -53,6 +53,8 @@ Alerts go to Telegram if its two settings are filled in, and only when a source 
 **X is off by default.** X charges per post read and requires you to describe your use when you apply. Do that, set a spending limit in the X developer console, then set `enabled: true` under `collectors: x`. `x_daily_post_cap` limits what this program reads each day. To erase a post after a deletion request, run `uv run desk withdraw x POST_ID`.
 
 **Social posts are kept for 7 days.** Usernames are removed, authors are stored as pseudonyms, and the text is erased after `social_text_days`. Reddit is not used because it no longer accepts new API applications.
+
+**GDELT has holes.** Whole days are missing from its data, and its daily total swings several-fold. Compare a topic by its share of all articles, and don't read a missing day as zero.
 
 **History is marked.** Rows loaded for a past period carry the time they became public and `backfilled = true`. All other rows carry the time this program first saw them.
 
