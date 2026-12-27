@@ -157,6 +157,7 @@ class Env(BaseSettings):
     model_config = SettingsConfigDict(env_file=ROOT / ".env", extra="ignore", env_ignore_empty=True)
 
     database_url: SecretStr
+    claude_billing: Literal["plan", "api"] = "plan"  # who pays for the agents: see the README
     anthropic_api_key: SecretStr | None = None
     massive_api_key: SecretStr | None = None
     sec_user_agent: str | None = None

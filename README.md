@@ -9,14 +9,16 @@ A daily research pipeline in which AI agents find market themes, trace them to c
 You need [uv](https://docs.astral.sh/uv/) and Docker.
 
 ```sh
-cp .env.example .env        # then add your ANTHROPIC_API_KEY
+curl -fsSL https://claude.ai/install.sh | bash    # Claude Code, which runs the agents on your plan
+~/.local/bin/claude auth login    # sign in with your Claude account
+cp .env.example .env
 docker compose up -d --wait
 uv run desk init-db
-uv run desk smoke           # one small Claude call; prints the stored record and its cost
+uv run desk smoke           # one small Claude call; prints the stored record
 uv run desk status
 ```
 
-To see the spending cap work, set `daily_cap_usd` to `0.01` in `config/settings.yaml` and run `uv run desk smoke` again. The call is refused before it reaches Claude. Set it back to `8.00` afterwards.
+On the API, to see the spending cap work, set `daily_cap_usd` to `0.01` in `config/settings.yaml` and run `uv run desk smoke` again. The call is refused before it reaches Claude. Set it back to `8.00` afterwards.
 
 ## Collect data
 
@@ -200,7 +202,22 @@ docker compose exec db createdb -U desk desk_test
 uv run pytest
 ```
 
+## Who pays for Claude
+
+`CLAUDE_BILLING` in `.env` decides. Nothing switches from one to the other by itself.
+
+**`plan`** (the default) uses your Claude plan through [Claude Code](https://code.claude.com/docs/en/headless), signed in on this computer. A run has no bill of its own, but it shares the plan's 5-hour and weekly limits with your own chats. At a limit the job stops, says when the limit resets and lists what is left. Run the same command again later: finished work is kept, and research that was done but not yet written up is reused for 12 hours.
+
+- An API key is never passed to Claude Code, and a run is stopped if Claude Code reports a key or paid usage credits in use. The credits show up only after a first reply, so turn "Usage credits" off at [claude.ai/settings/usage](https://claude.ai/settings/usage) to rule out any charge.
+- Claude Code gets only the agent's prompt. Its own tools, settings, memory and connectors are off. The researchers may search, and open pages through a small reader of ours (`pages.py`) that saves the exact text Claude saw, so quotes can still be checked. The reader runs on this computer and opens public addresses only. Some sites refuse it.
+- Sign-ins expire. If a run says so, run `claude auth login` again.
+- Anthropic sizes these plans for [ordinary, individual use](https://code.claude.com/docs/en/legal-and-compliance). Anything you offer to other people needs the API.
+
+**`api`** uses `ANTHROPIC_API_KEY`, billed per use up to the daily cap below.
+
 ## How the spending cap works
+
+This applies to the API only. Runs on the plan cost $0 here.
 
 Before each call, the runner reserves the most that call could cost. If that would pass the daily cap, the call is refused. When the reply arrives, the reserve is replaced by the real cost. A lost connection keeps its reserve, because the call may still have been billed. The day starts at midnight in New York.
 

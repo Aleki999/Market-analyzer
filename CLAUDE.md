@@ -19,6 +19,9 @@ Models: claude-haiku-5-5 for triage, claude-opus-5-6 for all other agents. Check
 ## Working in this repository
 
 - Every Claude call goes through `run_agent` in `src/tradingdesk/agents.py`. It enforces rules 2, 3 and 6 and the daily spending cap.
+- `CLAUDE_BILLING` picks who pays: `plan.py` runs Claude Code on the owner's plan, `calls.py` uses the API. Never fall back from the plan to the API, never pass a key to Claude Code, and keep its own tools off. Test it with the stand-in program in `tests/test_plan.py`.
+- Claude Code tells the model today's date, so a replay that counts as evidence (step 9) must use the API.
+- On the plan, only pages opened with `read_page` can be cited. Search results can't, because Claude Code returns no exact text for them.
 - Tunable values live in `config/settings.yaml`. A model needs a price there before an agent can use it.
 - Change tables in `src/tradingdesk/tables.py`, then run `uv run alembic revision --autogenerate -m "..."`. A test fails if the two differ.
 - `uv run pytest` needs Postgres and wipes the database in `TEST_DATABASE_URL` (default `desk_test`).

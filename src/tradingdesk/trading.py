@@ -4,11 +4,10 @@ from dataclasses import asdict, dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 
-import anthropic
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, sessionmaker
 
-from .agents import run_agent
+from .agents import Client, run_agent
 from .budget import NEW_YORK
 from .calendar import last_trading_day, order_day
 from .chains import live_themes, measure
@@ -38,7 +37,7 @@ class TradeResult:
     cost_usd: Decimal = Decimal(0)
 
 
-def trade(sessions: sessionmaker[Session], settings: Settings, client: anthropic.Anthropic, mode: str, *,
+def trade(sessions: sessionmaker[Session], settings: Settings, client: Client, mode: str, *,
           as_of: datetime | None = None) -> TradeResult:
     """Place simulated orders for the next trading day. Running it again places nothing twice."""
     if mode != "paper":

@@ -14,7 +14,7 @@ from alembic.config import Config
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 
-from .agents import AgentError, run_agent
+from .agents import AgentError, Client, run_agent
 from .alerts import alert_on_changes, send_alert
 from .budget import spent_today_usd
 from .chains import ChainError, check_chain, map_chains, rank_candidates
@@ -26,6 +26,7 @@ from .evidence import add_evidence, withdraw_posts
 from .health import check_health, coverage, due, erase_old_posts
 from .macro import MacroError, macro, outlets
 from .paper import PaperError, only_one, open_halts, positions, pull_kill_switch, reset_kill_switch, settle
+from .plan import PlanClaude, PlanUnavailable
 from .records import SmokeReport
 from .research import ResearchError, research
 from .signals import SignalError, compute
@@ -59,12 +60,20 @@ def open_database():
     return sessionmaker(create_engine(Env().database_url.get_secret_value()))
 
 
-def open_claude() -> anthropic.Anthropic:
-    key = Env().anthropic_api_key
-    if key is None:
-        typer.echo("Set ANTHROPIC_API_KEY in .env first.", err=True)
+def open_claude() -> Client:
+    env = Env()
+    if env.claude_billing == "plan":
+        client = PlanClaude(sec_user_agent=env.sec_user_agent)
+        try:
+            client.check()
+        except PlanUnavailable as e:
+            typer.echo(str(e), err=True)
+            raise typer.Exit(2) from e
+        return client
+    if env.anthropic_api_key is None:
+        typer.echo("CLAUDE_BILLING is api, so set ANTHROPIC_API_KEY in .env first.", err=True)
         raise typer.Exit(2)
-    return anthropic.Anthropic(api_key=key.get_secret_value())
+    return anthropic.Anthropic(api_key=env.anthropic_api_key.get_secret_value())
 
 
 @app.command("init-db")
@@ -76,7 +85,7 @@ def init_db():
 
 @app.command()
 def smoke(as_of: AsOf = None):
-    """Make one small Claude call and show the stored record. Costs a few cents at most."""
+    """Make one small Claude call and show the stored record. On the API it costs a few cents at most."""
     settings, sessions, client = load_settings(), open_database(), open_claude()
     with sessions.begin() as session:
         evidence_id, _ = add_evidence(
@@ -102,15 +111,16 @@ def smoke(as_of: AsOf = None):
 
 @app.command()
 def status():
-    """Show the trading mode, today's Claude spending and recent runs."""
+    """Show the trading mode, who pays for Claude, today's API spending and recent runs."""
     env, settings, sessions = Env(), load_settings(), open_database()
     typer.echo(f"Trading mode: {env.trading_mode}")
     with sessions() as session:
-        typer.echo(f"Claude today: ${spent_today_usd(session):.4f} "
+        typer.echo("Claude is paid for by: " + ("your Claude plan" if env.claude_billing == "plan" else "the API"))
+        typer.echo(f"API spending today: ${spent_today_usd(session):.4f} "
                    f"of ${settings.budget.daily_cap_usd:.2f}")
         for run in session.scalars(select(AgentRun).order_by(AgentRun.id.desc()).limit(10)):
             typer.echo(f"  #{run.id} {run.started_at.astimezone(UTC):%Y-%m-%d %H:%M}Z {run.agent} "
-                       f"{run.status} ${run.cost_usd:.4f} {run.error or ''}".rstrip())
+                       f"{run.status} {'plan' if run.billing == 'plan' else f'${run.cost_usd:.4f}'} {run.error or ''}".rstrip())
 
 
 @app.command()

@@ -6,11 +6,10 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
-import anthropic
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, sessionmaker
 
-from .agents import BadReply, BudgetExceeded
+from .agents import BadReply, BudgetExceeded, Client
 from .companies import TickerCheck, company_key, known_ties, save_relations, states
 from .config import Settings
 from .records import ChainLink as LinkRecord
@@ -68,7 +67,7 @@ def last_chain(session: Session, theme_id: int, now: datetime) -> ThemeChain | N
         .order_by(ThemeChain.as_of.desc(), ThemeChain.id.desc()).limit(1)).first()
 
 
-def map_chains(sessions: sessionmaker[Session], settings: Settings, client: anthropic.Anthropic, *,
+def map_chains(sessions: sessionmaker[Session], settings: Settings, client: Client, *,
                as_of: datetime | None = None) -> ChainJob:
     """Trace the themes that are new or have changed stage, the earliest stage first. With as_of, replay without web search."""
     live, now = as_of is None, as_of or datetime.now(UTC)
@@ -309,7 +308,7 @@ class ChainCheck:
     cost_usd: Decimal
 
 
-def check_chain(sessions: sessionmaker[Session], settings: Settings, client: anthropic.Anthropic,
+def check_chain(sessions: sessionmaker[Session], settings: Settings, client: Client,
                 theme: str, expected: Sequence[str]) -> ChainCheck:
     """Trace a theme that the owner knows well and compare. The expected companies are never shown to
     the agent, and nothing is added to the themes, the chains or the map."""

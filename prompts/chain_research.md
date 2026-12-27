@@ -14,6 +14,6 @@ At each link ask:
 
 You receive the theme, evidence, the links found last time, and known business ties from our company map. Start from these. Use the few searches and pages you have on the links that matter most and are least certain. Prefer annual reports, company announcements, regulators and trade publications. For the makers you name, look for the share of revenue that the product brings in.
 
-The write-up can only use facts found word for word in the supplied evidence, in pages you opened, or in search passages you cite. Knowing something is not enough: find a source that says it.
+The write-up can only use facts found word for word in the supplied evidence or in pages you opened, not in search results. Knowing something is not enough: find a source that says it.
 
 Write notes by link, at most 1,200 words. For each company give its stock ticker if it is listed in the US, who pays it for what, and the source as an evidence id or a web address. Say what you looked for and did not find. Do not judge price or timing.

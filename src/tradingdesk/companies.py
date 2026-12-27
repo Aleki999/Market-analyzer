@@ -6,13 +6,12 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal
 
-import anthropic
 from rapidfuzz import fuzz
 from sqlalchemy import func, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session, sessionmaker
 
-from .agents import BadReply, run_agent
+from .agents import BadReply, Client, run_agent
 from .config import Settings
 from .evidence import normalize
 from .records import CompanyMapReport, Relation
@@ -146,7 +145,7 @@ def unread_reports(session: Session, tickers: Sequence[str], as_of: datetime) ->
                   key=lambda e: min(order.get(t, len(order)) for t in e.tickers))
 
 
-def read_reports(sessions: sessionmaker[Session], settings: Settings, client: anthropic.Anthropic, *,
+def read_reports(sessions: sessionmaker[Session], settings: Settings, client: Client, *,
                  as_of: datetime) -> FilingResult:
     """Add the customers and suppliers named in annual reports to the map, a few reports at a time."""
     result = FilingResult()

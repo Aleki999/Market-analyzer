@@ -6,12 +6,12 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from urllib.parse import urlsplit
 
-import anthropic
 from rapidfuzz import fuzz
 from sqlalchemy import func, or_, select
 from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.orm import Session, sessionmaker
 
+from .agents import Client
 from .budget import NEW_YORK
 from .config import Settings
 from .evidence import normalize
@@ -54,7 +54,7 @@ class MacroResult:
     searched: bool
 
 
-def macro(sessions: sessionmaker[Session], settings: Settings, client: anthropic.Anthropic, *,
+def macro(sessions: sessionmaker[Session], settings: Settings, client: Client, *,
           as_of: datetime | None = None) -> MacroResult:
     """Write today's overview and themes. With as_of, replay that moment without web search."""
     live, now = as_of is None, as_of or datetime.now(UTC)

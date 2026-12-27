@@ -10,12 +10,11 @@ from decimal import Decimal
 from pathlib import Path
 from typing import get_args
 
-import anthropic
 from sqlalchemy import Select, func, not_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session, sessionmaker
 
-from .agents import BadReply, run_agent
+from .agents import BadReply, Client, run_agent
 from .config import Settings
 from .evidence import normalize
 from .records import EventType, TriagedItem, TriageReport
@@ -87,7 +86,7 @@ def known_topics(session: Session, settings: Settings, as_of: datetime) -> list[
     return list(dict.fromkeys([*settings.topics, *recent]))
 
 
-def triage(sessions: sessionmaker[Session], settings: Settings, client: anthropic.Anthropic, *,
+def triage(sessions: sessionmaker[Session], settings: Settings, client: Client, *,
            as_of: datetime, days: int | None = None) -> TriageResult:
     """Tag everything waiting. Raises on a budget stop or an API failure, keeping what was done."""
     with sessions() as session:

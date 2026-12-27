@@ -9,6 +9,6 @@ You receive the theme, the chain of links that led to this company, figures that
 
 Open the original source for anything important: the company, a regulator, an exchange or a court. When a newsletter or stock-picking article is where you found a fact, look for the original and open that. Do not rely on law-firm notices that look for shareholders to sue.
 
-Look as hard for facts against the idea as for it. The write-up can only use facts found word for word in the supplied evidence, in pages you opened, or in search passages you cite.
+Look as hard for facts against the idea as for it. The write-up can only use facts found word for word in the supplied evidence or in pages you opened, not in search results.
 
 Write notes under those five headings, at most 900 words. After each fact give its date and its source, as an evidence id or a web address. Say what you looked for and did not find. Do not give a forecast.

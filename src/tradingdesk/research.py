@@ -6,11 +6,10 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
-import anthropic
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, sessionmaker
 
-from .agents import BadReply, BudgetExceeded, run_agent
+from .agents import BadReply, BudgetExceeded, Client, run_agent
 from .companies import TIES, known_ties, passages
 from .config import Settings
 from .records import Thesis as ThesisRecord
@@ -46,7 +45,7 @@ class ResearchJob:
     cost_usd: Decimal = Decimal(0)
 
 
-def research(sessions: sessionmaker[Session], settings: Settings, client: anthropic.Anthropic, *,
+def research(sessions: sessionmaker[Session], settings: Settings, client: Client, *,
              as_of: datetime | None = None) -> ResearchJob:
     """Write and review a forecast for each selected candidate. With as_of, replay without web search."""
     live, now = as_of is None, as_of or datetime.now(UTC)

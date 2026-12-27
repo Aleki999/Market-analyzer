@@ -170,6 +170,7 @@ class AgentRun(Base):
     __tablename__ = "agent_runs"
     __table_args__ = (
         CheckConstraint(one_of("status", "running", "succeeded", "failed", "blocked"), name="status"),
+        CheckConstraint(one_of("billing", "api", "plan"), name="billing"),
         Index(None, "started_at"),
     )
 
@@ -184,6 +185,10 @@ class AgentRun(Base):
     output: Mapped[dict | None]
     dropped_claims: Mapped[list[dict]] = mapped_column(server_default=text("'[]'::jsonb"))
     tokens: Mapped[dict | None]
+    # The web pages it opened, as evidence ids.
+    page_ids: Mapped[list[int]] = mapped_column(server_default=text("'{}'"))
+    # "plan" runs are covered by the owner's Claude plan and cost nothing extra.
+    billing: Mapped[str] = mapped_column(server_default="api")
     # While running, the most this call could cost. Afterwards, what it did cost.
     cost_usd: Mapped[Decimal] = mapped_column(Numeric(12, 6))
     status: Mapped[str]
