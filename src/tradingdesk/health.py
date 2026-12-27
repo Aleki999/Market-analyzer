@@ -23,6 +23,7 @@ class Health:
     detail: str
     last_success: datetime | None
     rows_24h: int
+    overdue: bool = False  # worth an alert, while one failed try is not
 
 
 def _latest(session: Session, name: str) -> CollectorRun | None:
@@ -63,6 +64,7 @@ def check_health(sessions: sessionmaker[Session], settings: Settings, env: Env) 
                 problems.append("no recent success" if good else "has never succeeded")
             elif config.quiet_hours and (not newest or now - newest > timedelta(hours=config.quiet_hours)):
                 problems.append(f"nothing new for over {config.quiet_hours} hours")
+            overdue = bool(problems)
             if latest and latest.error:
                 problems.append(latest.error)
             if not config.enabled:
@@ -71,7 +73,8 @@ def check_health(sessions: sessionmaker[Session], settings: Settings, env: Env) 
                 state, problems = "not set", [f"needs {', '.join(missing)}"]
             else:
                 state = "problem" if problems else "ok"
-            report.append(Health(name, state, "; ".join(problems), good and good.started_at, rows))
+            report.append(Health(name, state, "; ".join(problems), good and good.started_at, rows,
+                                 overdue and state == "problem"))
     return report
 
 

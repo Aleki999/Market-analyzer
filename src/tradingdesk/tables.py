@@ -513,3 +513,38 @@ class Halt(Base):
     started_at: Mapped[datetime]
     reason: Mapped[str]
     ended_at: Mapped[datetime | None]
+
+
+class DailyRun(Base):
+    """One pass through the daily research. At most one is unfinished."""
+
+    __tablename__ = "daily_runs"
+    __table_args__ = (
+        CheckConstraint(one_of("trigger", "schedule", "owner"), name="trigger"),
+        CheckConstraint(one_of("status", "running", "waiting", "succeeded", "failed"), name="status"),
+        Index(None, "day"),
+    )
+
+    day: Mapped[date]  # in New York
+    trigger: Mapped[str]
+    status: Mapped[str]  # waiting: it tries again by itself
+    started_at: Mapped[datetime]
+    finished_at: Mapped[datetime | None]
+    note: Mapped[str | None]
+
+
+class DailyStep(Base):
+    """One try at one step. The latest try of a step counts."""
+
+    __tablename__ = "daily_steps"
+    __table_args__ = (
+        CheckConstraint(one_of("status", "running", "succeeded", "failed", "waiting", "skipped"), name="status"),
+    )
+
+    daily_run_id: Mapped[int] = mapped_column(ForeignKey("daily_runs.id"), index=True)
+    step: Mapped[str]
+    status: Mapped[str]
+    started_at: Mapped[datetime]
+    finished_at: Mapped[datetime | None]
+    retry_at: Mapped[datetime | None]
+    output: Mapped[str] = mapped_column(server_default="")  # what the command printed

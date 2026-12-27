@@ -1,7 +1,7 @@
 """Settings: config/settings.yaml for tunables, environment or .env for secrets."""
 
 import os
-from datetime import date
+from datetime import date, time
 from pathlib import Path
 from typing import Literal
 
@@ -78,6 +78,20 @@ class CollectorConfig(Strict):
     lookback_days: int = Field(gt=0)
 
 
+class DailyConfig(Strict):
+    start: time
+    until: time
+    retry_minutes: int = Field(gt=0)
+    limit_retry_minutes: int = Field(gt=0)
+    trade: bool
+
+
+class NewsConfig(Strict):
+    words: list[str]
+    stories_per_hour: int = Field(gt=0)
+    hacker_news_points: int = Field(gt=0)
+
+
 class TriageConfig(Strict):
     batch_size: int = Field(gt=0, le=50)
     text_chars: int = Field(gt=0)
@@ -136,9 +150,11 @@ class Settings(Strict):
     limits: Limits
     watchlist: list[str]
     known_as: dict[str, list[str]]
-    schedules: dict[str, str]
+    daily: DailyConfig
     topics: dict[str, Topic]
     collectors: dict[str, CollectorConfig]
+    feeds: dict[str, str]
+    news: NewsConfig
     x_daily_post_cap: int = Field(ge=0)
     social_text_days: int = Field(gt=0)
     benchmarks: list[str]
