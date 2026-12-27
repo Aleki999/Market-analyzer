@@ -111,7 +111,8 @@ class Thesis(Record):
     trade_type: Literal["fundamental", "sentiment", "event"]
     probability: Probability
     benchmark: str
-    horizon_days: int = Field(gt=0)
+    horizon_days: int = Field(gt=0, description="Trading days")
+    summary: str = Field(description="The case in three sentences at most, without your probability")
     catalysts: list[str]
     counterargument: str
     invalidation: str
@@ -122,8 +123,9 @@ class Thesis(Record):
 class Verdict(Record):
     verdict: Literal["pass", "weaken", "reject"]
     adjusted_probability: Probability
-    reasons: list[str]
-    failed_claims: list[str]
+    reasons: list[str] = Field(description="The finding that mattered most comes first")
+    failed_claims: list[int] = Field(description="Numbers of the thesis claims that do not hold up")
+    claims: list[Claim] = Field(description="Facts behind your reasons, if they rest on the evidence")
 
 
 class Proposal(Record):

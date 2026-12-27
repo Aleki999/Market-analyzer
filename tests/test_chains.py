@@ -14,7 +14,7 @@ from tradingdesk.evidence import add_evidence
 from tradingdesk.records import ChainLink as LinkRecord
 from tradingdesk.tables import (
     AgentRun, Asset, Bar, Candidate, ChainLink, CompanyRelation, Evidence, Observation, Theme, ThemeChain,
-    ThemeUpdate, Triage,
+    ThemeUpdate, Thesis, Triage,
 )
 
 TEXT = ("Example Utility ordered 40 transformers from Coilworks Inc. Coilworks earns 62% of its revenue from "
@@ -293,6 +293,37 @@ def test_ranking_uses_confidence_exposure_room_and_liquidity(world, settings):
     assert not coil.small_risky and coil.detail["market_value"] == pytest.approx(5.05e9)
     assert coil.detail["weights"]["liquidity"] == 1
     assert rows(world, Candidate)[0].detail["since_theme"] == 0
+
+
+def test_only_a_few_companies_of_one_theme_are_selected(world, settings):
+    settings.chains.candidates_per_theme = 1
+    trade(world, "SPY", [100.0] * 60)
+    for ticker in ("COIL", "SHTM"):
+        trade(world, ticker, wobble(50), shares=100_000_000)
+    found = ranked(world, settings, link("a"), STEEL)
+    assert (found["COIL"].selected, found["SHTM"].selected) == (True, False)
+    with world.begin() as s:
+        s.add(Thesis(run_id=1, theme_id=1, ticker="COIL", stance="no_view", trade_type="event", probability=0.5,
+                     benchmark="SPY", horizon_days=5, catalysts=[], counterargument="", invalidation="",
+                     crowding_risk="low", claims=[], created_at=T0))
+    later = T0 + timedelta(minutes=1)
+    # Its forecast fills the theme's place until it is a week old.
+    assert not any(c.selected for c in rank_candidates(world, settings, later))
+    settings.chains.candidates_per_theme = 2
+    found = {c.ticker: c for c in rank_candidates(world, settings, later + timedelta(minutes=1))}
+    assert (found["COIL"].selected, found["SHTM"].selected) == (False, True) and "forecast_made" in found["COIL"].detail
+
+
+def test_share_counts_prefer_massive_and_odd_ones_are_flagged(world, settings):
+    trade(world, "SPY", [100.0] * 60)
+    trade(world, "COIL", wobble(50), shares=4_000_000)
+    assert "25% of the company" in ranked(world, settings, link("a"))["COIL"].detail["check"]
+    with world.begin() as s:
+        s.add(Observation(source="massive_shares", series="shares_outstanding", entity="COIL", value=100_000_000,
+                          period_start=T0.date(), period_end=T0.date(), first_seen_at=T0))
+    detail = rank_candidates(world, settings, T0 + timedelta(minutes=1))[0].detail
+    assert detail["market_value"] == pytest.approx(5.05e9) and "check" not in detail
+    assert detail["shares_from"].startswith("Massive")
 
 
 def test_a_stock_that_already_ran_and_a_thin_one_score_less(world, settings):

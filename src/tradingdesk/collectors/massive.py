@@ -13,6 +13,7 @@ from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 
 from ..budget import NEW_YORK
+from ..companies import chain_tickers
 from ..http import Http, SourceError
 from ..tables import Asset, Bar, Observation
 from .base import Context, collector, new_york
@@ -21,6 +22,7 @@ BASE = "https://api.massive.com"
 HOSTS = ("api.massive.com", "api.polygon.io")
 MARKET = "US"  # the feed name of prices that cover every US exchange
 FEWEST_STOCKS = 5000  # a list of the whole market that is shorter than this is incomplete
+SHARES_PER_RUN = 40  # one call each, at 5 a minute
 SHORT_SERIES = {"short_shares": "short_interest", "average_daily_volume": "avg_daily_volume",
                 "days_to_cover": "days_to_cover"}
 
@@ -109,6 +111,35 @@ def tickers(ctx: Context) -> None:
         for i in range(0, len(rows), 1000):
             ctx.added += len(session.scalars(insert(Asset).values(rows[i:i + 1000])
                                              .on_conflict_do_nothing().returning(Asset.id)).all())
+
+
+@collector("massive_shares", "massive_api_key")
+def shares(ctx: Context) -> None:
+    """Shares outstanding of the companies that themes led to, once a week each.
+
+    Unlike the SEC's figures this covers foreign companies and counts every share class.
+    Docs: https://massive.com/docs/rest/stocks/tickers/ticker-overview
+    """
+    with ctx.sessions() as session:
+        fresh = set(session.scalars(select(Observation.entity).where(
+            Observation.source == ctx.name, Observation.first_seen_at > ctx.now - timedelta(days=7))))
+        wanted = [t for t in chain_tickers(session, ctx.settings, ctx.now) if t not in fresh]
+    http, today, unknown = _http(ctx), ctx.now.astimezone(NEW_YORK).date(), []
+    for ticker in wanted[:SHARES_PER_RUN]:
+        try:
+            found = http.json(f"{BASE}/v3/reference/tickers/{ticker}").get("results") or {}
+        except SourceError as e:
+            if "status 404" not in str(e):
+                raise
+            found = {}
+        count = found.get("weighted_shares_outstanding") or found.get("share_class_shares_outstanding")
+        if not count:
+            unknown.append(ticker)
+            continue
+        ctx.save_observations([dict(series="shares_outstanding", entity=ticker, value=count, period_start=today,
+                                    period_end=today, public_at=ctx.now)])
+    if unknown:
+        ctx.warning = f"no share count for {', '.join(unknown)}"
 
 
 def published_by(settled: date) -> date:

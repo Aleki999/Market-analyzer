@@ -26,6 +26,7 @@ from .evidence import add_evidence, withdraw_posts
 from .health import check_health, coverage, due, erase_old_posts
 from .macro import MacroError, macro, outlets
 from .records import SmokeReport
+from .research import ResearchError, research
 from .signals import SignalError, compute
 from .tables import AgentRun, Evidence
 from .triage import TriageError, export_labels, score_labels, triage
@@ -315,7 +316,55 @@ def run_candidates(as_of: AsOf = None):
                    f"trades ${number(d['dollar_volume'], ',.0f')} a day  "
                    f"since theme {number(d.get('since_theme'), '+.1%')}"
                    + (f"  small_risky: {', '.join(d['small_risky_because'])}" if c.small_risky else "")
-                   + (f"  not ranked: {d['missing']}" if "missing" in d else ""))
+                   + (f"  not ranked: {d['missing']}" if "missing" in d else "")
+                   + (f"  has a forecast from {d['forecast_made'][:10]}" if "forecast_made" in d else "")
+                   + (f"  check: {d['check']}" if "check" in d else ""))
+
+
+@app.command("research")
+def run_research(as_of: AsOf = None):
+    """Write a forecast for each selected candidate and have a second agent argue against it."""
+    settings, sessions, client = load_settings(), open_database(), open_claude()
+    try:
+        job = research(sessions, settings, client, as_of=parse_as_of(as_of) if as_of else None)
+    except (AgentError, ResearchError) as e:
+        typer.echo(str(e), err=True)
+        raise typer.Exit(1) from e
+
+    def show(claims):
+        for c in claims:
+            typer.echo(f'    - {c["statement"]}\n      [{c["evidence_id"]}] "{c["quote"]}"')
+
+    for forecast in job.done:
+        t, v = forecast.thesis, forecast.verdict
+        if t.stance == "no_view":
+            typer.echo(f"\n{t.ticker}: no view\n  {t.summary}")
+            show(t.claims)
+            continue
+        beats = "beats" if t.stance == "bullish" else "lags"
+        typer.echo(f"\n{t.ticker}: {t.stance}, {t.trade_type}, {t.probability:.0%} that it {beats} {t.benchmark} "
+                   f"over {t.horizon_days} trading days\n  {t.summary}\n"
+                   f"  Catalysts: {'; '.join(t.catalysts) or 'none named'}\n  Against: {t.counterargument}\n"
+                   f"  Wrong if: {t.invalidation}\n  Crowding: {t.crowding_risk}")
+        show(t.claims)
+        if v is None:
+            typer.echo("  Not reviewed yet. The next run does that first.")
+            continue
+        typer.echo(f"  SKEPTIC: {v.verdict}, {v.adjusted_probability:.0%}")
+        for reason in v.reasons:
+            typer.echo(f"    * {reason}")
+        for statement in v.failed_claims:
+            typer.echo(f"    Claim that failed: {statement}")
+        show(v.claims)
+    for name in job.failed:
+        typer.echo(f"No usable answer for {name}", err=True)
+    if job.waiting:
+        typer.echo(f"\nLeft for the next run: {', '.join(job.waiting)}")
+    typer.echo(f"\n${job.cost_usd:.4f}" if job.done or job.failed else "Every selected company has a recent forecast.")
+    if job.stopped_by:
+        typer.echo(f"Stopped: {job.stopped_by}", err=True)
+    if job.failed or job.stopped_by:
+        raise typer.Exit(1)
 
 
 @app.command("map-companies")

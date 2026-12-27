@@ -37,7 +37,7 @@ def research_and_write[T: BaseModel](
     sessions: sessionmaker[Session], settings: Settings, client: anthropic.Anthropic, *,
     researcher: str, writer: str, output_model: type[T], inputs: dict, evidence_ids: list[int],
     now: datetime, live: bool, research_chars: int, write_up_chars: int,
-    check: Callable[[T], None],
+    check: Callable[[T], None], excerpts: dict[int, str] | None = None,
 ) -> Written[T]:
     """Run both stages. A replay (live=False) skips the first, since the web shows the present."""
     ids, pages, cost, moment = list(evidence_ids), [], Decimal(0), now
@@ -48,5 +48,5 @@ def research_and_write[T: BaseModel](
         ids += [i for i in dict.fromkeys(save_pages(sessions, pages, moment)) if i not in ids]
         inputs = inputs | {"research_notes": notes.output.text}
     reply = run_agent(sessions, settings, client, writer, output_model, inputs=inputs, evidence_ids=ids,
-                      as_of=moment, text_chars=write_up_chars, check=check)
+                      as_of=moment, text_chars=write_up_chars, check=check, excerpts=excerpts)
     return Written(reply.output, reply.run_id, moment, len(pages), reply.dropped_claims, cost + reply.cost_usd)

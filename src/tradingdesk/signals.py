@@ -328,6 +328,19 @@ class Prices:
         return bars[self.calendar[-1]][1] / mean(past) if len(past) == 20 and mean(past) else None
 
 
+def shares_outstanding(session: Session, symbol: str, as_of: datetime) -> tuple[float, date, str] | None:
+    """The latest count, its date and source. Massive's comes first, because the SEC's lags by up to a
+    quarter and leaves out some share classes and foreign companies."""
+    for series, source in (("shares_outstanding", "Massive"),
+                           ("EntityCommonStockSharesOutstanding:shares", "SEC")):
+        found = session.execute(select(Observation.value, Observation.period_end).where(
+            Observation.series == series, Observation.entity == symbol, Observation.first_seen_at <= as_of)
+            .order_by(Observation.period_end.desc(), Observation.first_seen_at.desc()).limit(1)).first()
+        if found and found.value > 0:
+            return float(found.value), found.period_end, source
+    return None
+
+
 def crowding(session: Session, symbol: str, as_of: datetime) -> list[Row]:
     """Short interest, which is reported twice a month and is about two weeks old when published."""
     def latest(series: str, limit: int = 1) -> list[tuple[date, float]]:
@@ -337,7 +350,7 @@ def crowding(session: Session, symbol: str, as_of: datetime) -> list[Row]:
             .order_by(Observation.period_end.desc(), Observation.first_seen_at.desc()).limit(limit))]
 
     short, cover = latest("short_shares", 2), latest("days_to_cover")
-    shares = latest("EntityCommonStockSharesOutstanding:shares")
+    shares = shares_outstanding(session, symbol, as_of)
     row = Row("ticker", symbol, "days_to_cover")
     percent = Row("ticker", symbol, "short_pct_of_shares")
     if not short or as_of.date() - short[0][0] > timedelta(days=45):
@@ -352,9 +365,9 @@ def crowding(session: Session, symbol: str, as_of: datetime) -> list[Row]:
     else:
         row.detail["missing"] = "not in the report"
     # The float is smaller than all shares, so the usual "percent of float" would be higher than this.
-    if shares and shares[0][1]:
-        percent.value = 100 * short[0][1] / shares[0][1]
-        percent.detail["shares_as_of"] = str(shares[0][0])
+    if shares:
+        percent.value = 100 * short[0][1] / shares[0]
+        percent.detail["shares_as_of"] = str(shares[1])
     else:
         percent.detail["missing"] = "shares outstanding not collected"
     return [row, percent]

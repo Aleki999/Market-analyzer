@@ -63,6 +63,7 @@ collectors:
   massive_news: {interval_minutes: 60, quiet_hours: 80, lookback_days: 7}
   massive_tickers: {interval_minutes: 1440, lookback_days: 1}
   massive_splits: {interval_minutes: 720, lookback_days: 180}
+  massive_shares: {interval_minutes: 1440, lookback_days: 1}
   massive_short_interest: {interval_minutes: 720, quiet_hours: 600, lookback_days: 120}
   # Last, because the first run fetches one day per call and takes about 15 minutes.
   massive_prices: {interval_minutes: 180, quiet_hours: 110, lookback_days: 100}
@@ -99,10 +100,17 @@ macro:
 chains:
   themes_per_day: 2         # new or changed themes traced to companies, emerging ones first
   candidates_per_day: 4     # companies passed on for deeper research
+  candidates_per_theme: 2   # they mostly win or lose together, so more would be the same bet
   max_evidence: 40
   max_map_rows: 100         # known supplier and customer links shown to the agent
   filings_per_day: 5        # annual reports read for the company map, a few cents each
   filing_chars: 16000       # passages about customers and suppliers, not the whole report
+
+research:
+  refresh_days: 7           # a company with a forecast this recent is not researched again
+  news_days: 30
+  max_evidence: 25          # items shown about one company
+  filing_chars: 10000       # passages of each annual or quarterly report
 
 benchmarks: [SPY, QQQ, IWM, XLB, XLC, XLE, XLF, XLI, XLK, XLP, XLRE, XLU, XLV, XLY]
 
@@ -121,6 +129,10 @@ agents:
   chain_research: {model: claude-opus-5-6, effort: medium, max_tokens: 12000,
                    web: {searches: 4, pages: 6, page_tokens: 5000}}
   chain_links: {model: claude-opus-5-6, effort: high, max_tokens: 20000}
+  company_research: {model: claude-opus-5-6, effort: medium, max_tokens: 10000,
+                     web: {searches: 3, pages: 4, page_tokens: 5000}}
+  thesis: {model: claude-opus-5-6, effort: high, max_tokens: 14000}
+  skeptic: {model: claude-opus-5-6, effort: high, max_tokens: 14000}
   company_map: {model: claude-opus-5-6, effort: low, max_tokens: 6000}
   smoke: {model: claude-opus-5-6, effort: low, max_tokens: 4000}
 

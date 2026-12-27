@@ -22,7 +22,7 @@ To see the spending cap work, set `daily_cap_usd` to `0.01` in `config/settings.
 
 | Collector | What it saves | What you need in `.env` |
 |---|---|---|
-| `massive_news`, `massive_prices`, `massive_splits`, `massive_tickers`, `massive_short_interest` | News, daily prices of all US stocks, splits, the list of tickers, short interest | `MASSIVE_API_KEY` ([free](https://massive.com/stocks), end-of-day, personal use) |
+| `massive_news`, `massive_prices`, `massive_splits`, `massive_tickers`, `massive_shares`, `massive_short_interest` | News, daily prices of all US stocks, splits, the list of tickers, short interest | `MASSIVE_API_KEY` ([free](https://massive.com/stocks), end-of-day, personal use) |
 | `sec_filings`, `sec_annual`, `sec_facts` | New 8-K, 10-Q and other filings, then the latest annual report and the accounts of companies we follow | `SEC_USER_AGENT` (a name and contact address, which the SEC asks for) |
 | `fred` | Economic figures with every revision | `FRED_API_KEY` (free) |
 | `fred_calendar` | When those figures are next published | `FRED_API_KEY` |
@@ -106,7 +106,7 @@ On the server, run it at 06:00 New York time on weekdays, after a fresh triage:
 ```
 CRON_TZ=America/New_York
 0 6 * * 1-5 cd /path/to/market-analyzer && uv run desk triage && uv run desk signals && uv run desk macro
-30 6 * * 1-5 cd /path/to/market-analyzer && (uv run desk chain; uv run desk collect sec_facts; uv run desk candidates; uv run desk collect sec_annual; uv run desk map-companies)
+30 6 * * 1-5 cd /path/to/market-analyzer && (uv run desk chain; uv run desk collect sec_facts; uv run desk collect massive_shares; uv run desk candidates; uv run desk collect sec_annual; uv run desk research; uv run desk map-companies)
 ```
 
 It also runs on market holidays, which costs one run and does no harm.
@@ -120,6 +120,7 @@ It also runs on market holidays, which costs one run and does no harm.
 ```sh
 uv run desk chain                # trace new or changed themes, emerging ones first, at most 2 a run
 uv run desk collect sec_facts    # share counts and accounts of the companies it found
+uv run desk collect massive_shares  # share counts, also of foreign companies
 uv run desk candidates           # rank them with plain code and mark the best 4
 uv run desk collect sec_annual   # their latest annual reports
 uv run desk map-companies        # read who their customers and suppliers are
@@ -150,6 +151,18 @@ These weights are a starting point, not a tested formula. A stock below $5, or w
 ```sh
 uv run desk check-chains labels/chains.yaml   # found, missed, unsupported and other companies
 ```
+
+## Write and review forecasts
+
+```sh
+uv run desk research             # after `desk candidates`
+```
+
+For each selected company, one agent searches the web and a second writes a forecast: whether the stock beats or lags a benchmark fund within a number of trading days, and how likely that is. A third, the skeptic, sees the same evidence but not that probability. It tests the case and gives its own. Both numbers are stored, and forecasts can't be edited or deleted. "No view" is a normal answer.
+
+At most 2 companies of one theme are selected, because they mostly rise and fall together. A company with a forecast from the past 7 days is not researched again. If the daily spending cap stops a run, the next one finishes the open reviews first.
+
+A forecast is not a trade. Nothing is bought or sold in this step.
 
 ## Tests
 

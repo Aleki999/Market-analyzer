@@ -1,5 +1,6 @@
 """The chain mapper: from a theme to the companies it affects, then a ranking by plain code."""
 
+from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -14,16 +15,16 @@ from .companies import TickerCheck, company_key, known_ties, save_relations, sta
 from .config import Settings
 from .records import ChainLink as LinkRecord
 from .records import ChainReport
-from .signals import Prices, crowding
+from .signals import Prices, crowding, shares_outstanding
 from .stages import Written, research_and_write
 from .tables import (
-    Candidate, ChainLink, Evidence, Observation, Theme, ThemeChain, ThemeUpdate, Triage,
+    Candidate, ChainLink, Evidence, Observation, Theme, ThemeChain, ThemeUpdate, Thesis, Triage,
 )
 
 MAX_LINKS = 30
 UNKNOWN_EXPOSURE = 0.25  # the weight of a company whose exposure no source gives
 FULL_EXPOSURE_PCT = 50   # the exposure from which the weight is 1
-
+ODD_TURNOVER = 0.15      # a larger share of the company traded each day suggests a wrong share count
 
 # Which themes to trace first. An early one is worth more than one that prices already show.
 STAGE_ORDER = ("emerging", "building", "crowded", "fading")
@@ -194,6 +195,8 @@ def rank_candidates(sessions: sessionmaker[Session], settings: Settings, as_of: 
     """Measure every listed company that the current themes lead to, and select the best few.
 
     score = confidence along the chain x exposure x room left x liquidity, each from 0 to 1.
+    Companies of one theme mostly win or lose together, so only a few of each are selected. Those
+    with a recent forecast count toward that number and are not selected again.
     """
     with sessions.begin() as session:
         session.expire_on_commit = False
@@ -213,8 +216,19 @@ def rank_candidates(sessions: sessionmaker[Session], settings: Settings, as_of: 
                     for link, sure in options]
             candidates.append(max(best, key=lambda c: -1 if c.score is None else c.score))
         candidates.sort(key=lambda c: (-(c.score if c.score is not None else -1), c.ticker))
+        recent = {t.ticker: t for t in session.scalars(select(Thesis).where(
+            Thesis.created_at <= as_of,
+            Thesis.created_at > as_of - timedelta(days=settings.research.refresh_days)).order_by(Thesis.id))}
+        per_theme, chosen = Counter(t.theme_id for t in recent.values()), 0
         for rank, c in enumerate((c for c in candidates if c.score is not None), 1):
-            c.rank, c.selected = rank, rank <= settings.chains.candidates_per_day and c.score > 0
+            c.rank = rank
+            if c.ticker in recent:
+                c.detail["forecast_made"] = recent[c.ticker].created_at.isoformat()
+            elif (c.score > 0 and chosen < settings.chains.candidates_per_day
+                    and per_theme[c.theme_id] < settings.chains.candidates_per_theme):
+                c.selected = True
+                chosen += 1
+                per_theme[c.theme_id] += 1
         session.add_all(candidates)
     return candidates
 
@@ -229,24 +243,25 @@ def _path_confidence(link: ChainLink, links: dict[int, ChainLink]) -> float:
 
 def _measure(session: Session, ticker: str, prices: Prices, settings: Settings, as_of: datetime) -> dict:
     close, limits = prices.close(ticker), settings.limits
-    shares = session.execute(select(Observation.value, Observation.period_end).where(
-        Observation.series == "EntityCommonStockSharesOutstanding:shares", Observation.entity == ticker,
-        Observation.first_seen_at <= as_of)
-        .order_by(Observation.period_end.desc(), Observation.first_seen_at.desc()).limit(1)).first()
+    count, counted, source = shares_outstanding(session, ticker, as_of) or (None, None, None)
     split = 1.0
-    if shares:  # the count is from the last report, so restate it for splits since then
+    if count:  # restate the count for splits since its date
         for ratio in session.scalars(select(Observation.value).where(
                 Observation.series == "split", Observation.entity == ticker, Observation.first_seen_at <= as_of,
-                Observation.period_end > shares.period_end, Observation.period_end <= as_of.date())):
+                Observation.period_end > counted, Observation.period_end <= as_of.date())):
             split *= float(ratio)
-    value = close * float(shares.value) * split if close is not None and shares else None
+    value = close * count * split if close is not None and count else None
+    traded = prices.dollar_volume(ticker)
     risky = [why for why, applies in (
         (f"price under ${limits.small_risky_price_below_usd:g}",
          close is not None and close < limits.small_risky_price_below_usd),
         ("small market value", value is not None and value < limits.small_risky_market_value_below_usd),
         ("market value unknown", value is None)) if applies]
-    return {"close": close, "market_value": value, "dollar_volume": prices.dollar_volume(ticker),
-            "small_risky_because": risky,
+    odd = value and traded and traded / value > ODD_TURNOVER
+    return {"close": close, "market_value": value, "dollar_volume": traded, "small_risky_because": risky,
+            **({"shares_from": f"{source}, {counted}"} if count else {}),
+            **({"check": f"{traded / value:.0%} of the company trades each day: a frenzy, or an old share count"}
+               if odd else {}),
             "short_interest": {r.name: {"value": r.value, **r.detail} for r in crowding(session, ticker, as_of)}}
 
 

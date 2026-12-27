@@ -117,10 +117,10 @@ class FilingResult:
     cost_usd: Decimal = Decimal(0)
 
 
-def passages(text: str, limit: int) -> str:
-    """The parts of a report around words about customers and suppliers."""
+def passages(text: str, limit: int, pattern: re.Pattern = TIES) -> str:
+    """The parts of a report around the given words, by default those about customers and suppliers."""
     spans: list[list[int]] = []
-    for match in TIES.finditer(text):
+    for match in pattern.finditer(text):
         start, end = max(0, match.start() - AROUND), match.end() + AROUND
         if spans and start <= spans[-1][1]:
             spans[-1][1] = end

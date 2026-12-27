@@ -34,3 +34,6 @@ Models: claude-haiku-5-5 for triage, claude-opus-5-6 for all other agents. Check
 - `chain_links` rows belong to the chain in `theme_chains` with the same `run_id`. Read only a theme's latest chain, since older ones are history.
 - A number an agent reports about a company is kept only if one of its quotes contains it (`states` in `companies.py`).
 - The chain mapper must not see the expected companies of `check-chains`.
+- The skeptic must never see the author's probability, its counterargument, or another agent's confidence. `HIDDEN` in `research.py` keeps those out of the dossier, so check it when you add a field to a candidate's detail.
+- `theses` rows are frozen by a database trigger. A new view of the same company and theme is a new row with `supersedes_id`.
+- Share counts come from `shares_outstanding` in `signals.py`, which prefers Massive's over the SEC's.

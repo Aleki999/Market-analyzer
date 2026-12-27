@@ -375,6 +375,17 @@ def test_gdelt_asks_again_only_for_topics_without_the_latest_day(sessions, setti
     assert {r.entity for r in rows(sessions, Observation)} == set(settings.topics)
 
 
+def test_share_counts_are_fetched_weekly_for_companies_in_the_chains(sessions, settings, env, web):
+    settings.watchlist = ["ACME", "GONE"]
+    web.add("tickers/ACME", {"results": {"weighted_shares_outstanding": 2_000, "share_class_shares_outstanding": 500}})
+    web.add("tickers/GONE", {"results": {}})
+    run = collect(sessions, settings, env, web, "massive_shares")
+    assert run.error == "no share count for GONE"
+    assert [(r.series, r.entity, r.value) for r in rows(sessions, Observation)] == [("shares_outstanding", "ACME", 2_000)]
+    collect(sessions, settings, env, web, "massive_shares")
+    assert [r.url.path for r in web.requests].count("/v3/reference/tickers/ACME") == 1
+
+
 def test_short_interest_is_dated_by_publication(sessions, settings, env, web, monkeypatch):
     web.add("/short-interest", {"results": [dict(
         ticker="ACME", settlement_date="2026-11-30", short_interest=58_450_000,

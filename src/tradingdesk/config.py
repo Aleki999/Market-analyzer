@@ -104,9 +104,17 @@ class MacroConfig(Strict):
 class ChainConfig(Strict):
     themes_per_day: int = Field(gt=0)
     candidates_per_day: int = Field(gt=0)
+    candidates_per_theme: int = Field(gt=0)
     max_evidence: int = Field(gt=0, le=200)
     max_map_rows: int = Field(ge=0)
     filings_per_day: int = Field(ge=0)
+    filing_chars: int = Field(gt=0)
+
+
+class ResearchConfig(Strict):
+    refresh_days: int = Field(gt=0)
+    news_days: int = Field(gt=0)
+    max_evidence: int = Field(gt=0, le=100)
     filing_chars: int = Field(gt=0)
 
 
@@ -127,6 +135,7 @@ class Settings(Strict):
     signals: SignalConfig
     macro: MacroConfig
     chains: ChainConfig
+    research: ResearchConfig
     agents: dict[str, AgentConfig]
     prices: dict[str, ModelPrice]
     web_search_usd: float = Field(ge=0)  # per search

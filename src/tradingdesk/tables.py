@@ -385,7 +385,9 @@ class Thesis(Base):
     trade_type: Mapped[str]
     probability: Mapped[float]
     benchmark: Mapped[str]
-    horizon_days: Mapped[int]
+    horizon_days: Mapped[int]  # trading days
+    link_id: Mapped[int | None] = mapped_column(ForeignKey("chain_links.id"))  # the link that led here
+    summary: Mapped[str] = mapped_column(server_default="")
     catalysts: Mapped[list[str]]
     counterargument: Mapped[str]
     invalidation: Mapped[str]
@@ -407,6 +409,7 @@ class Verdict(Base):
     adjusted_probability: Mapped[float]
     reasons: Mapped[list[str]]
     failed_claims: Mapped[list[str]]
+    claims: Mapped[list[dict]] = mapped_column(server_default=text("'[]'::jsonb"))
     created_at: Mapped[datetime]
 
 
