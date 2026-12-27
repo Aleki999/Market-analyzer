@@ -1,4 +1,7 @@
-"""Alerts to the owner's Telegram chat, or to the terminal if that isn't set up."""
+"""Alerts to the owner's Telegram chat, or to the terminal and as a Mac notification if that isn't set up."""
+
+import subprocess
+import sys
 
 import typer
 from sqlalchemy import select
@@ -13,6 +16,10 @@ from .tables import CollectorState
 def send_alert(env: Env, message: str, http: Http | None = None) -> None:
     if not (env.telegram_bot_token and env.telegram_chat_id):
         typer.echo(message, err=True)
+        if sys.platform == "darwin":  # given as an argument, so nothing in the message is run as script
+            subprocess.run(["osascript", "-e", "on run argv", "-e",
+                            'display notification (item 1 of argv) with title "Market analyzer"', "-e", "end run",
+                            message], capture_output=True)
         return
     # Telegram puts the token in the path, so its own error text must not get out.
     url = f"https://api.telegram.org/bot{env.telegram_bot_token.get_secret_value()}/sendMessage"
@@ -23,8 +30,9 @@ def send_alert(env: Env, message: str, http: Http | None = None) -> None:
 
 
 def alert_on_changes(sessions: sessionmaker[Session], env: Env, report: list, http: Http | None = None) -> None:
-    """Send one message when a source breaks and one when it recovers, not one per check."""
-    broken = {r.name: r.detail for r in report if r.state == "problem"}
+    """Send one message when a source breaks and one when it recovers, not one per check. A source that
+    failed once is not broken: it is when it has delivered nothing for twice its usual pace."""
+    broken = {r.name: r.detail for r in report if r.overdue}
     with sessions.begin() as session:
         before = session.scalar(select(CollectorState.state).where(
             CollectorState.collector == "_alerts").with_for_update()) or {}

@@ -30,7 +30,13 @@ known_as:
   SPCX: [SpaceX]
   META: [Facebook]
 
-schedules: {}               # New York times, filled in as each job is built
+# The automatic daily run, on days when the stock market is open. New York times.
+daily:
+  start: "06:30"            # or as soon as the computer is awake after this
+  until: "21:00"            # a run that is not finished by then is given up
+  retry_minutes: 10         # after a failed step
+  limit_retry_minutes: 30   # after the Claude plan's limit or a missing sign-in
+  trade: false              # true adds simulated trades as the last step
 
 # Topics are counted every day so that growth can be measured. Keep names stable.
 # gdelt: https://blog.gdeltproject.org/gdelt-doc-2-0-api-debuts/ query syntax
@@ -66,6 +72,9 @@ collectors:
   government: {interval_minutes: 30, quiet_hours: 120, lookback_days: 7}
   gdelt: {interval_minutes: 720, quiet_hours: 48, lookback_days: 90}
   bluesky: {interval_minutes: 10, quiet_hours: 24, lookback_days: 1}
+  official_feeds: {interval_minutes: 60, quiet_hours: 120, lookback_days: 7}
+  world_news: {interval_minutes: 60, quiet_hours: 12, lookback_days: 1}
+  hacker_news: {interval_minutes: 180, quiet_hours: 48, lookback_days: 3}
   massive_news: {interval_minutes: 60, quiet_hours: 80, lookback_days: 7}
   massive_tickers: {interval_minutes: 1440, lookback_days: 1}
   massive_splits: {interval_minutes: 720, lookback_days: 180}
@@ -75,6 +84,26 @@ collectors:
   massive_prices: {interval_minutes: 180, quiet_hours: 110, lookback_days: 100}
   # Off until the owner has described this use to X and set a spending limit. See README.
   x: {enabled: false, interval_minutes: 60, quiet_hours: 24, lookback_days: 1}
+
+# Only publishers that allow automated reading. Newspapers and press-release wires mostly don't.
+feeds:
+  white_house: https://www.whitehouse.gov/presidential-actions/feed/
+  ftc: https://www.ftc.gov/feeds/press-release.xml
+  fda: https://www.fda.gov/about-fda/contact-fda/stay-informed/rss-feeds/press-releases/rss.xml
+  cisa: https://www.cisa.gov/cybersecurity-advisories/alerts.xml
+  bank_of_canada: https://www.bankofcanada.ca/content_type/press-releases/feed/
+  ecb: https://www.ecb.europa.eu/rss/press.html
+
+news:
+  # World headlines are kept if the title has one of these or a keyword of a topic above. They look for
+  # people and businesses doing something unusual, whatever the subject.
+  words: [shortage, shortages, sold out, stockpile, stockpiles, stockpiling, panic buying, surge in demand,
+          demand surges, record demand, runs out of, export ban, export curbs, export controls, price hike,
+          raises prices, rationing, on strike, outage, outages, halts production, restarts production,
+          reopens plant, closes plant, bankruptcy, cyberattacks, tariff hike, waiting list, back in demand,
+          emergency order]
+  stories_per_hour: 15      # each costs a little of the Claude plan to tag
+  hacker_news_points: 150
 
 x_daily_post_cap: 500       # $0.005 a post, so $2.50 a day at most
 social_text_days: 7         # then the text is erased; counts and ids stay

@@ -14,24 +14,27 @@ from alembic.config import Config
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 
-from .agents import AgentError, Client, run_agent
+from . import schedule
+from .agents import AgentError, BudgetExceeded, Client, run_agent
 from .alerts import alert_on_changes, send_alert
-from .budget import spent_today_usd
-from .calendar import horizon_end
+from .budget import NEW_YORK, spent_today_usd
+from .calendar import horizon_end, is_trading_day
 from .chains import ChainError, check_chain, map_chains, rank_candidates
 from .collectors import COLLECTORS
 from .collectors.base import AlreadyRunning, run_collector
 from .companies import read_reports
 from .config import ROOT, Env, load_settings
+from .daily import LIMIT, STEPS, DailyError, daily, is_paused, set_paused
 from .evidence import add_evidence, withdraw_posts
 from .health import check_health, coverage, due, erase_old_posts
+from .http import SourceError
 from .macro import MacroError, macro, outlets
 from .paper import PaperError, only_one, open_halts, positions, pull_kill_switch, reset_kill_switch, settle
 from .plan import PlanClaude, PlanUnavailable
 from .records import SmokeReport
 from .research import ResearchError, research, review_again
 from .signals import SignalError, compute
-from .tables import AccountDay, AgentRun, Evidence, Order
+from .tables import AccountDay, AgentRun, DailyRun, DailyStep, Evidence, Order
 from .trading import TradeError, trade
 from .triage import TriageError, export_labels, score_labels, triage
 
@@ -75,6 +78,11 @@ def open_claude() -> Client:
         typer.echo("CLAUDE_BILLING is api, so set ANTHROPIC_API_KEY in .env first.", err=True)
         raise typer.Exit(2)
     return anthropic.Anthropic(api_key=env.anthropic_api_key.get_secret_value())
+
+
+def _code(e: Exception) -> int:
+    """A limit gets its own exit code, so that the daily run waits instead of counting a failure."""
+    return LIMIT if isinstance(e, BudgetExceeded) else 1
 
 
 @app.command("init-db")
@@ -197,7 +205,7 @@ def run_triage(
         result = triage(sessions, settings, client, as_of=parse_as_of(as_of), days=days)
     except (AgentError, TriageError) as e:
         typer.echo(str(e), err=True)
-        raise typer.Exit(1) from e
+        raise typer.Exit(_code(e)) from e
     typer.echo(f"{result.tagged} tagged, {len(result.failed)} without a usable answer, ${result.cost_usd:.4f}")
 
 
@@ -229,7 +237,7 @@ def run_macro(as_of: AsOf = None):
         result = macro(sessions, settings, client, as_of=parse_as_of(as_of) if as_of else None)
     except (AgentError, MacroError) as e:
         typer.echo(str(e), err=True)
-        raise typer.Exit(1) from e
+        raise typer.Exit(_code(e)) from e
     with sessions() as session:
         cited = {c.evidence_id for part in (result.report.overview, result.report.upcoming, result.report.themes)
                  for item in part for c in item.claims}
@@ -283,7 +291,7 @@ def run_chain(as_of: AsOf = None):
         job = map_chains(sessions, settings, client, as_of=parse_as_of(as_of) if as_of else None)
     except (AgentError, ChainError) as e:
         typer.echo(str(e), err=True)
-        raise typer.Exit(1) from e
+        raise typer.Exit(_code(e)) from e
     for result in job.done:
         typer.echo(f"\n{result.theme} (#{result.theme_id})")
         for link in result.links:
@@ -306,7 +314,7 @@ def run_chain(as_of: AsOf = None):
     if job.stopped_by:
         typer.echo(f"Stopped: {job.stopped_by}", err=True)
     if job.failed or job.stopped_by:
-        raise typer.Exit(1)
+        raise typer.Exit(LIMIT if job.stopped_by else 1)
     if not job.done:
         typer.echo("No theme is new or has changed stage.")
 
@@ -346,7 +354,7 @@ def run_research(as_of: AsOf = None, review: Annotated[str | None, typer.Option(
                research(sessions, settings, client, as_of=parse_as_of(as_of) if as_of else None))
     except (AgentError, ResearchError) as e:
         typer.echo(str(e), err=True)
-        raise typer.Exit(1) from e
+        raise typer.Exit(_code(e)) from e
 
     def show(claims):
         for c in claims:
@@ -381,7 +389,7 @@ def run_research(as_of: AsOf = None, review: Annotated[str | None, typer.Option(
     if job.stopped_by:
         typer.echo(f"Stopped: {job.stopped_by}", err=True)
     if job.failed or job.stopped_by:
-        raise typer.Exit(1)
+        raise typer.Exit(LIMIT if job.stopped_by else 1)
 
 
 def show_settled(settled) -> None:
@@ -399,7 +407,7 @@ def run_trade(as_of: AsOf = None):
         result = trade(sessions, settings, client, Env().trading_mode, as_of=parse_as_of(as_of) if as_of else None)
     except (AgentError, PaperError, TradeError, ValueError) as e:
         typer.echo(str(e), err=True)
-        raise typer.Exit(1) from e
+        raise typer.Exit(_code(e)) from e
     show_settled(result.settled)
     typer.echo(f"\nFor {result.day}" + (f": {result.note}" if result.note else ""))
     for proposal, decision, order in result.decisions:
@@ -475,7 +483,7 @@ def run_map_companies(as_of: AsOf = None):
         result = read_reports(sessions, settings, client, as_of=parse_as_of(as_of))
     except AgentError as e:
         typer.echo(str(e), err=True)
-        raise typer.Exit(1) from e
+        raise typer.Exit(_code(e)) from e
     typer.echo(f"{result.read} reports read, {result.unusable} without a usable answer, {result.ties} new ties, "
                f"{result.dropped} claims dropped, ${result.cost_usd:.4f}")
 
@@ -521,3 +529,104 @@ def withdraw(source: str, external_id: str):
     with open_database().begin() as session:
         count = withdraw_posts(session, Evidence.source == source, Evidence.external_id == external_id)
     typer.echo(f"{count} post(s) erased.")
+
+
+# --- running by itself
+
+
+@app.command("daily")
+def run_daily(now: Annotated[bool, typer.Option(help="Do it now, whatever the hour, day or pause.")] = False):
+    """Do the whole daily research in order, or carry on where it stopped. Does nothing when it isn't due."""
+    env, settings = Env(), load_settings()
+    url, local = env.database_url.get_secret_value(), datetime.now(NEW_YORK)
+    expected = (is_trading_day(settings, local.date()) and settings.daily.start <= local.time() < settings.daily.until
+                and schedule.finished_on() != local.date().isoformat())
+    if not schedule.online():
+        typer.echo("No internet connection.", err=True)
+        raise typer.Exit(1 if now else 0)
+    if not schedule.start_database(url, open_docker=now or expected):
+        if now or expected:
+            typer.echo("The database did not start. Open Docker Desktop and try again.", err=True)
+        raise typer.Exit(1 if now else 0)
+
+    def tell(message: str) -> None:
+        try:
+            send_alert(env, message)
+        except SourceError as e:
+            typer.echo(f"{message}\n{e}", err=True)
+
+    if now or expected:
+        init_db()  # after an update the tables may have changed
+        schedule.stay_awake()
+    try:
+        result = daily(open_database(), settings, tell=tell, force=now)
+    except DailyError as e:
+        typer.echo(str(e), err=True)
+        raise typer.Exit(1) from e
+    if expected and (result is None or result.finished_at):
+        schedule.finished_on(local.date())
+    if result:
+        typer.echo(f"{datetime.now(NEW_YORK):%b %d %H:%M} {result.day}: {result.status}"
+                   + (f", {result.note}" if result.note else ""))
+        if now and result.status == "waiting":
+            typer.echo("The background job goes on with it later today. Without that, run this command again.")
+
+
+@app.command("today")
+def show_today(full: Annotated[bool, typer.Option(help="Also print what each step wrote.")] = False):
+    """Show how far the latest daily run is."""
+    with open_database()() as session:
+        if is_paused(session):
+            typer.echo("Paused. `desk schedule unpause` lets it go on.")
+        latest = session.scalars(select(DailyRun).order_by(DailyRun.id.desc()).limit(1)).first()
+        if latest is None:
+            typer.echo("No daily run yet.")
+            return
+        typer.echo(f"{latest.day:%a %b %d}: {latest.status}" + (f", {latest.note}" if latest.note else ""))
+        tries = session.scalars(select(DailyStep).where(DailyStep.daily_run_id == latest.id).order_by(DailyStep.id)).all()
+        for step in STEPS:
+            mine = [t for t in tries if t.step == step.name]
+            line = f"  {step.name:17} "
+            if not mine:
+                typer.echo(line + "to do")
+                continue
+            last = mine[-1]
+            took = f"{(last.finished_at - last.started_at).total_seconds() / 60:.0f} min" if last.finished_at else ""
+            typer.echo(line + f"{last.status:10} {last.started_at.astimezone(NEW_YORK):%H:%M}  {took:>7}"
+                       + (f"  try {len(mine)}" if len(mine) > 1 else "")
+                       + (f"  again after {last.retry_at.astimezone(NEW_YORK):%H:%M}" if last.retry_at else ""))
+            if full and last.output:
+                typer.echo(last.output)
+
+
+@app.command("tick")
+def run_tick():
+    """One round of the background job: fetch what is due and report sources that broke or recovered."""
+    schedule.trim_logs()
+    url = Env().database_url.get_secret_value()
+    if not schedule.online() or not schedule.start_database(url, open_docker=False):
+        return
+    for part in (lambda: collect(name=None, since=None), lambda: health(alert=True)):
+        try:
+            part()
+        except typer.Exit:
+            pass  # already printed, and a failing source is no failure of this job
+
+
+@app.command("schedule")
+def run_schedule(action: Annotated[str, typer.Argument(help="on, off, pause, unpause or status")] = "status"):
+    """Turn the background jobs on or off, or pause only the daily research."""
+    try:
+        if action in ("on", "off"):
+            typer.echo(schedule.turn_on() if action == "on" else schedule.turn_off())
+        elif action in ("pause", "unpause"):
+            set_paused(open_database(), action == "pause")
+            typer.echo("Paused. Data is still collected." if action == "pause" else "The daily research goes on.")
+        elif action == "status":
+            typer.echo("The background jobs are " + ("on." if schedule.is_on() else "off."))
+            show_today(full=False)
+        else:
+            raise typer.BadParameter("choose on, off, pause, unpause or status")
+    except schedule.ScheduleError as e:
+        typer.echo(str(e), err=True)
+        raise typer.Exit(1) from e

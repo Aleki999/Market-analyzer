@@ -27,6 +27,10 @@ Models: claude-haiku-5-5 for triage, claude-opus-5-6 for all other agents. Check
 - `uv run pytest` needs Postgres and wipes the database in `TEST_DATABASE_URL` (default `desk_test`).
 - Prompts must not mention paper records, printers or Xerox, because the replay test in step 9 uses that case.
 - A collector is a function with `@collector(name, *needed_settings)` in `src/tradingdesk/collectors/`, plus an entry under `collectors` in the settings. It saves only through its `Context`, which dates and deduplicates rows, and downloads only through `Http`, which keeps keys out of errors.
+- `desk daily` runs the commands in `STEPS` (`daily.py`), each in its own process, and keeps its progress in `daily_runs` and `daily_steps`. A command must exit with 75 at a spending or plan limit, 2 when the owner has to act, and 1 on failure, and must be safe to run again.
+- The app in `src/deskapp` reads these tables. Tell its thread before you rename a column or a command.
+- Before adding a news source, check that its terms allow automated reading and use with AI. Most newspapers and press-release wires forbid it.
+- A source whose reading limit fills up belongs in `CAPPED` in `signals.py`, since its counts can't show growth.
 - Text of social posts is erased after `social_text_days`. Claims and theses can't be edited later, so they must never copy a social post's text; cite its id and use counts instead.
 - `backfilled` rows are dated by when they became public, not by when we saw them. Don't count them as proof that a source works.
 - `triage` rows hold the model's tags and no source text. Signals read `triage` joined to `evidence`, both as of a time. A signal that can't be measured is stored with a null value and a `missing` reason, never as 0.

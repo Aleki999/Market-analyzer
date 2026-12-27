@@ -22,7 +22,7 @@ from .tables import Bar, Evidence, Observation, Signal, Triage
 from .triage import TOO_BROAD, waiting
 
 DAY = timedelta(days=1)
-CAPPED = ("x",)  # its daily reading limit fills up, so its counts can't show growth
+CAPPED = ("x", "world_news")  # their reading limits fill up, so their counts can't show growth
 MARKET, SECTORS = "SPY", "XL"  # sector funds are the benchmarks whose name starts with XL
 RECENT_DAYS = 3
 STALE_AFTER = timedelta(days=5)

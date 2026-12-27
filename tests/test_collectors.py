@@ -1,5 +1,6 @@
 """Collectors against stand-in replies shaped like each source's documentation."""
 
+import gzip
 import json
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
@@ -643,3 +644,78 @@ def test_annual_reports_are_fetched_once_and_dated_when_filed(sessions, settings
     report, = rows(sessions, Evidence)
     assert (report.source, report.title, report.tickers) == ("sec_filings", "ACME CORP: 10-K", ["ACME"])
     assert report.backfilled and report.first_seen_at == report.published_at
+
+
+# --- official feeds, world headlines and Hacker News
+
+
+def feed_of(*items):
+    return '<rss version="2.0"><channel>' + "".join(
+        f"<item><title>{t}</title><link>https://a.example/{t}</link><pubDate>{d:%a, %d %b %Y %H:%M:%S} +0000</pubDate>"
+        f"<description>{text}</description></item>" for t, d, text in items) + "</channel></rss>"
+
+
+def test_a_feed_that_fails_does_not_stop_the_others(sessions, settings, env, web):
+    settings.feeds = {"good": "https://good.example/feed", "bad": "https://bad.example/feed"}
+    web.add("good.example", feed_of(("long", NOW - timedelta(hours=2), "word " * 100), ("short", NOW - timedelta(hours=3), "A teaser")))
+    web.add("a.example/short", "<main>" + "The whole page. " * 40 + "</main>")
+    run = run_collector(sessions, settings, env, "official_feeds", make_http=web)
+    assert run.status == "succeeded" and run.added == 2 and "bad:" in run.error and "good" not in run.error
+    texts = {e.title: e.text for e in rows(sessions, Evidence)}
+    assert texts["long"].startswith("word") and texts["short"].startswith("The whole page")
+    # What the broken feed published in the meantime is not lost once it works again.
+    web.add("bad.example", feed_of(("late", NOW - timedelta(hours=5), "word " * 100)))
+    assert run_collector(sessions, settings, env, "official_feeds", make_http=web).added == 1
+    settings.feeds = {"gone": "https://gone.example/feed"}
+    assert run_collector(sessions, settings, env, "official_feeds", make_http=web).status == "failed"
+
+
+def article(title, site="a.example", lang="en", **changes):
+    return {"date": ago(hours=2), "url": f"https://{site}/{title.replace(' ', '-')}", "domain": site, "title": title,
+            "desc": "More.", "lang": lang} | changes
+
+
+def listing(*articles):
+    return httpx.Response(200, content=gzip.compress("\n".join(json.dumps(a) for a in articles).encode()))
+
+
+def test_world_headlines_are_filtered_and_counted_once(sessions, settings, env, web):
+    web.add("gdeltproject", listing(
+        article("Insulin shortage hits clinics | Site A"), article("Insulin shortage hits clinics - Site B", "b.example"),
+        article("Star shines at gala"), article("Falta de insulina shortage", lang="es"),
+        article("Old shortage", date=ago(days=40)), article("Odd shortage", url="javascript:alert(1)")))
+    run = collect(sessions, settings, env, web, "world_news")
+    saved, = rows(sessions, Evidence)
+    assert (saved.kind, saved.author, saved.text, run.added) == ("news", "a.example", "More.", 1)
+    asked = len(web.requests)
+    collect(sessions, settings, env, web, "world_news")
+    assert len(web.requests) - asked <= 1  # it goes on where it stopped
+
+
+def test_only_some_headlines_are_kept_widespread_and_lone_ones(sessions, settings, env, web):
+    settings.news.stories_per_hour = 1  # so 24 for the first day
+    many = [article(f"Shortage number {n}", f"s{n}.example") for n in range(200)]
+    web.add("gdeltproject", listing(*many, *(article("Shortage number 7", f"x{i}.example") for i in range(9))))
+    collect(sessions, settings, env, web, "world_news")
+    titles = {e.title for e in rows(sessions, Evidence)}
+    assert 20 <= len(titles) <= 24 and "Shortage number 7" in titles
+
+
+def test_missing_world_news_files_are_a_failure(sessions, settings, env, web):
+    web.add("gdeltproject", httpx.Response(404))
+    assert run_collector(sessions, settings, env, "world_news", make_http=web).status == "failed"
+
+
+def test_hacker_news_stories_are_saved_once(sessions, settings, env, web):
+    web.add("algolia", {"hits": [{"objectID": "5", "title": "A new battery", "created_at_i": int(NOW.timestamp()) - 9000}]})
+    assert collect(sessions, settings, env, web, "hacker_news").added == 1
+    assert rows(sessions, Evidence)[0].url == "https://news.ycombinator.com/item?id=5"
+    assert collect(sessions, settings, env, web, "hacker_news").added == 0
+
+
+def test_one_failed_try_is_no_alert(sessions, settings, env, web):
+    web.add("algolia", [{"hits": [{"objectID": "5", "title": "New", "created_at_i": int(NOW.timestamp()) - 9000}]}, "busy"])
+    collect(sessions, settings, env, web, "hacker_news")
+    assert run_collector(sessions, settings, env, "hacker_news", make_http=web).status == "failed"
+    row, = [h for h in health.check_health(sessions, settings, env) if h.name == "hacker_news"]
+    assert row.state == "problem" and not row.overdue

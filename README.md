@@ -2,7 +2,7 @@
 
 A daily research pipeline in which AI agents find market themes, trace them to companies and argue against each idea, while plain code sizes positions and places orders. It runs on paper money by default.
 
-**Status:** step 7 of 12, from daily themes to simulated trades. Collecting, triage, signals, the macro overview, chains and candidates have run on real data. The forecasts, the skeptic and the portfolio manager have been tested only against stand-in replies. No broker is connected, so it cannot trade real money.
+**Status:** step 7 of 12, from daily themes to simulated trades, and the research can run by itself every day. Everything up to the forecasts and the skeptic has run on real data. The portfolio manager and the background jobs have been tested only against stand-ins. No broker is connected, so it cannot trade real money.
 
 ## Set up
 
@@ -20,6 +20,27 @@ uv run desk status
 
 On the API, to see the spending cap work, set `daily_cap_usd` to `0.01` in `config/settings.yaml` and run `uv run desk smoke` again. The call is refused before it reaches Claude. Set it back to `8.00` afterwards.
 
+## Let it run by itself
+
+```sh
+uv run desk schedule on       # start both background jobs, on a Mac
+uv run desk schedule          # are they on, and how far is today's run?
+uv run desk today --full      # the same, with everything each step wrote
+uv run desk daily --now       # do the whole research now, also on a weekend
+uv run desk schedule pause    # stop the daily research but keep collecting. `unpause` goes on
+uv run desk schedule off      # stop both jobs
+```
+
+One job collects data every few minutes. The other does the research once a day when the market is open, from 06:30 New York time: triage, signals, macro, chains, company data, candidates, annual reports and forecasts. The hours and other settings are under `daily` in `config/settings.yaml`.
+
+- **Sleep:** nothing runs while the Mac sleeps. The research starts when it wakes, until 21:00, and goes on with the step where it stopped. While it works, the Mac does not fall asleep by itself, but closing the lid still does it.
+- **Docker:** the research opens Docker Desktop if it is closed. Collecting never does, so quitting Docker pauses it.
+- **Plan limits:** a step that meets the limit of your Claude plan is tried again every 30 minutes and is not counted as failed. Other failures are tried again after 10 minutes, up to 3 times.
+- **Messages:** at the end you get the new themes and forecasts. You also hear when a day could not be finished or you have to sign in again.
+- **Trades:** simulated trades are left out until you set `trade: true` under `daily`. The first one opens the account with `paper_equity_usd`, so choose that amount before.
+
+On Linux, `desk schedule on` prints the two lines to add with `crontab -e`.
+
 ## Collect data
 
 | Collector | What it saves | What you need in `.env` |
@@ -31,6 +52,9 @@ On the API, to see the spending cap work, set `daily_cap_usd` to `0.01` in `conf
 | `fomc_calendar` | Dates of Federal Reserve rate decisions | nothing |
 | `government` | Fed and SEC press releases, Federal Register | `SEC_USER_AGENT` |
 | `gdelt` | Daily count of news articles per topic | nothing |
+| `world_news` | Headlines from news sites worldwide about shortages, outages, cyberattacks and other unusual events | nothing |
+| `official_feeds` | White House, FTC, FDA, CISA, Bank of Canada and ECB announcements | nothing |
+| `hacker_news` | Technology stories with many votes | nothing |
 | `bluesky` | Public posts that match a topic | nothing |
 | `x` | A capped sample of posts per topic | `X_BEARER_TOKEN`, and see below |
 
@@ -44,14 +68,9 @@ uv run desk coverage             # rows per trading day, repeats and gaps
 uv run desk collect sec_filings --since 2026-12-01T00:00-05:00   # load history
 ```
 
-On the server, let cron run the jobs every minute. Each source keeps its own pace, and a collector never overlaps itself.
+Alerts go to Telegram if its two settings are filled in, and otherwise appear as Mac notifications. There is one when a source has delivered nothing for twice its usual pace, and one when it is back.
 
-```
-* * * * *   cd /path/to/market-analyzer && uv run desk collect
-*/5 * * * * cd /path/to/market-analyzer && uv run desk health --alert
-```
-
-Alerts go to Telegram if its two settings are filled in, and only when a source breaks or recovers.
+**News sources were chosen by their terms.** `official_feeds` reads the publishers under `feeds` in the settings, so add only ones that allow automated reading. `world_news` reads [GDELT's list](https://blog.gdeltproject.org/announcing-the-gdelt-article-list-rss-feed/) of articles from news sites worldwide, which any use may be made of if [the GDELT Project](https://www.gdeltproject.org/) is cited. It downloads about 120 MB a day and keeps titles and short descriptions whose title has one of the `news` words or topic keywords. The New York Times closed its developer API, and the Guardian and PR Newswire don't allow use with AI without permission.
 
 **X is off by default.** X charges per post read and requires you to describe your use when you apply. Do that, set a spending limit in the X developer console, then set `enabled: true` under `collectors: x`. `x_daily_post_cap` limits what this program reads each day. To erase a post after a deletion request, run `uv run desk withdraw x POST_ID`.
 
@@ -67,8 +86,6 @@ Alerts go to Telegram if its two settings are filled in, and only when a source 
 uv run desk triage     # a small model tags each new item by topic, company, type and relevance
 uv run desk signals    # plain code measures what is unusual, stores it and prints the top of each list
 ```
-
-On the server, run both once an hour: `0 * * * * cd /path/to/market-analyzer && uv run desk triage && uv run desk signals`.
 
 | Signal | Meaning |
 |---|---|
