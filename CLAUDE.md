@@ -2,7 +2,7 @@
 
 Purpose: find emerging themes, trace them to linked companies, turn them into scored forecasts, and trade a small set of them within hard limits.
 
-Stack: Python 3.12, Postgres, SQLAlchemy, Pydantic, pytest, the official anthropic SDK, alpaca-py. Scheduled jobs run on one Linux server. All market times are America/New_York. Store all timestamps in UTC.
+Stack: Python 3.12, Postgres, SQLAlchemy, Pydantic, pytest, the official anthropic SDK, httpx for data sources, alpaca-py for trading (from step 7). Scheduled jobs run on one Linux server. All market times are America/New_York. Store all timestamps in UTC.
 
 Rules that always apply:
 1. AI agents never hold broker keys, never set position size and never call the executor. They write records to the database. Code does the rest.
@@ -23,3 +23,6 @@ Models: claude-haiku-5-5 for triage, claude-opus-5-6 for all other agents. Check
 - Change tables in `src/tradingdesk/tables.py`, then run `uv run alembic revision --autogenerate -m "..."`. A test fails if the two differ.
 - `uv run pytest` needs Postgres and wipes the database in `TEST_DATABASE_URL` (default `desk_test`).
 - Prompts must not mention paper records, printers or Xerox, because the replay test in step 9 uses that case.
+- A collector is a function with `@collector(name, *needed_settings)` in `src/tradingdesk/collectors/`, plus an entry under `collectors` in the settings. It saves only through its `Context`, which dates and deduplicates rows, and downloads only through `Http`, which keeps keys out of errors.
+- Text of social posts is erased after `social_text_days`. Claims and theses can't be edited later, so they must never copy a social post's text; cite its id and use counts instead.
+- `backfilled` rows are dated by when they became public, not by when we saw them. Don't count them as proof that a source works.

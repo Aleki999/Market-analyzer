@@ -1,6 +1,7 @@
 """Settings: config/settings.yaml for tunables, environment or .env for secrets."""
 
 import os
+from datetime import date
 from pathlib import Path
 from typing import Literal
 
@@ -57,12 +58,32 @@ class ModelPrice(Strict):
     long_cache_write: float = 0
 
 
+class Topic(Strict):
+    gdelt: str
+    x: str = Field(max_length=450)  # X allows 512, and the collector adds filters
+    keywords: list[str]
+
+
+class CollectorConfig(Strict):
+    enabled: bool = True
+    interval_minutes: int = Field(gt=0)
+    quiet_hours: int | None = Field(default=None, gt=0)
+    lookback_days: int = Field(gt=0)
+
+
 class Settings(Strict):
     account: Account
     budget: Budget
     limits: Limits
     watchlist: list[str]
     schedules: dict[str, str]
+    topics: dict[str, Topic]
+    collectors: dict[str, CollectorConfig]
+    x_daily_post_cap: int = Field(ge=0)
+    social_text_days: int = Field(gt=0)
+    benchmarks: list[str]
+    fred_series: list[str]
+    fred_vintages_from: date
     agents: dict[str, AgentConfig]
     prices: dict[str, ModelPrice]
 
@@ -72,6 +93,15 @@ class Env(BaseSettings):
 
     database_url: SecretStr
     anthropic_api_key: SecretStr | None = None
+    alpaca_api_key: SecretStr | None = None
+    alpaca_secret_key: SecretStr | None = None
+    sec_user_agent: str | None = None
+    fred_api_key: SecretStr | None = None
+    finra_client_id: SecretStr | None = None
+    finra_client_secret: SecretStr | None = None
+    x_bearer_token: SecretStr | None = None
+    telegram_bot_token: SecretStr | None = None
+    telegram_chat_id: str | None = None
     trading_mode: Literal["paper", "approve", "auto"] = "paper"
 
 

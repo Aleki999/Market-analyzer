@@ -21,9 +21,57 @@ limits:
   daily_loss_halt_pct: 2
   kill_switch_drawdown_pct: 10
 
-watchlist: []
+watchlist: []               # tickers followed closely: 5-minute bars, company facts, cashtags
 
 schedules: {}               # New York times, filled in as each job is built
+
+# Topics are counted every day so that growth can be measured. Keep names stable.
+# gdelt: https://blog.gdeltproject.org/gdelt-doc-2-0-api-debuts/ query syntax
+# x: X search syntax, up to 450 characters. keywords: matched as whole words on Bluesky.
+topics:
+  tariffs:
+    gdelt: '(tariff OR tariffs) sourcelang:english'
+    x: '(tariff OR tariffs) (company OR prices OR imports)'
+    keywords: [tariff, tariffs, import duties]
+  cyberattacks:
+    gdelt: '(cyberattack OR ransomware OR "data breach") sourcelang:english'
+    x: '(cyberattack OR ransomware OR "data breach")'
+    keywords: [cyberattack, ransomware, data breach]
+  power_grid:
+    gdelt: '("power grid" OR transformers OR "data center power") sourcelang:english'
+    x: '("power grid" OR "data center power" OR "transformer shortage")'
+    keywords: [power grid, data center power, transformer shortage]
+  supply_shortages:
+    gdelt: '("supply shortage" OR "sold out" OR "lead times") sourcelang:english'
+    x: '("supply shortage" OR "lead times" OR backordered)'
+    keywords: [supply shortage, lead times, backordered]
+
+collectors:
+  # interval_minutes: how often it runs. An alert goes out after twice this without a success.
+  # quiet_hours: alert if runs succeed but nothing new arrives for this long (omit to skip).
+  # lookback_days: how far back the first run reaches.
+  alpaca_news: {interval_minutes: 5, quiet_hours: 80, lookback_days: 3}
+  alpaca_bars: {interval_minutes: 60, quiet_hours: 100, lookback_days: 120}
+  sec_filings: {interval_minutes: 10, quiet_hours: 100, lookback_days: 1}
+  sec_facts: {interval_minutes: 1440, lookback_days: 1}
+  fred: {interval_minutes: 360, quiet_hours: 120, lookback_days: 1}
+  government: {interval_minutes: 30, quiet_hours: 120, lookback_days: 7}
+  gdelt: {interval_minutes: 720, quiet_hours: 48, lookback_days: 90}
+  bluesky: {interval_minutes: 10, quiet_hours: 24, lookback_days: 1}
+  finra_short_interest: {interval_minutes: 720, quiet_hours: 600, lookback_days: 120}
+  # Off until the owner has described this use to X and set a spending limit. See README.
+  x: {enabled: false, interval_minutes: 60, quiet_hours: 24, lookback_days: 1}
+
+x_daily_post_cap: 500       # $0.005 a post, so $2.50 a day at most
+social_text_days: 7         # then the text is erased; counts and ids stay
+
+benchmarks: [SPY, QQQ, IWM, XLB, XLC, XLE, XLF, XLI, XLK, XLP, XLRE, XLU, XLV, XLY]
+
+fred_series: [DFF, DFEDTARU, DGS2, DGS10, T10Y2Y, CPIAUCSL, CPILFESL, PCEPI, PCEPILFE,
+              PAYEMS, UNRATE, BAMLC0A0CM, BAMLH0A0HYM2, DTWEXBGS]
+# Fixed, because FRED clips older vintages to this date. It allows 2,000 vintages per request,
+# about eight years of a daily series.
+fred_vintages_from: 2023-01-01
 
 agents:
   smoke: {model: claude-opus-5-6, effort: low, max_tokens: 4000}

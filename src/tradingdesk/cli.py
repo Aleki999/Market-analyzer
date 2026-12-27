@@ -12,11 +12,15 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 
 from .agents import AgentError, run_agent
+from .alerts import alert_on_changes
 from .budget import spent_today_usd
+from .collectors import COLLECTORS
+from .collectors.base import AlreadyRunning, run_collector
 from .config import ROOT, Env, load_settings
-from .evidence import add_evidence
+from .evidence import add_evidence, withdraw_posts
+from .health import check_health, coverage, due, erase_old_posts
 from .records import SmokeReport
-from .tables import AgentRun
+from .tables import AgentRun, Evidence
 
 app = typer.Typer(no_args_is_help=True, add_completion=False, pretty_exceptions_show_locals=False)
 
@@ -25,8 +29,10 @@ AsOf = Annotated[str | None, typer.Option(
 
 
 def parse_as_of(value: str | None) -> datetime:
-    if value is None:
-        return datetime.now(UTC)
+    return parse_time(value) if value else datetime.now(UTC)
+
+
+def parse_time(value: str) -> datetime:
     try:
         moment = datetime.fromisoformat(value)
     except ValueError as e:
@@ -34,7 +40,7 @@ def parse_as_of(value: str | None) -> datetime:
     if moment.tzinfo is None:
         raise typer.BadParameter("include a UTC offset, such as -05:00")
     if moment > datetime.now(UTC):
-        raise typer.BadParameter("--as-of is in the future")
+        raise typer.BadParameter("that time is in the future")
     return moment
 
 
@@ -58,7 +64,7 @@ def smoke(as_of: AsOf = None):
         raise typer.Exit(2)
     client = anthropic.Anthropic(api_key=env.anthropic_api_key.get_secret_value())
     with sessions.begin() as session:
-        evidence_id = add_evidence(
+        evidence_id, _ = add_evidence(
             session, source="smoke-test", kind="test", title="Transformer order",
             text="Example Utility said on Monday it ordered 40 transformers for delivery in 2028. "
                  "It did not name the supplier.",
@@ -90,3 +96,72 @@ def status():
         for run in session.scalars(select(AgentRun).order_by(AgentRun.id.desc()).limit(10)):
             typer.echo(f"  #{run.id} {run.started_at.astimezone(UTC):%Y-%m-%d %H:%M}Z {run.agent} "
                        f"{run.status} ${run.cost_usd:.4f} {run.error or ''}".rstrip())
+
+
+@app.command()
+def collect(
+    name: Annotated[str | None, typer.Argument(help="One collector. Omit to run all that are due.")] = None,
+    since: Annotated[str | None, typer.Option(
+        help="Load history from this time, with its UTC offset. Rows are marked as backfilled.")] = None,
+):
+    """Fetch new data. Schedule this every minute without arguments, and each source keeps its own pace."""
+    env, settings, sessions = Env(), load_settings(), open_database()
+    if name and name not in COLLECTORS:
+        raise typer.BadParameter(f"choose from: {', '.join(sorted(COLLECTORS))}")
+    if since and not name:
+        raise typer.BadParameter("--since needs a collector name")
+    if name and not settings.collectors[name].enabled:
+        raise typer.BadParameter(f"{name} is turned off in config/settings.yaml")
+    failed = False
+    for each in [name] if name else due(sessions, settings, env):
+        try:
+            run = run_collector(sessions, settings, env, each, since=parse_time(since) if since else None)
+        except AlreadyRunning:
+            typer.echo(f"{each}: still running from before")
+            continue
+        except ValueError as e:
+            typer.echo(str(e), err=True)
+            raise typer.Exit(2) from e
+        typer.echo(f"{each}: {run.status}, {run.received} received, {run.added} new"
+                   + (f". {run.error}" if run.error else ""))
+        failed |= run.status == "failed"
+    erase_old_posts(sessions, settings)
+    if failed:
+        raise typer.Exit(1)
+
+
+@app.command()
+def health(alert: Annotated[bool, typer.Option(help="Send changes to Telegram.")] = False):
+    """Show whether each source is delivering. Exits with 1 if one is not."""
+    env, settings, sessions = Env(), load_settings(), open_database()
+    report = check_health(sessions, settings, env)
+    for row in report:
+        last = f"{row.last_success.astimezone(UTC):%Y-%m-%d %H:%M}Z" if row.last_success else "never"
+        typer.echo(f"{row.name:22} {row.state:8} last success {last:18} {row.rows_24h:>7} new in 24 h  {row.detail}")
+    if alert:
+        alert_on_changes(sessions, env, report)
+    if any(row.state == "problem" for row in report):
+        raise typer.Exit(1)
+
+
+@app.command("coverage")
+def show_coverage(days: Annotated[int, typer.Option(min=1)] = 5):
+    """Show new rows, repeats and gaps for each source over recent trading days."""
+    sessions = open_database()
+    dates, rows, summary = coverage(sessions, days)
+    typer.echo(f"{'new rows by day':26}" + "".join(f"{d:%b %d}".rjust(9) for d in dates))
+    for source, counts in rows.items():
+        cells = "".join((str(counts[d]) if counts.get(d) else "-").rjust(9) for d in dates)
+        typer.echo(f"{source:26}{cells}")
+    typer.echo(f"\n{'runs':26}{'ok':>9}{'failed':>9}{'received':>10}{'repeats':>9}  longest gap")
+    for r in summary:
+        typer.echo(f"{r.collector:26}{r.ok:>9}{r.failed:>9}{r.received:>10}{r.received - r.added:>9}  "
+                   f"{r.longest_gap or '-'}")
+
+
+@app.command()
+def withdraw(source: str, external_id: str):
+    """Erase one stored social post, for example after a deletion request from X."""
+    with open_database().begin() as session:
+        count = withdraw_posts(session, Evidence.source == source, Evidence.external_id == external_id)
+    typer.echo(f"{count} post(s) erased.")

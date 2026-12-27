@@ -26,7 +26,7 @@ BODY = "Example Utility said it ordered 40 transformers for delivery in 2028."
 def store(sessions, **changes):
     fields = dict(source="wire", kind="news", title="Order", text=BODY, first_seen_at=T0) | changes
     with sessions.begin() as s:
-        return add_evidence(s, **fields)
+        return add_evidence(s, **fields)[0]
 
 
 def answer(*quotes, evidence_id=1):

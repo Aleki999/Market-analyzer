@@ -37,7 +37,8 @@ def engine():
 @pytest.fixture
 def sessions(engine):
     with engine.begin() as c:
-        c.execute(text("truncate evidence, agent_runs restart identity cascade"))
+        c.execute(text("truncate evidence, agent_runs, observations, bars, collector_runs, "
+                       "collector_states restart identity cascade"))
     return sessionmaker(engine)
 
 

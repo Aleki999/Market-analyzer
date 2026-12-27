@@ -1,6 +1,6 @@
 """Database tables. All timestamps are timezone-aware and stored in UTC."""
 
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 
 from sqlalchemy import (
@@ -43,11 +43,13 @@ class Evidence(Base):
         UniqueConstraint("source", "content_hash"),
         CheckConstraint(one_of("kind", *EVIDENCE_KINDS), name="kind"),
         Index(None, "first_seen_at"),
+        Index(None, "source", "external_id"),
         Index("ix_evidence_tickers", "tickers", postgresql_using="gin"),
         Index("ix_evidence_topics", "topics", postgresql_using="gin"),
     )
 
     source: Mapped[str]
+    external_id: Mapped[str | None]  # the source's own id, such as an SEC accession number
     url: Mapped[str | None]
     author: Mapped[str | None]
     kind: Mapped[str]
@@ -58,8 +60,84 @@ class Evidence(Base):
     title: Mapped[str]
     text: Mapped[str]
     content_hash: Mapped[str] = mapped_column(String(64))
+    # The earlier item this one nearly repeats, so that one wire story counts once.
+    duplicate_of: Mapped[int | None] = mapped_column(ForeignKey("evidence.id"))
+    # Set when a social post's text was erased, because it was deleted or reached its age limit.
+    withdrawn_at: Mapped[datetime | None]
     tickers: Mapped[list[str]] = mapped_column(server_default=text("'{}'"))
     topics: Mapped[list[str]] = mapped_column(server_default=text("'{}'"))
+
+
+class Observation(Base):
+    """One number about one period: an economic figure, a reported result, a count.
+
+    A revision is a new row with a new version, so past runs keep seeing the old figure.
+    """
+
+    __tablename__ = "observations"
+    __table_args__ = (
+        UniqueConstraint("source", "series", "entity", "period_start", "period_end", "version"),
+        Index(None, "series", "entity", "first_seen_at"),
+    )
+
+    source: Mapped[str]
+    series: Mapped[str]
+    entity: Mapped[str] = mapped_column(server_default="")  # ticker or topic, if any
+    period_start: Mapped[date]
+    period_end: Mapped[date]
+    version: Mapped[str] = mapped_column(server_default="")
+    value: Mapped[Decimal] = mapped_column(Numeric)
+    first_seen_at: Mapped[datetime]
+    backfilled: Mapped[bool] = mapped_column(server_default=false())
+
+
+class Bar(Base):
+    """Unadjusted prices for one finished interval."""
+
+    __tablename__ = "bars"
+    __table_args__ = (UniqueConstraint("symbol", "timeframe", "feed", "start"),)
+
+    symbol: Mapped[str]
+    timeframe: Mapped[str]
+    feed: Mapped[str]
+    start: Mapped[datetime]
+    open: Mapped[float]
+    high: Mapped[float]
+    low: Mapped[float]
+    close: Mapped[float]
+    volume: Mapped[float]
+    trade_count: Mapped[float | None]
+    vwap: Mapped[float | None]
+    first_seen_at: Mapped[datetime]
+    backfilled: Mapped[bool] = mapped_column(server_default=false())
+
+
+class CollectorRun(Base):
+    __tablename__ = "collector_runs"
+    __table_args__ = (
+        CheckConstraint(one_of("status", "running", "succeeded", "failed"), name="status"),
+        Index(None, "collector", "started_at"),
+    )
+
+    collector: Mapped[str]
+    since: Mapped[datetime]
+    started_at: Mapped[datetime]
+    finished_at: Mapped[datetime | None]
+    status: Mapped[str]
+    received: Mapped[int] = mapped_column(server_default="0")
+    added: Mapped[int] = mapped_column(server_default="0")
+    billed_items: Mapped[int] = mapped_column(server_default="0")
+    error: Mapped[str | None]
+
+
+class CollectorState(Base):
+    """Where a collector left off, such as a stream cursor."""
+
+    __tablename__ = "collector_states"
+    __table_args__ = (UniqueConstraint("collector"),)
+
+    collector: Mapped[str]
+    state: Mapped[dict]
 
 
 class AgentRun(Base):

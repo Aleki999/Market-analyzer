@@ -1,0 +1,515 @@
+"""Collectors against stand-in replies shaped like each source's documentation."""
+
+import json
+from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
+
+import httpx
+import pytest
+from pydantic import SecretStr
+from sqlalchemy import select, text
+from sqlalchemy.exc import DBAPIError
+from websockets.sync.server import serve
+
+from tradingdesk import health
+from tradingdesk.alerts import alert_on_changes
+from tradingdesk.collectors import COLLECTORS, bluesky
+from tradingdesk.collectors.base import AlreadyRunning, run_collector
+from tradingdesk.collectors.finra import published_by
+from tradingdesk.config import Env
+from tradingdesk.evidence import find_near_duplicate, fingerprint, withdraw_posts
+from tradingdesk.http import Http, SourceError
+from tradingdesk.tables import Bar, CollectorRun, Evidence, Observation
+
+NOW = datetime.now(UTC).replace(microsecond=0)
+
+
+def ago(**delta) -> str:
+    return (NOW - timedelta(**delta)).isoformat().replace("+00:00", "Z")
+
+
+@pytest.fixture
+def env():
+    secret = SecretStr("k3y")
+    return Env(_env_file=None, database_url="unused", alpaca_api_key=secret, alpaca_secret_key=secret,
+               sec_user_agent="Test test@example.test", fred_api_key=secret, finra_client_id=secret,
+               finra_client_secret=secret, x_bearer_token=secret, telegram_bot_token=secret,
+               telegram_chat_id="1")
+
+
+@pytest.fixture
+def web():
+    return Web()
+
+
+class Web:
+    """Answers requests from a list of (part of the URL, reply). A list of replies is used in turn."""
+
+    def __init__(self):
+        self.routes, self.requests = [], []
+
+    def add(self, part, reply):
+        self.routes.insert(0, (part, reply))
+
+    def __call__(self, **options):
+        options["min_interval"] = 0
+        return Http(**options, transport=httpx.MockTransport(self._answer), sleep=lambda s: None)
+
+    def _answer(self, request):
+        self.requests.append(request)
+        for part, reply in self.routes:
+            if part in str(request.url):
+                if isinstance(reply, list):
+                    reply = reply.pop(0) if len(reply) > 1 else reply[0]
+                if isinstance(reply, httpx.Response):
+                    return httpx.Response(reply.status_code, content=reply.content, headers=reply.headers)
+                return httpx.Response(200, **({"text": reply} if isinstance(reply, str) else {"json": reply}))
+        return httpx.Response(404, text="no such page")
+
+
+def rows(sessions, table):
+    with sessions() as s:
+        return s.scalars(select(table).order_by(table.id)).all()
+
+
+def collect(sessions, settings, env, web, name, **kwargs):
+    run = run_collector(sessions, settings, env, name, make_http=web, **kwargs)
+    assert run.status == "succeeded", run.error
+    return run
+
+
+# --- shared parts
+
+
+def test_retries_then_succeeds_and_gives_up_politely(web):
+    web.add("/flaky", [httpx.Response(503), httpx.Response(429), {"ok": 1}])
+    assert web().json("https://a.test/flaky") == {"ok": 1}
+    web.add("/down", httpx.Response(500))
+    with pytest.raises(SourceError, match="after 4 attempts"):
+        web().get("https://a.test/down")
+
+
+def test_errors_never_contain_the_query_string(web):
+    with pytest.raises(SourceError) as e:
+        web().get("https://a.test/missing", params={"api_key": "k3y"})
+    assert "k3y" not in str(e.value) and "/missing" in str(e.value)
+
+
+def test_rate_limit_waits_between_requests():
+    waits = []
+    http = Http(min_interval=5, sleep=waits.append,
+                transport=httpx.MockTransport(lambda r: httpx.Response(200)))
+    http.get("https://a.test"), http.get("https://a.test")
+    assert len(waits) == 1 and 4.5 < waits[0] <= 5
+
+
+def test_near_duplicates_need_the_same_numbers():
+    a = fingerprint("Acme to open a transformer plant in Ohio, adding 400 jobs in the region", "")
+    b = fingerprint("Acme to open transformer plant in Ohio, adding 400 jobs in the region", "")
+    c = fingerprint("Acme to open a transformer plant in Ohio, adding 900 jobs in the region", "")
+    assert find_near_duplicate(b, {7: a}) == 7
+    assert find_near_duplicate(c, {7: a}) is None
+
+
+# --- each source
+
+
+def news_item(id, headline, **changes):
+    return dict(id=id, headline=headline, summary="", content="<p>Body &amp; more</p>", author="A",
+                url="https://n.test/1", symbols=["ACME"], created_at=ago(hours=3),
+                updated_at=ago(hours=2)) | changes
+
+
+def test_alpaca_news_pages_and_marks_near_copies(sessions, settings, env, web):
+    long = "Acme wins a contract to supply 40 large transformers to a utility in the Midwest"
+    web.add("/v1beta1/news", [{"news": [news_item(1, long)], "next_page_token": "p2"},
+                              {"news": [news_item(2, long + " region")], "next_page_token": None}])
+    run = collect(sessions, settings, env, web, "alpaca_news")
+    first, second = rows(sessions, Evidence)
+    assert (run.received, run.added) == (2, 2)
+    assert first.text == "Body & more" and first.tickers == ["ACME"]
+    assert second.duplicate_of == first.id
+    assert web.requests[1].url.params["page_token"] == "p2"
+    assert web.requests[0].headers["APCA-API-KEY-ID"] == "k3y"
+
+
+def test_first_run_rebuilds_history_and_later_runs_date_rows_now(sessions, settings, env, web):
+    web.add("/v1beta1/news", {"news": [news_item(1, "One")], "next_page_token": None})
+    collect(sessions, settings, env, web, "alpaca_news")
+    web.add("/v1beta1/news", {"news": [news_item(1, "One"), news_item(2, "Two")], "next_page_token": None})
+    run = collect(sessions, settings, env, web, "alpaca_news")
+    old, new = rows(sessions, Evidence)
+    assert (run.received, run.added) == (2, 1)
+    assert old.backfilled and old.first_seen_at == NOW - timedelta(hours=2)  # when last updated
+    assert not new.backfilled and new.first_seen_at >= NOW
+
+
+def test_alpaca_bars_keep_only_finished_intervals(sessions, settings, env, web):
+    settings.watchlist, settings.benchmarks = ["ACME"], ["SPY"]
+    bar = dict(o=1, h=2, l=0.5, c=1.5, v=1000, n=10, vw=1.2)
+    today = NOW.replace(hour=5, minute=0, second=0)
+    web.add("timeframe=1Day", {"bars": {"SPY": [
+        bar | {"t": (today - timedelta(days=3)).isoformat()}, bar | {"t": NOW.isoformat()}]},
+        "next_page_token": None})
+    web.add("timeframe=5Min", {"bars": {"ACME": [
+        bar | {"t": ago(minutes=30)}, bar | {"t": ago(minutes=17)}]}, "next_page_token": None})
+    collect(sessions, settings, env, web, "alpaca_bars")
+    assert [(b.symbol, b.timeframe) for b in rows(sessions, Bar)] == [("SPY", "1Day"), ("ACME", "5Min")]
+    end = datetime.fromisoformat(web.requests[0].url.params["end"])
+    assert datetime.now(UTC) - end >= timedelta(minutes=16)
+
+
+FILING = """<SEC-DOCUMENT>0000000007-26-000001.txt
+<ACCEPTANCE-DATETIME>20261217163021
+CONFORMED SUBMISSION TYPE:\t8-K
+ITEM INFORMATION:\t\tRegulation FD Disclosure
+ITEM INFORMATION:\t\tFinancial Statements and Exhibits
+\t\tCOMPANY CONFORMED NAME:\t\t\tACME CORP
+</SEC-HEADER>
+<DOCUMENT>
+<TYPE>8-K
+<TEXT><html><body><p>See Exhibit 99.1.</p></body></html></TEXT>
+</DOCUMENT>
+<DOCUMENT>
+<TYPE>EX-10.1
+<TEXT>A long lease</TEXT>
+</DOCUMENT>
+<DOCUMENT>
+<TYPE>EX-99.1
+<TEXT><p>Acme will restart its film line.</p></TEXT>
+</DOCUMENT>
+<DOCUMENT>
+<TYPE>GRAPHIC
+<TEXT>begin 644 logo.jpg</TEXT>
+</DOCUMENT>
+"""
+
+
+def sec_feed(*accessions):
+    entries = "".join(f"""<entry><title>8-K - ACME CORP (0000000007) (Filer)</title>
+        <link rel="alternate" type="text/html"
+          href="https://www.sec.gov/Archives/edgar/data/7/{a.replace('-', '')}/{a}-index.htm"/>
+        <updated>{ago(minutes=5)}</updated>
+        <category scheme="https://www.sec.gov/" label="form type" term="8-K"/>
+        <id>urn:tag:sec.gov,2008:accession-number={a}</id></entry>""" for a in accessions)
+    return f'<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom"><title>Latest</title>{entries}</feed>'
+
+
+def test_sec_filings_keep_the_main_document_and_the_press_release(sessions, settings, env, web):
+    web.add("company_tickers.json", {"0": {"cik_str": 7, "ticker": "ACME", "title": "Acme"}})
+    web.add("browse-edgar", sec_feed())
+    web.add("type=8-K", sec_feed("0000000007-26-000001", "0000000007-26-000001"))
+    web.add("0000000007-26-000001.txt", FILING)
+    collect(sessions, settings, env, web, "sec_filings")
+    collect(sessions, settings, env, web, "sec_filings")
+    (row,) = rows(sessions, Evidence)
+    assert row.title == "ACME CORP: 8-K (Regulation FD Disclosure; Financial Statements and Exhibits)"
+    assert "restart its film line" in row.text and "See Exhibit" in row.text
+    assert "lease" not in row.text and "logo" not in row.text
+    assert row.tickers == ["ACME"]
+    assert row.published_at == datetime(2026, 12, 17, 21, 30, 21, tzinfo=UTC)  # filed in New York time
+    assert sum("000001.txt" in str(r.url) for r in web.requests) == 1  # not downloaded twice
+    assert web.requests[0].headers["user-agent"] == "Test test@example.test"
+
+
+def test_sec_download_stops_at_the_first_attachment_that_is_not_text():
+    def chunks():
+        yield FILING.encode()
+        raise AssertionError("read past the text")
+    http = Http(transport=httpx.MockTransport(lambda r: httpx.Response(200, content=chunks())))
+    assert http.get("https://a.test", stop=lambda t: b"<TYPE>GRAPHIC" in t).content == FILING.encode()
+
+
+def test_sec_history_comes_from_the_daily_indexes(sessions, settings, env, web):
+    day = NOW.date() - timedelta(days=7)
+    day -= timedelta(days=max(0, day.weekday() - 4))
+    web.add("company_tickers.json", {})
+    web.add("/index.json", {"directory": {"item": [{"name": f"master.{day:%Y%m%d}.idx"}]}})
+    web.add("master.", "Description: x\nCIK|Company Name|Form Type|Date Filed|File Name\n-----\n"
+                       "7|ACME CORP|8-K|20261217|edgar/data/7/0000000007-26-000001.txt\n"
+                       "8|OTHER|4|20261217|edgar/data/8/0000000008-26-000001.txt\n")
+    web.add("0000000007-26-000001.txt", FILING)
+    since = datetime.combine(day, datetime.min.time(), UTC) + timedelta(hours=12)
+    collect(sessions, settings, env, web, "sec_filings", since=since)
+    (row,) = rows(sessions, Evidence)
+    assert row.backfilled and row.first_seen_at == row.published_at
+
+
+def test_sec_facts_are_public_the_day_after_filing(sessions, settings, env, web):
+    settings.watchlist = ["ACME"]
+    web.add("company_tickers.json", {"0": {"cik_str": 7, "ticker": "ACME", "title": "Acme"}})
+    web.add("CIK0000000007.json", {"facts": {"us-gaap": {"NetIncomeLoss": {"units": {"USD": [
+        {"start": "2026-07-01", "end": "2026-09-30", "val": -5, "accn": "a-1", "filed": "2026-10-29"}]}}}}})
+    collect(sessions, settings, env, web, "sec_facts")
+    (row,) = rows(sessions, Observation)
+    assert (row.series, row.entity, row.value) == ("NetIncomeLoss:USD", "ACME", -5)
+    assert row.first_seen_at == datetime(2026, 10, 30, 4, tzinfo=UTC)
+
+
+def test_fred_keeps_every_revision(sessions, settings, env, web):
+    settings.fred_series = ["PAYEMS"]
+    web.add("stlouisfed", {"count": 3, "observations": [
+        {"date": "2026-10-01", "realtime_start": "2026-11-06", "realtime_end": "2026-12-03", "value": "100"},
+        {"date": "2026-10-01", "realtime_start": "2026-12-04", "realtime_end": "9999-12-31", "value": "90"},
+        {"date": "2026-11-01", "realtime_start": "2026-12-04", "realtime_end": "9999-12-31", "value": "."}]})
+    collect(sessions, settings, env, web, "fred")
+    first, revised = rows(sessions, Observation)
+    assert (first.value, revised.value) == (Decimal(100), Decimal(90))
+    assert first.first_seen_at < datetime(2026, 11, 8, tzinfo=UTC) < revised.first_seen_at
+
+
+def rss(link, title):
+    when = (NOW - timedelta(hours=2)).strftime("%a, %d %b %Y %H:%M:%S GMT")
+    return (f'<?xml version="1.0"?><rss version="2.0"><channel><title>t</title><item><title>{title}</title>'
+            f"<link>{link}</link><pubDate>{when}</pubDate></item></channel></rss>")
+
+
+def test_government_reads_feeds_and_the_federal_register(sessions, settings, env, web):
+    web.add("press_all.xml", rss("https://www.federalreserve.gov/a.htm", "Rate decision"))
+    web.add("press.xml", rss("https://www.sec.gov/b.htm", "New rule"))
+    web.add("a.htm", "<html><nav>Menu</nav><div id='article'>The Committee decided.</div></html>")
+    web.add("b.htm", "<html><main>The Commission voted.</main></html>")
+    doc = dict(type="Presidential Document", title="Adjusting Tariffs", abstract=None, document_number="26-1",
+               html_url="https://fr.test/1", raw_text_url="https://fr.test/1.txt",
+               publication_date=(NOW - timedelta(days=1)).date().isoformat())
+    web.add("documents.json", {"count": 0})  # the reply when nothing matches has no results
+    web.add("PRESDOCU", {"results": [doc], "next_page_url": None})
+    web.add("1.txt", "By the authority vested in me")
+    collect(sessions, settings, env, web, "government")
+    run = collect(sessions, settings, env, web, "government")
+    found = rows(sessions, Evidence)
+    assert run.received == 0
+    assert [(r.source, r.text) for r in found] == [
+        ("federal_reserve", "The Committee decided."), ("sec_press", "The Commission voted."),
+        ("federal_register", "By the authority vested in me")]
+
+
+def test_gdelt_waits_for_a_day_to_settle(sessions, settings, env, web):
+    settings.topics = {"tariffs": settings.topics["tariffs"]}
+    day = NOW - timedelta(days=5)
+    web.add("gdeltproject", {"timeline": [{"series": "Article Count", "data": [
+        {"date": day.strftime("%Y%m%dT000000Z"), "value": 12, "norm": 3000},
+        {"date": NOW.strftime("%Y%m%dT000000Z"), "value": 1, "norm": 50}]}]})
+    collect(sessions, settings, env, web, "gdelt")
+    assert [(r.series, r.entity, r.value, r.period_end) for r in rows(sessions, Observation)] == [
+        ("articles", "tariffs", 12, day.date()), ("all_articles", "tariffs", 3000, day.date())]
+
+
+def test_gdelt_plain_text_error_is_a_failure(sessions, settings, env, web):
+    web.add("gdeltproject", "Your query was too short.")
+    run = run_collector(sessions, settings, env, "gdelt", make_http=web)
+    assert run.status == "failed" and "too short" in run.error
+
+
+def short(symbol, settled="2026-11-30"):
+    return dict(symbolCode=symbol, settlementDate=settled, currentShortPositionQuantity=58_450_000,
+                averageDailyVolumeQuantity=9_000_000, daysToCoverQuantity=6.5, revisionFlag=None)
+
+
+def test_finra_dates_figures_by_publication(sessions, settings, env, web):
+    web.add("access_token", {"access_token": "t"})
+    web.add("consolidatedShortInterest",
+            httpx.Response(200, json=[short("ACME")], headers={"Record-Total": "1"}))
+    collect(sessions, settings, env, web, "finra_short_interest")
+    found = {r.series: r for r in rows(sessions, Observation)}
+    assert found["short_shares"].value == 58_450_000 and found["days_to_cover"].value == Decimal("6.5")
+    assert found["short_shares"].first_seen_at.date() == published_by(date(2026, 11, 30)) == date(2026, 12, 14)
+    collect(sessions, settings, env, web, "finra_short_interest")
+    asked = json.loads(web.requests[-1].content)["dateRangeFilters"][0]["startDate"]
+    assert asked == "2026-12-01"
+
+
+def test_finra_short_reply_saves_nothing(sessions, settings, env, web):
+    web.add("access_token", {"access_token": "t"})
+    web.add("consolidatedShortInterest",
+            httpx.Response(200, json=[short("ACME")], headers={"Record-Total": "9"}))
+    run = run_collector(sessions, settings, env, "finra_short_interest", make_http=web)
+    assert run.status == "failed" and rows(sessions, Observation) == []
+
+
+def test_x_stays_inside_the_daily_cap_and_stores_no_identities(sessions, settings, env, web):
+    settings.x_daily_post_cap = 25
+    settings.collectors["x"].interval_minutes = 1440  # one run left today
+    post = lambda i: dict(id=str(i), text=f"$ACME up, says @someone {i}", created_at=ago(hours=1), author_id="42")
+    web.add("api.x.com", [{"data": [post(i) for i in range(20)], "meta": {}}, {"meta": {"result_count": 0}}])
+    run = collect(sessions, settings, env, web, "x")
+    assert run.billed_items == 20 and len(web.requests) == 1  # only 5 left, below X's smallest page
+    assert web.requests[0].url.params["max_results"] == "25"
+    row = rows(sessions, Evidence)[0]
+    assert "@user" in row.text and "someone" not in row.text and row.author not in (None, "42")
+    collect(sessions, settings, env, web, "x")
+    assert len(web.requests) == 1
+
+
+def test_x_counts_a_failed_call_against_the_cap(sessions, settings, env, web):
+    settings.collectors["x"].interval_minutes = 1440
+    web.add("api.x.com", httpx.Response(503))
+    run = run_collector(sessions, settings, env, "x", make_http=web)
+    assert run.status == "failed" and run.billed_items == 100 and len(web.requests) == 1
+
+
+# --- Bluesky
+
+
+def event(seq, body="ransomware hits a hospital", op="create", rkey="r1", age=0, **record):
+    when = (datetime.now(UTC) - timedelta(seconds=age)).isoformat().replace("+00:00", "Z")
+    payload = {"$type": "network.bsky.jetstream.subscribeEvents#commit", "did": "did:plc:abc", "seq": seq,
+               "time": when, "operation": op, "collection": "app.bsky.feed.post", "rkey": rkey}
+    if op != "delete":
+        payload["record"] = {"text": body, "langs": ["en"]} | record
+    return {"$type": "message", "payload": payload}
+
+
+def test_bluesky_keeps_matching_posts_and_erases_deleted_ones(sessions, settings, env, web, monkeypatch):
+    cursors = []
+
+    def play(*events):
+        monkeypatch.setattr(bluesky, "stream", lambda cursor: cursors.append(cursor) or iter(events))
+        return collect(sessions, settings, env, web, "bluesky")
+
+    play(event(1, age=60), event(2, "nothing relevant", rkey="r2", age=59),
+         event(3, "ransomware ist da", rkey="r3", age=58, langs=["de"]), event(4, "cyberattacker", rkey="r4"))
+    (row,) = rows(sessions, Evidence)
+    assert row.topics == ["cyberattacks"] and "did:plc" not in f"{row.external_id}{row.author}{row.url}"
+    play(event(4, "x", rkey="r5", age=30), event(5, op="delete", rkey="r1"))
+    (row,) = rows(sessions, Evidence)
+    assert row.text == "" and row.withdrawn_at and row.topics == ["cyberattacks"]
+    assert cursors[1] == 4
+
+
+def test_bluesky_reports_a_gap_it_could_not_replay(sessions, settings, env, web, monkeypatch):
+    for events in ([event(1)], [event(900)]):
+        monkeypatch.setattr(bluesky, "stream", lambda cursor, events=events: iter(events))
+        run = collect(sessions, settings, env, web, "bluesky")
+        with sessions.begin() as s:
+            s.execute(text("update collector_states set state = state || jsonb_build_object('time', "
+                           "to_char(now() - interval '3 hours', 'YYYY-MM-DD\"T\"HH24:MI:SS\"+00:00\"')) "
+                           "where collector = 'bluesky'"))
+    assert "no Bluesky data for" in run.error
+
+
+def test_bluesky_stream_speaks_websocket(monkeypatch):
+    paths = []
+
+    def handler(socket):
+        paths.append(socket.request.path)
+        socket.send(json.dumps(event(7)))
+
+    with serve(handler, "127.0.0.1", 0) as server:
+        import threading
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        monkeypatch.setattr(bluesky, "URL", f"ws://127.0.0.1:{server.socket.getsockname()[1]}/sub")
+        assert next(bluesky.stream(5))["payload"]["seq"] == 7
+        server.shutdown()
+    assert "cursor=5" in paths[0] and "collections=app.bsky.feed.post" in paths[0]
+
+
+# --- running, health and retention
+
+
+def test_a_collector_cannot_overlap_itself(sessions, settings, env, web):
+    with sessions() as other:
+        other.execute(text("select pg_advisory_lock(hashtext('collector:gdelt'))"))
+        with pytest.raises(AlreadyRunning):
+            run_collector(sessions, settings, env, "gdelt", make_http=web)
+    other.close()
+
+
+def test_failure_keeps_the_old_starting_point(sessions, settings, env, web):
+    web.add("/v1beta1/news", {"news": [], "next_page_token": None})
+    first = collect(sessions, settings, env, web, "alpaca_news")
+    web.add("/v1beta1/news", httpx.Response(500))
+    assert run_collector(sessions, settings, env, "alpaca_news", make_http=web).status == "failed"
+    web.add("/v1beta1/news", {"news": [], "next_page_token": None})
+    third = collect(sessions, settings, env, web, "alpaca_news")
+    assert third.since == first.started_at - timedelta(hours=1)
+
+
+def test_only_social_text_can_be_erased(sessions, settings, env, web):
+    web.add("/v1beta1/news", {"news": [news_item(1, "One")], "next_page_token": None})
+    collect(sessions, settings, env, web, "alpaca_news")
+    with sessions.begin() as s:
+        assert withdraw_posts(s) == 0
+    with pytest.raises(DBAPIError, match="cannot be changed"), sessions.begin() as s:
+        s.execute(text("update evidence set title = '', text = '', withdrawn_at = now()"))
+
+
+def test_old_posts_are_erased_on_schedule(sessions, settings, env, web, monkeypatch):
+    old = event(1, age=8 * 86400)
+    monkeypatch.setattr(bluesky, "stream", lambda c: iter([old, event(2, rkey="r2")]))
+    collect(sessions, settings, env, web, "bluesky")
+    assert health.erase_old_posts(sessions, settings) == 1
+    assert [bool(r.text) for r in rows(sessions, Evidence)] == [False, True]
+
+
+def record(sessions, name, hours_ago, status="succeeded", added=1):
+    when = datetime.now(UTC) - timedelta(hours=hours_ago)
+    with sessions.begin() as s:
+        s.add(CollectorRun(collector=name, since=when, started_at=when, finished_at=when,
+                           status=status, received=added, added=added))
+
+
+def test_health_flags_silence_and_missing_keys(sessions, settings, env):
+    env.fred_api_key = None
+    record(sessions, "alpaca_news", 0.01)
+    record(sessions, "gdelt", 30)                    # runs every 12 hours
+    record(sessions, "sec_filings", 200)             # last time anything was new
+    record(sessions, "sec_filings", 0.01, added=0)
+    report = {r.name: r for r in health.check_health(sessions, settings, env)}
+    assert set(report) == set(COLLECTORS) == set(settings.collectors)
+    assert report["alpaca_news"].state == "ok"
+    assert "no recent success" in report["gdelt"].detail
+    assert "nothing new" in report["sec_filings"].detail
+    assert (report["fred"].state, report["fred"].detail) == ("not set", "needs FRED_API_KEY")
+    assert report["x"].state == "not set"
+
+
+def test_due_respects_each_interval(sessions, settings, env):
+    record(sessions, "alpaca_news", 0.2)
+    record(sessions, "gdelt", 0.2)
+    record(sessions, "fred", 1, status="failed")  # retried after a tenth of its 6 hours
+    ready = health.due(sessions, settings, env)
+    assert "alpaca_news" in ready and "fred" in ready and "gdelt" not in ready and "x" not in ready
+
+
+def test_alerts_are_sent_once_per_change(sessions, settings, env, web):
+    web.add("api.telegram.org", {"ok": True})
+    record(sessions, "gdelt", 30)
+    only = lambda: [r for r in health.check_health(sessions, settings, env) if r.name == "gdelt"]
+    alert_on_changes(sessions, env, only(), web())
+    alert_on_changes(sessions, env, only(), web())
+    record(sessions, "gdelt", 0)
+    alert_on_changes(sessions, env, only(), web())
+    sent = [json.loads(r.content)["text"] for r in web.requests]
+    assert len(sent) == 2 and "no recent success" in sent[0] and "working again" in sent[1]
+
+
+def test_failed_alert_hides_the_token_and_is_tried_again(sessions, settings, env, web):
+    record(sessions, "gdelt", 30)
+    report = [r for r in health.check_health(sessions, settings, env) if r.name == "gdelt"]
+    with pytest.raises(SourceError) as e:
+        alert_on_changes(sessions, env, report, web())
+    assert "k3y" not in str(e.value)
+    web.add("api.telegram.org", {"ok": True})
+    alert_on_changes(sessions, env, report, web())
+    assert len(web.requests) == 2
+
+
+def test_coverage_counts_rows_repeats_and_gaps(sessions, settings, env, web):
+    web.add("/v1beta1/news", {"news": [news_item(1, "One")], "next_page_token": None})
+    collect(sessions, settings, env, web, "alpaca_news")
+    collect(sessions, settings, env, web, "alpaca_news")
+    dates, table, summary = health.coverage(sessions, 5)
+    assert len(dates) == 5 and sum(table["alpaca_news"].values()) == 1
+    (row,) = summary
+    assert (row.ok, row.received, row.added) == (2, 2, 1)
+
+
+def test_coverage_uses_spy_bars_as_the_trading_calendar(sessions):
+    starts = [datetime(2026, 12, day, 5, tzinfo=UTC) for day in (23, 24, 28)]
+    with sessions.begin() as s:
+        s.add_all(Bar(symbol="SPY", timeframe="1Day", feed="sip", start=start, open=1, high=1, low=1, close=1,
+                      volume=1, first_seen_at=start + timedelta(hours=16), backfilled=False) for start in starts)
+    dates, table, _ = health.coverage(sessions, 2)
+    assert dates == [date(2026, 12, 24), date(2026, 12, 28)]
+    assert table["bars 1Day"] == {date(2026, 12, 24): 1, date(2026, 12, 28): 1}

@@ -11,6 +11,12 @@ dependencies = [
   "pydantic-settings>=2.6",
   "pyyaml>=6",
   "typer>=0.15",
+  "httpx>=0.29.0",
+  "websockets>=17.4",
+  "feedparser>=6.0.14",
+  "rapidfuzz>=4.0.1",
+  "beautifulsoup4>=4.15.0",
+  "lxml>=6.2.1",
 ]
 
 [dependency-groups]
