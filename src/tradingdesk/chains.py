@@ -211,7 +211,7 @@ def rank_candidates(sessions: sessionmaker[Session], settings: Settings, as_of: 
         prices = Prices(session, settings, as_of, list(found))
         candidates = []
         for ticker, options in found.items():
-            measured = _measure(session, ticker, prices, settings, as_of)
+            measured = measure(session, ticker, prices, settings, as_of)
             best = [_candidate(link, sure, first_seen[link.theme_id], measured, prices, settings, as_of)
                     for link, sure in options]
             candidates.append(max(best, key=lambda c: -1 if c.score is None else c.score))
@@ -241,7 +241,7 @@ def _path_confidence(link: ChainLink, links: dict[int, ChainLink]) -> float:
     return sure
 
 
-def _measure(session: Session, ticker: str, prices: Prices, settings: Settings, as_of: datetime) -> dict:
+def measure(session: Session, ticker: str, prices: Prices, settings: Settings, as_of: datetime) -> dict:
     close, limits = prices.close(ticker), settings.limits
     count, counted, source = shares_outstanding(session, ticker, as_of) or (None, None, None)
     split = 1.0

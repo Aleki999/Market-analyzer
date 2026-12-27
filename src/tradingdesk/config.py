@@ -118,6 +118,16 @@ class ResearchConfig(Strict):
     filing_chars: int = Field(gt=0)
 
 
+class TradingConfig(Strict):
+    entry_limit_above_close_pct: float = Field(ge=0, le=10)
+    stop_atr: float = Field(gt=0)
+    min_order_usd: float = Field(ge=0)
+    commission_per_share_usd: float = Field(ge=0)
+    commission_min_usd: float = Field(ge=0)
+    slippage_pct: float = Field(ge=0, lt=100)
+    small_risky_slippage_pct: float = Field(ge=0, lt=100)
+
+
 class Settings(Strict):
     account: Account
     budget: Budget
@@ -136,6 +146,8 @@ class Settings(Strict):
     macro: MacroConfig
     chains: ChainConfig
     research: ResearchConfig
+    trading: TradingConfig
+    market_holidays: list[date]
     agents: dict[str, AgentConfig]
     prices: dict[str, ModelPrice]
     web_search_usd: float = Field(ge=0)  # per search

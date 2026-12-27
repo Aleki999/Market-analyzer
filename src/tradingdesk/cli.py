@@ -15,7 +15,7 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 
 from .agents import AgentError, run_agent
-from .alerts import alert_on_changes
+from .alerts import alert_on_changes, send_alert
 from .budget import spent_today_usd
 from .chains import ChainError, check_chain, map_chains, rank_candidates
 from .collectors import COLLECTORS
@@ -25,10 +25,12 @@ from .config import ROOT, Env, load_settings
 from .evidence import add_evidence, withdraw_posts
 from .health import check_health, coverage, due, erase_old_posts
 from .macro import MacroError, macro, outlets
+from .paper import PaperError, only_one, open_halts, positions, pull_kill_switch, reset_kill_switch, settle
 from .records import SmokeReport
 from .research import ResearchError, research
 from .signals import SignalError, compute
-from .tables import AgentRun, Evidence
+from .tables import AccountDay, AgentRun, Evidence, Order
+from .trading import TradeError, trade
 from .triage import TriageError, export_labels, score_labels, triage
 
 app = typer.Typer(no_args_is_help=True, add_completion=False, pretty_exceptions_show_locals=False)
@@ -365,6 +367,89 @@ def run_research(as_of: AsOf = None):
         typer.echo(f"Stopped: {job.stopped_by}", err=True)
     if job.failed or job.stopped_by:
         raise typer.Exit(1)
+
+
+def show_settled(settled) -> None:
+    for line in settled.notes:
+        typer.echo(line)
+    if settled.alerts:
+        send_alert(Env(), "Paper trading\n" + "\n".join(settled.alerts))
+
+
+@app.command("trade")
+def run_trade(as_of: AsOf = None):
+    """Choose trades for the next trading day and place them as simulated orders within the limits."""
+    settings, sessions, client = load_settings(), open_database(), open_claude()
+    try:
+        result = trade(sessions, settings, client, Env().trading_mode, as_of=parse_as_of(as_of) if as_of else None)
+    except (AgentError, PaperError, TradeError, ValueError) as e:
+        typer.echo(str(e), err=True)
+        raise typer.Exit(1) from e
+    show_settled(result.settled)
+    typer.echo(f"\nFor {result.day}" + (f": {result.note}" if result.note else ""))
+    for proposal, decision, order in result.decisions:
+        typer.echo(f"\n{proposal.action.upper()} {proposal.ticker}\n  {proposal.rationale}")
+        if order and order.kind == "entry":
+            typer.echo(f"  APPROVED: {order.quantity:g} shares at up to ${order.limit_price:,.4g}, stop at "
+                       f"${order.stop_price:,.4g}, sold after {order.max_days} trading days. "
+                       f"Size set by the {decision.detail['decided_by']} limit")
+        elif order:
+            typer.echo(f"  APPROVED: sell all {order.quantity:g} shares at the opening")
+        elif decision:
+            typer.echo(f"  REFUSED: {'; '.join(decision.reasons)}")
+    typer.echo(f"\n${result.cost_usd:.4f}")
+
+
+@app.command("settle")
+def run_settle():
+    """Fill simulated orders and stops with the prices that have arrived. Makes no Claude call."""
+    settings, sessions = load_settings(), open_database()
+    try:
+        with only_one(sessions):
+            settled = settle(sessions, settings, datetime.now(UTC))
+    except (PaperError, ValueError) as e:
+        typer.echo(str(e), err=True)
+        raise typer.Exit(1) from e
+    show_settled(settled)
+    typer.echo(f"{len(settled.days)} trading days settled")
+
+
+@app.command("portfolio")
+def run_portfolio():
+    """Show the paper account, its positions and open orders."""
+    now = datetime.now(UTC)
+    with open_database()() as session:
+        days = session.scalars(select(AccountDay).order_by(AccountDay.day)).all()
+        if not days:
+            typer.echo("No paper account yet: run `desk settle` first.")
+            return
+        first, last = days[0], days[-1]
+        typer.echo(f"{last.day}: equity ${last.equity:,.2f}, cash ${last.cash:,.2f}, "
+                   f"{last.equity / first.equity - 1:+.2%} since {first.day}")
+        for p in positions(session, last.day, now):
+            typer.echo(f"  {p.entry.ticker:6} {p.quantity:g} at ${p.price:,.4g}  {p.price / p.paid - 1:+.1%}  "
+                       f"stop ${p.stop:,.4g}  bought {p.bought_on}, sold after {p.entry.max_days} trading days"
+                       + (f"  last price from {p.priced_on}" if p.priced_on != last.day else ""))
+        for o in session.scalars(select(Order).where(Order.status == "open").order_by(Order.id)):
+            typer.echo(f"  open order for {o.day}: {'buy' if o.kind == 'entry' else 'sell'} {o.quantity:g} {o.ticker}")
+        for reason in open_halts(session):
+            typer.echo(f"  {reason}")
+
+
+@app.command("kill")
+def run_kill(reason: str = "pulled by the owner"):
+    """Pull the kill switch: no new trades, and open buys are cancelled. Positions keep their stops."""
+    with open_database().begin() as session:
+        cancelled = pull_kill_switch(session, reason, datetime.now(UTC))
+    typer.echo(f"No new trades until you run `desk resume`. {cancelled} open buy orders cancelled.")
+
+
+@app.command("resume")
+def run_resume():
+    """Allow new trades again after the kill switch."""
+    with open_database().begin() as session:
+        count = reset_kill_switch(session, datetime.now(UTC))
+    typer.echo("New trades are allowed again." if count else "The kill switch was not pulled.")
 
 
 @app.command("map-companies")

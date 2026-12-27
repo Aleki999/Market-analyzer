@@ -112,6 +112,24 @@ research:
   max_evidence: 25          # items shown about one company
   filing_chars: 10000       # passages of each annual or quarterly report
 
+trading:
+  entry_limit_above_close_pct: 1   # a buy order's limit, above the last close
+  stop_atr: 2                      # the stop lies this many average daily ranges below the last close
+  min_order_usd: 50                # smaller orders are refused, since the fee would eat the gain
+  # Assumed costs of the simulator, set a little high on purpose.
+  commission_per_share_usd: 0.005
+  commission_min_usd: 1.00
+  slippage_pct: 0.1                # how much worse than the day's price an order is filled
+  small_risky_slippage_pct: 0.5
+
+# Weekdays when US stocks don't trade, from the NYSE. Trading stops with an error after the last year
+# listed, so add new years in time: https://www.nyse.com/trade/hours-calendars
+market_holidays: [2026-11-26, 2026-12-25,
+                  2027-01-01, 2027-01-18, 2027-02-15, 2027-03-26, 2027-05-31, 2027-06-18, 2027-07-05,
+                  2027-09-06, 2027-11-25, 2027-12-24,
+                  2028-01-17, 2028-02-21, 2028-04-14, 2028-05-29, 2028-06-19, 2028-07-04, 2028-09-04,
+                  2028-11-23, 2028-12-25]
+
 benchmarks: [SPY, QQQ, IWM, XLB, XLC, XLE, XLF, XLI, XLK, XLP, XLRE, XLU, XLV, XLY]
 
 fred_series: [DFF, DFEDTARU, DGS2, DGS10, T10Y2Y, CPIAUCSL, CPILFESL, PCEPI, PCEPILFE,
@@ -133,6 +151,7 @@ agents:
                      web: {searches: 3, pages: 4, page_tokens: 5000}}
   thesis: {model: claude-opus-5-6, effort: high, max_tokens: 14000}
   skeptic: {model: claude-opus-5-6, effort: high, max_tokens: 14000}
+  portfolio_manager: {model: claude-opus-5-6, effort: high, max_tokens: 10000}
   company_map: {model: claude-opus-5-6, effort: low, max_tokens: 6000}
   smoke: {model: claude-opus-5-6, effort: low, max_tokens: 4000}
 

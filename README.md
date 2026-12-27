@@ -2,7 +2,7 @@
 
 A daily research pipeline in which AI agents find market themes, trace them to companies and argue against each idea, while plain code sizes positions and places orders. It runs on paper money by default.
 
-**Status:** step 5 of 12, from daily themes to a short list of companies. Bluesky, the Federal Reserve, its meeting calendar and the Federal Register have been tested for real, and GDELT delivers data but often refuses requests. Every other source, and every call to Claude, has been tested only against stand-in replies. It does not judge companies or trade yet.
+**Status:** step 7 of 12, from daily themes to simulated trades. Collecting, triage, signals, the macro overview, chains and candidates have run on real data. The forecasts, the skeptic and the portfolio manager have been tested only against stand-in replies. No broker is connected, so it cannot trade real money.
 
 ## Set up
 
@@ -106,7 +106,7 @@ On the server, run it at 06:00 New York time on weekdays, after a fresh triage:
 ```
 CRON_TZ=America/New_York
 0 6 * * 1-5 cd /path/to/market-analyzer && uv run desk triage && uv run desk signals && uv run desk macro
-30 6 * * 1-5 cd /path/to/market-analyzer && (uv run desk chain; uv run desk collect sec_facts; uv run desk collect massive_shares; uv run desk candidates; uv run desk collect sec_annual; uv run desk research; uv run desk map-companies)
+30 6 * * 1-5 cd /path/to/market-analyzer && (uv run desk chain; uv run desk collect sec_facts; uv run desk collect massive_shares; uv run desk candidates; uv run desk collect sec_annual; uv run desk research; uv run desk trade; uv run desk map-companies)
 ```
 
 It also runs on market holidays, which costs one run and does no harm.
@@ -163,6 +163,35 @@ For each selected company, one agent searches the web and a second writes a fore
 At most 2 companies of one theme are selected, because they mostly rise and fall together. A company with a forecast from the past 7 days is not researched again. If the daily spending cap stops a run, the next one finishes the open reviews first.
 
 A forecast is not a trade. Nothing is bought or sold in this step.
+
+## Trade on paper
+
+```sh
+uv run desk trade        # settle, propose, check against the limits, place simulated orders
+uv run desk settle       # only fill orders and stops with new prices; free
+uv run desk portfolio    # the account, positions and open orders
+uv run desk kill --reason "why"   # no new trades until `uv run desk resume`
+```
+
+Set `paper_equity_usd` before the first run. It is read once, when the account opens.
+
+An agent proposes at most 3 buys and sells from the forecasts that passed review. It never sees or sets an amount. Then plain code (`risk.py`) refuses each buy or sizes it to the smallest of these limits, which are under `limits` and `trading` in the settings:
+
+| Limit | Value |
+|---|---|
+| Loss at the stop | 0.5% of the account, with the stop 2 average daily ranges below the last close |
+| One position | 5%, or 1% if `small_risky` |
+| One theme, all positions | 15%, 60%, and never more than the cash |
+| Order size | 1% of an average day's trading |
+| New positions | 3 a day, and none the day after a 2% loss |
+| Sentiment trades | None after a 50% gain in 5 days, sold after 10 trading days |
+| Kill switch | At 10% below the peak. It stops new trades and cancels open buys, but does not sell |
+
+It also refuses a buy when the skeptic's own probability is 50% or lower. Bearish forecasts are never traded, only scored and used to close positions. A gap at the opening can lose more than the stop allows.
+
+**The simulator** fills orders after the close with that day's real prices. A buy is good for one day and fills only if the price reached its limit. A stop that could have been hit counts as hit, and an opening below it sells at the opening. Every fill costs an assumed fee and slippage. Dividends are not counted. If the prices of a day are missing, or a jump looks like an unreported split, it stops and says so.
+
+`TRADING_MODE` must stay `paper`. `approve` and `auto` need a broker and are refused for now.
 
 ## Tests
 

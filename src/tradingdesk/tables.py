@@ -423,4 +423,88 @@ class Proposal(Base):
     action: Mapped[str]
     priority: Mapped[int]
     rationale: Mapped[str]
+    claims: Mapped[list[dict]] = mapped_column(server_default=text("'[]'::jsonb"))
+    day: Mapped[date]  # the trading day it is for
     created_at: Mapped[datetime]
+
+
+class Order(Base):
+    """One order. An entry with fills is a position; its sales point back to it through entry_id."""
+
+    __tablename__ = "orders"
+    __table_args__ = (
+        UniqueConstraint("client_order_id"),
+        CheckConstraint(one_of("kind", "entry", "exit", "stop"), name="kind"),
+        CheckConstraint(one_of("status", "open", "done", "expired", "cancelled"), name="status"),
+        CheckConstraint("quantity > 0", name="quantity"),
+        CheckConstraint("(kind = 'entry') = (entry_id is null)", name="entry_id"),
+        CheckConstraint("kind <> 'entry' or (limit_price > stop_price and stop_price > 0)", name="prices"),
+        Index(None, "status", "day"),
+    )
+
+    # Made from the day, ticker and side, so that a repeated run cannot place an order twice.
+    client_order_id: Mapped[str]
+    mode: Mapped[str]
+    thesis_id: Mapped[int] = mapped_column(ForeignKey("theses.id"))
+    entry_id: Mapped[int | None] = mapped_column(ForeignKey("orders.id"), index=True)
+    ticker: Mapped[str]
+    kind: Mapped[str]
+    day: Mapped[date]  # the trading day it is for, or from which on if it is a sale
+    quantity: Mapped[float]
+    limit_price: Mapped[float | None]
+    stop_price: Mapped[float | None]
+    max_days: Mapped[int | None]  # trading days until the position is sold
+    small_risky: Mapped[bool]
+    reason: Mapped[str]
+    status: Mapped[str]
+    created_at: Mapped[datetime]
+
+
+class Fill(Base):
+    __tablename__ = "fills"
+    __table_args__ = (UniqueConstraint("order_id", "day"),
+                      CheckConstraint("quantity > 0 and price > 0 and cost >= 0", name="amounts"))
+
+    order_id: Mapped[int] = mapped_column(ForeignKey("orders.id"))
+    day: Mapped[date]
+    quantity: Mapped[float]
+    price: Mapped[float]  # after slippage
+    cost: Mapped[float]  # commission
+    created_at: Mapped[datetime]
+
+
+class RiskDecision(Base):
+    """What the risk limits made of one proposal."""
+
+    __tablename__ = "risk_decisions"
+    __table_args__ = (UniqueConstraint("proposal_id"),)
+
+    proposal_id: Mapped[int] = mapped_column(ForeignKey("proposals.id"))
+    approved: Mapped[bool]
+    reasons: Mapped[list[str]]
+    order_id: Mapped[int | None] = mapped_column(ForeignKey("orders.id"))
+    detail: Mapped[dict]
+    created_at: Mapped[datetime]
+
+
+class AccountDay(Base):
+    """The account at one trading day's close. The first row holds the starting cash."""
+
+    __tablename__ = "account_days"
+    __table_args__ = (UniqueConstraint("day"),)
+
+    day: Mapped[date]
+    cash: Mapped[float]
+    equity: Mapped[float]
+    positions: Mapped[list[dict]]
+    created_at: Mapped[datetime]
+
+
+class Halt(Base):
+    """A pulled kill switch. Only the owner ends it."""
+
+    __tablename__ = "halts"
+
+    started_at: Mapped[datetime]
+    reason: Mapped[str]
+    ended_at: Mapped[datetime | None]

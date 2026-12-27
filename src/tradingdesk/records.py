@@ -133,7 +133,12 @@ class Proposal(Record):
     ticker: str
     action: Literal["buy", "sell", "hold"]
     priority: int = Field(ge=1)
-    rationale: str
+    rationale: str = Field(description="Three sentences: why this, why now, what would prove it wrong")
+    claims: list[Claim] = Field(description="The facts it rests on, copied from the forecasts' claims")
+
+
+class ProposalReport(Record):
+    proposals: list[Proposal] = Field(description="At most 3 buys and sells. Empty is a normal answer.")
 
 
 EventType = Literal["policy", "economic_data", "earnings", "product", "supply", "demand", "legal",

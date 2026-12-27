@@ -37,3 +37,6 @@ Models: claude-haiku-5-5 for triage, claude-opus-5-6 for all other agents. Check
 - The skeptic must never see the author's probability, its counterargument, or another agent's confidence. `HIDDEN` in `research.py` keeps those out of the dossier, so check it when you add a field to a candidate's detail.
 - `theses` rows are frozen by a database trigger. A new view of the same company and theme is a new row with `supersedes_id`.
 - Share counts come from `shares_outstanding` in `signals.py`, which prefers Massive's over the SEC's.
+- `risk.py` has no AI, network or database access. Keep it that way, and put every limit in the settings.
+- The paper account is worked out from `fills`. Never store a balance or position that the fills don't explain. `orders` with kind `entry` and a fill are the positions.
+- Add each new year to `market_holidays`, or trading stops with an error.
