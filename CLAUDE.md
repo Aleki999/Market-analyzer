@@ -77,6 +77,11 @@ Models: claude-haiku-5-5 for triage, claude-opus-5-6 for all other agents. Check
 - `options.py`, `deals.py` and `alternatives.py` are plain functions without a database. `optionprices.py` looks up closing prices only when the owner presses the button, and stores nothing. The app never trades options.
 - `predictions.py` reads Polymarket only when the owner opens the page, keeps the answer in memory for a few minutes, and must never store it or hand it to an agent, because its terms forbid collecting the data. Kalshi's terms forbid storing too.
 - `deal_filings` and the coins of `massive_crypto` are for the app and `ask` only. The filings don't say reliably who buys whom, so the app must not claim it.
+- Toronto listings are symbols that end in `.TO`, always in Canadian dollars, from `config/canada.csv` through `canada.py`. They are for the app and `ask` only. Keep them out of `assets`, themes, chains, breaking news and trading. `demo.py` puts invented ones in their place with `canada.invent`.
+- A bar with the feed `ESTIMATED` is a US price times the exchange rate, not a Toronto price. The app and `ask` must say so. A symbol has bars of one feed at a time.
+- Print a stock's price with the `price` filter, which picks $ or C$, and never add or compare amounts of two currencies. A Canadian company's accounts can be in US dollars, so take the currency from `reported` in `queries.py`.
+- `market_of` in `main.py` is the owner's choice of country, passed to templates as `country`. Pages that show one country at a time are in `SPLIT`.
+- `canadian_filings` rows aren't triaged and never reach the breaking-news monitor.
 - `breaking.py` judges breaking news, `monitor.py` is its loop, `aftermath.py` works out what the stocks did later. They must never place, propose or size a trade, and no other agent may read `breaking_events`.
 - Breaking news is confirmed by an official source or by two outlets in their own words. Posts on X never confirm anything, and never reach the `breaking` agent, because it writes claims.
 - `headlines` and `x_breaking` are collected for the monitor alone, so `FOR_THE_MONITOR` in `triage.py` keeps them out of triage and so out of the signals.

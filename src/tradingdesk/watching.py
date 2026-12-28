@@ -7,6 +7,7 @@ from datetime import UTC, date, datetime, time
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, sessionmaker
 
+from . import canada
 from .budget import NEW_YORK
 from .tables import Asset, Bar, HoldingsImport, Observation, PriceAlert, Watched
 
@@ -25,12 +26,20 @@ def held_rows(session: Session) -> list[tuple[HoldingsImport, dict]]:
     """Every holding in the latest file of each name."""
     latest = select(func.max(HoldingsImport.id)).group_by(HoldingsImport.name)
     return [(file, row) for file in session.scalars(select(HoldingsImport).where(HoldingsImport.id.in_(latest)).order_by(HoldingsImport.id))
-            for row in file.rows]
+            for row in map(_listed, file.rows)]
+
+
+def _listed(row: dict) -> dict:
+    """A Canadian holding with its Toronto listing, also from files that were read before the app knew any."""
+    listing = canada.held_as(row)
+    return row | {"listed": listing.symbol, "same": True} if listing else row
 
 
 def followed(session: Session) -> list[str]:
-    """US tickers of the owner's own: the watchlist, then what they hold. Company figures are collected for them."""
-    return list(dict.fromkeys([*watched(session), *(row["listed"] for _, row in held_rows(session) if row["listed"])]))
+    """US tickers of the owner's own: the watchlist, then what they hold. Company figures are collected for them.
+    A Canadian company counts by its US listing, if it has one."""
+    own = [*watched(session), *(row["listed"] for _, row in held_rows(session) if row["listed"])]
+    return list(dict.fromkeys(filter(None, (x.us if (x := canada.find(t)) else t for t in own))))
 
 
 def restated(session: Session, alert: PriceAlert, day: date) -> float:
@@ -72,8 +81,9 @@ def tell_reached(sessions: sessionmaker[Session], send: Callable[[str], None], n
         lines = []
         for alert in alerts:
             if hit := found.get(alert.id):
-                name = session.scalar(select(Asset.name).where(Asset.symbol == alert.ticker)) or alert.ticker
-                lines.append(f"{name} ({alert.ticker}) {'rose' if alert.rises else 'fell'} to ${restated(session, alert, hit.day):,.2f} "
+                listing = canada.find(alert.ticker)
+                name = listing.name if listing else session.scalar(select(Asset.name).where(Asset.symbol == alert.ticker)) or alert.ticker
+                lines.append(f"{name} ({alert.ticker}) {'rose' if alert.rises else 'fell'} to {canada.dollars(alert.ticker)}{restated(session, alert, hit.day):,.2f} "
                              f"on {hit.day:%b} {hit.day.day}")
                 alert.told_at = now
         if lines:  # sent before the commit, so a failed message is tried again

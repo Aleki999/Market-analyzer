@@ -3,14 +3,15 @@
 {% block title %}{{ c.name }}{% endblock %}
 {% block main %}
 <section class="hero">
-  <p class="label">{{ c.ticker }}{% if c.fund %}, fund{% endif %}</p>
+  <p class="label">{{ c.ticker }}{% if c.fund %}, fund{% endif %}{% if c.ticker|is_canadian %}, Toronto, in Canadian dollars{% endif %}{% if c.other %}. <a href="/company/{{ c.other|urlencode }}">Also listed in {{ "the US" if c.ticker|is_canadian else "Toronto" }} as {{ c.other }}</a>{% endif %}</p>
   <h1>{{ c.name }}</h1>
   <div class="acts">{{ ui.watch_button(c.ticker, c.watched) }}<a class="more" href="/ask?q={{ ("Should I buy or sell " ~ c.name ~ " (" ~ c.ticker ~ ")?")|urlencode }}">Buy or sell?</a><a class="more" href="/ask?q={{ ("What should I know about " ~ c.name ~ " (" ~ c.ticker ~ ")?")|urlencode }}">Ask about it</a>{% if c.price %}<a class="more" href="/strategies/new?ticker={{ c.ticker|urlencode }}">Test a strategy</a>{% endif %}</div>
   {{ ui.company_tabs(c.ticker, "") }}
   {% if c.price %}
-  <p class="big price">{{ c.price|money }}</p>
+  <p class="big price">{{ c.price|price(c.ticker) }}</p>
   <p class="under">{% for name, value in c.moves %}<span class="pair">{{ ui.move(value) }} <span class="quiet">{{ name }}</span></span>{% endfor %}</p>
-  {% if stock %}{{ ui.stock_chart(stock, "Price of " ~ c.name) }}{% else %}<p class="empty">Too few prices in this time.</p>{% endif %}
+  {% if c.estimated %}<p class="quiet">A close estimate for {{ c.day|day }}: the US price in Canadian dollars at the Bank of Canada's rate. Check the price in Toronto with your broker before you trade.</p>{% endif %}
+  {% if stock %}{{ ui.stock_chart(stock, "Price of " ~ c.name, c.ticker) }}{% else %}<p class="empty">Too few prices in this time.</p>{% endif %}
   <div class="chartbar">
   <nav class="ranges" aria-label="Time range">{% for key, (name, _) in ranges.items() %}<a href="{{ look(range=key) }}"{% if key == period %} aria-current="true"{% endif %}>{{ name }}</a>{% endfor %}</nav>
   <nav class="ranges" aria-label="Chart style"><a href="{{ look(style="") }}"{% if not candles %} aria-current="true"{% endif %}>Line</a><a href="{{ look(style="candles") }}"{% if candles %} aria-current="true"{% endif %}>Candles</a></nav>
@@ -18,15 +19,15 @@
   <details class="extras"{% if extras %} open{% endif %}><summary>Averages and indicators</summary>
   <ul>{% for key, (name, about) in EXTRAS.items() %}{% set on = key in extras %}
   <li><a href="{{ look(show=(extras|reject("equalto", key)|list if on else extras + [key])|join(",")) }}" role="switch" aria-checked="{{ "true" if on else "false" }}"><i class="key {{ key }}"></i><span><b>{{ name }}</b><small>{{ about }}{% if stock and key in stock.short %} <em class="wrong">Not enough stored prices yet.</em>{% endif %}</small></span></a></li>{% endfor %}</ul></details>
-  {% else %}<p class="empty">No prices collected for it.</p>{% endif %}
+  {% else %}<p class="empty">No prices collected for it.{% if c.ticker|is_canadian %} {{ "They follow with the prices of its US listing." if c.other else "It trades in Toronto alone, and its prices need a free key from EODHD. The README says how, under Canadian stocks." }}{% endif %}</p>{% endif %}
 </section>
 {% if c.price %}
 <dl class="figures grid">
-  <div><dt>Company value</dt><dd>{{ "$" if c.value }}{{ c.value|compact }}<small>{{ "" if c.value else "share count not collected" }}</small></dd></div>
-  <div><dt>Shares traded</dt><dd>{{ c.traded|compact }}<small>on {{ c.day|day }}</small></dd></div>
-  <div><dt>Range of closing prices</dt><dd>{{ c.low|money }} to {{ c.high|money }}<small>stored prices, up to a year</small></dd></div>
+  <div><dt>Company value</dt><dd>{{ c.ticker|dollars if c.value }}{{ c.value|compact }}<small>{{ "" if c.value else "share count not collected" }}</small></dd></div>
+  <div><dt>Shares traded</dt><dd>{{ c.traded|compact }}<small>{{ "in the US " if c.estimated }}on {{ c.day|day }}</small></dd></div>
+  <div><dt>Range of closing prices</dt><dd>{{ c.low|price(c.ticker) }} to {{ c.high|price(c.ticker) }}<small>stored prices, up to a year</small></dd></div>
   <div><dt>Price to profit</dt><dd>{{ "%.1f"|format(c.ratios.price_to_profit) if c.ratios.price_to_profit else "–" }}<small>{% if c.ratios.price_to_profit %}times the past year's profit{% elif c.ratios.profit is not none and c.ratios.profit <= 0 %}it lost money in the past year{% else %}profit or share count not collected{% endif %}</small></dd></div>
-  <div><dt>Bet against it</dt><dd>{% if c.short is none %}–{% else %}{{ "%.1f"|format(c.short) }}%{% endif %}<small>{% if c.short is none %}no short interest collected{% else %}of shares sold short{% if c.short_day %}, {{ c.short_day }}{% endif %}{% endif %}</small></dd></div>
+  {% if not c.ticker|is_canadian %}<div><dt>Bet against it</dt><dd>{% if c.short is none %}–{% else %}{{ "%.1f"|format(c.short) }}%{% endif %}<small>{% if c.short is none %}no short interest collected{% else %}of shares sold short{% if c.short_day %}, {{ c.short_day }}{% endif %}{% endif %}</small></dd></div>{% endif %}
 </dl>
 {% endif %}
 <div class="split">
@@ -38,12 +39,12 @@
 {% if c.price %}<section><h2>Price alerts</h2>
 {% if c.alerts %}{{ ui.alert_list(c.alerts, "company") }}{% endif %}
 <form method="post" action="/alerts" class="inline"><input type="hidden" name="ticker" value="{{ c.ticker }}"><label for="price">Tell me when it reaches</label>
-<span class="with">$<input id="price" name="price" inputmode="decimal" required maxlength="14"><button>Set alert</button></span><small>Checked once a day, after the market closes.</small></form></section>{% endif %}
+<span class="with">{{ c.ticker|dollars }}<input id="price" name="price" inputmode="decimal" required maxlength="14"><button>Set alert</button></span><small>Checked once a day, after the market closes.</small></form></section>{% endif %}
 <section id="notes"><h2>Your notes</h2>
 {% if c.notes %}{{ ui.note_list(c.notes, "company") }}{% endif %}
 <form method="post" action="/notes" class="noting"><input type="hidden" name="ticker" value="{{ c.ticker }}"><input type="hidden" name="to" value="company"><label for="note">Write a note</label><textarea id="note" name="text" rows="3" maxlength="5000" required></textarea><button>Keep it</button></form></section>
-{% if c.forecasts %}<section><h2>Forecasts</h2><ul class="list">{% for f in c.forecasts %}<li><a class="row" href="/forecasts/{{ f.id }}"><span class="grow"><b>{{ ui.forecast_says(f) }}</b><small>{{ ui.verdict(f) }} {{ f.at|day }}</small></span></a></li>{% endfor %}</ul></section>{% endif %}
-{% if c.ties %}<section><div class="head"><h2>Business ties</h2><a href="/map?company={{ c.ticker|urlencode }}">Map</a></div><ul class="list">{% for t in c.ties %}<li>{% if t.ticker %}<a class="row" href="/company/{{ t.ticker|urlencode }}">{% else %}<div class="row">{% endif %}<span class="grow"><b>{{ t.name }}</b><small>{{ {"supplier": "Supplies it", "customer": "Buys from it", "substitute": "Could replace it", "material": "A material it needs"}[t.kind] }}</small></span>{{ "</a>"|safe if t.ticker else "</div>"|safe }}</li>{% endfor %}</ul></section>{% endif %}
+{% if c.forecasts %}<section><h2>Forecasts</h2>{% if c.ticker|is_canadian %}<p class="quiet">Made for its US listing, {{ c.other }}.</p>{% endif %}<ul class="list">{% for f in c.forecasts %}<li><a class="row" href="/forecasts/{{ f.id }}"><span class="grow"><b>{{ ui.forecast_says(f) }}</b><small>{{ ui.verdict(f) }} {{ f.at|day }}</small></span></a></li>{% endfor %}</ul></section>{% endif %}
+{% if c.ties %}<section><div class="head"><h2>Business ties</h2><a href="/map?company={{ c.us|urlencode }}">Map</a></div><ul class="list">{% for t in c.ties %}<li>{% if t.ticker %}<a class="row" href="/company/{{ t.ticker|urlencode }}">{% else %}<div class="row">{% endif %}<span class="grow"><b>{{ t.name }}</b><small>{{ {"supplier": "Supplies it", "customer": "Buys from it", "substitute": "Could replace it", "material": "A material it needs"}[t.kind] }}</small></span>{{ "</a>"|safe if t.ticker else "</div>"|safe }}</li>{% endfor %}</ul></section>{% endif %}
 </div>
 </div>
 {% endblock %}

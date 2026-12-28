@@ -16,10 +16,10 @@
 <dl class="figures grid">
   <div><dt>Cash</dt><dd>{{ h.cash|money(False) }}<small>{{ "%.0f"|format(100 * h.cash / h.worth if h.worth else 0) }}% of everything</small></dd></div>
   <div><dt>Largest company</dt><dd>{% if h.largest %}{{ "%.1f"|format(100 * (h.largest.part or 0)) }}%<small>{{ h.largest.title }}</small>{% else %}–{% endif %}</dd></div>
-  <div><dt>Dividends</dt><dd>{{ h.income|money(False) }}<small>a year at the past year's rate, US listings only</small></dd></div>
+  <div><dt>Dividends</dt><dd>{{ h.income|money(False) }}<small>a year at the past year's rate, where the app knows them</small></dd></div>
 </dl>
 <section><h2>Holdings</h2>{{ ui.holding_rows(h, shown_in) }}
-<p class="quiet after">US listings use our latest closing price, unless your file is newer. The rest keep the price in your file, so import a new one now and then.{% if h.rates_day %} Exchange rates are the Bank of Canada's of {{ h.rates_day|day }}.{% endif %}</p></section>
+<p class="quiet after">Listings that the app has prices of use the latest closing price, unless your file is newer. The rest keep the price in your file, so import a new one now and then.{% if h.rates_day %} Exchange rates are the Bank of Canada's of {{ h.rates_day|day }}.{% endif %}</p></section>
 {% if h.rows %}<div class="split even">
 <section><h2>Industries</h2>{{ ui.shares_of(h.industries, "Share of each industry") }}<p class="quiet">Sorted by the SEC's business codes, so it is rough. Companies that don't report to the SEC show as not known, and new ones until the next daily collection.</p></section>
 <div>{% if h.accounts %}<section><h2>Accounts</h2>{{ ui.shares_of(h.accounts, "Share of each account") }}</section>{% endif %}

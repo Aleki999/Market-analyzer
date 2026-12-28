@@ -12,11 +12,16 @@ SOON = timedelta(days=14)
 WORDS = {("buy", True): "Buy more", ("buy", False): "Buy", ("hold", True): "Keep", ("hold", False): "Wait", ("sell", True): "Sell", ("sell", False): "Stay away"}
 
 
+def price_of(company: dict) -> tuple[float | None, str]:
+    """The price of a looked-up company and its currency."""
+    return (company["price_cad"], "CAD") if "price_cad" in company else (company.get("price_usd"), "USD")
+
+
 def refused(company: dict | None, ticker: str, today: date) -> str | None:
     """Why a view can't be shown."""
     if company is None:
         return f"{ticker}, because Claude didn't look it up"
-    if not company.get("price_usd") or not company.get("price_day"):
+    if not price_of(company)[0] or not company.get("price_day"):
         return f"{ticker}, because there is no price of it"
     if today - date.fromisoformat(company["price_day"]) > OLDEST_PRICE:
         return f"{ticker}, because its last price is from {company['price_day']}"
@@ -31,6 +36,8 @@ def warnings(call: str, company: dict, goals: dict, today: date) -> list[str]:
     if day := company.get("next_results_estimate"):
         if today <= date.fromisoformat(day) <= today + SOON:
             found.append(f"Results are expected around {date.fromisoformat(day):%B} {date.fromisoformat(day).day}, by our estimate. The price can jump then.")
+    if company.get("price_is_estimated"):
+        found.append("The price is worked out from the US price and the exchange rate. Check the price in Toronto with your broker before you trade.")
     if company.get("takeover"):
         found.append("It is part of a takeover or merger, so its price follows the deal more than the business.")
     for f in company.get("forecasts", [])[:1]:
@@ -49,7 +56,7 @@ def certainty(sure: str, company: dict, sources: int) -> str:
 
 
 def since(call: dict, closes: Sequence[tuple[date, float]], market: Sequence[tuple[date, float]]) -> Item | None:
-    """How the stock and the S&P 500 did after a view, or None before a new price has come in."""
+    """How the stock and its market did after a view, or None before a new price has come in."""
     start, own, all_ = date.fromisoformat(call["day"]), dict(closes), dict(market)
     shared = [d for d in own if d in all_ and d > start]
     if start not in own or start not in all_ or not shared:

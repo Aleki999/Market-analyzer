@@ -2,20 +2,20 @@
 {% import "parts.html" as ui with context %}
 {% block title %}Watchlist{% endblock %}
 {% block main %}
-<h1>Watchlist</h1>
+<h1>{{ "Canadian watchlist" if country == "ca" else "Watchlist" }}</h1>
 {{ ui.market_tabs("/watchlist") }}
 <form method="post" action="/watchlist" class="inline add"><input type="hidden" name="to" value="watchlist"><label for="ticker">Add a company or fund</label>
-<span class="with"><input id="ticker" name="ticker" required maxlength="60" placeholder="Ticker or name" autocomplete="off"><button class="solid">Add</button></span></form>
+<span class="with"><input id="ticker" name="ticker" required maxlength="60" placeholder="{{ "Such as RY.TO" if country == "ca" else "Ticker or name" }}" autocomplete="off"><button class="solid">Add</button></span></form>
 {% if watching %}
 <section>
-<div class="head"><h2>Companies you follow</h2><span class="quiet">Closing prices of {{ day_shown|day }}</span></div>
+<div class="head"><h2>Companies you follow</h2>{% if day_shown %}<span class="quiet">Closing prices of {{ day_shown|day }}</span>{% endif %}</div>
 <ul class="list">{% for w in watching %}
 <li class="watch"><a class="row" href="/company/{{ w.ticker|urlencode }}"><span class="grow"><b>{{ w.name }}</b><small>{{ w.ticker }}{% if w.forecast %}. {{ ui.forecast_says(w.forecast) }}{% endif %}</small></span>
 <svg viewBox="0 0 100 28" preserveAspectRatio="none" aria-hidden="true"><path d="{{ w["values"]|spark }}"/></svg>
-<span class="end num">{{ w.price|money }}<small>{{ ui.move(w.day) }} 1 day</small></span><span class="end num month">{{ ui.move(w.month) }}<small>1 month</small></span></a>
+<span class="end num">{{ w.price|price(w.ticker) }}<small>{{ ui.move(w.day) }} 1 day</small></span><span class="end num month">{{ ui.move(w.month) }}<small>1 month</small></span></a>
 <form method="post" action="/watchlist"><input type="hidden" name="to" value="watchlist"><input type="hidden" name="ticker" value="{{ w.ticker }}"><input type="hidden" name="remove" value="1"><button class="small" aria-label="Remove {{ w.name }}">Remove</button></form></li>{% endfor %}</ul>
 </section>
-{% else %}<p class="empty after">You don't follow any company yet. Add one here, or on its own page.</p>{% endif %}
+{% else %}<p class="empty after">You don't follow any {{ "Canadian " if country == "ca" }}company yet. Add one here, or on its own page.</p>{% endif %}
 <section><h2>Price alerts</h2>
 {% if alerts %}{{ ui.alert_list(alerts, "watchlist", named=True) }}{% else %}<p class="empty">No alerts. Open a company's page to set one.</p>{% endif %}
 <p class="quiet after">Prices arrive once a day, after the market closes. You also get a message when an alert is reached, if the background job is on.</p></section>

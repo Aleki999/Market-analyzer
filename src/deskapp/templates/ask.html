@@ -5,6 +5,7 @@
 <form class="askform" method="post" action="/ask">
   <label for="text">{{ label }}</label>
   <textarea id="text" name="text" rows="3" maxlength="{{ longest }}" required{% if demo %} disabled{% endif %}>{{ started }}</textarea>
+  {% if not chat_id and country == "ca" %}<label class="check"><input type="checkbox" name="canadian" value="1" checked> About Canadian stocks</label>{% endif %}
   {% if chat_id %}<input type="hidden" name="chat" value="{{ chat_id }}">{% endif %}
   <div class="buttons"><button class="solid"{% if demo %} disabled{% endif %}>Ask</button><span class="quiet">{% if demo %}Questions are off with sample data.{% else %}Uses {{ "your Claude plan" if billing == "plan" else "paid API calls" }}. An answer can take a few minutes.{% endif %}</span></div>
 </form>
@@ -29,7 +30,7 @@
   {% else %}
   {% for p in item.points %}{{ point(p) }}{% endfor %}
   {% for v in item.views %}
-  <section class="view {{ v.call }}"><header><div><h3><a href="/company/{{ v.ticker|urlencode }}">{{ v.company }}</a></h3><small>{{ v.ticker }}, {{ v.price|money }} on {{ v.day|day }}</small></div><b class="call">{{ v.words }}</b></header>
+  <section class="view {{ v.call }}"><header><div><h3><a href="/company/{{ v.ticker|urlencode }}">{{ v.company }}</a></h3><small>{{ v.ticker }}, {{ v.price|price(v.ticker) }} on {{ v.day|day }}</small></div><b class="call">{{ v.words }}</b></header>
     <p class="sure"><span class="dots" aria-hidden="true">{% for level in ["low", "medium", "high"] %}<i{% if loop.index <= ["low", "medium", "high"].index(v.sure) + 1 %} class="on"{% endif %}></i>{% endfor %}</span>{{ {"low": "Not very sure", "medium": "Fairly sure", "high": "Very sure"}[v.sure] }}, for the next {{ v.months }} month{{ "s" if v.months != 1 }}</p>
     {% for w in v.warnings %}<p class="heed">{{ w }}</p>{% endfor %}
     <h4>Why</h4>{% for p in v.why %}{{ point(p) }}{% endfor %}
@@ -46,14 +47,14 @@
 {% if busy %}<p class="notice">Another question is still being answered. Try again when it is done.</p>{% endif %}
 {{ form(chat[0].id, "Ask a follow-up") }}
 {% else %}
-<h1>Ask Claude</h1>
-<p class="lede">Chat about your stocks, or ask what to buy, keep or sell. Claude looks through your research, news, company accounts and what you own, and shows where each point comes from. It can't trade.</p>
+<h1>{{ "Ask Claude about Canadian stocks" if country == "ca" else "Ask Claude" }}</h1>
+<p class="lede">Chat about your stocks, or ask what to buy, keep or sell. Claude looks through your research, news, company accounts and what you own, and shows where each point comes from. It can't trade{{ ", so you place Canadian trades yourself with your broker" if country == "ca" }}.</p>
 {{ form(none, "Your question") }}
 <ul class="quick">{% for text in quick %}<li><form method="post" action="/ask"><input type="hidden" name="text" value="{{ text }}"><button{% if demo %} disabled{% endif %}>{{ text }}</button></form></li>{% endfor %}</ul>
 {% if past %}<section>
   <h2>How earlier calls did</h2>
-  <ul class="list">{% for p in past %}<li><a class="row" href="/ask/{{ p.chat }}"><span class="grow"><b>{{ p.words }}: {{ p.name }}</b><small>{{ p.since.day|day }} to {{ p.since.until|day }}, {{ "right so far" if p.since.right else "wrong so far" }}</small></span><span class="end num">{{ ui.move(p.since.move) }}<small>S&amp;P 500 {{ p.since.market|percent }}</small></span></a></li>{% endfor %}</ul>
-  <p class="quiet after">Buying is right if the stock did better than the S&amp;P 500, selling if it did worse. A few weeks say little.</p>
+  <ul class="list">{% for p in past %}<li><a class="row" href="/ask/{{ p.chat }}"><span class="grow"><b>{{ p.words }}: {{ p.name }}</b><small>{{ p.since.day|day }} to {{ p.since.until|day }}, {{ "right so far" if p.since.right else "wrong so far" }}</small></span><span class="end num">{{ ui.move(p.since.move) }}<small>{{ p.against }} {{ p.since.market|percent }}</small></span></a></li>{% endfor %}</ul>
+  <p class="quiet after">Buying is right if the stock did better than {{ "the Canadian market" if country == "ca" else "the S&P 500" }}, selling if it did worse. A few weeks say little.</p>
 </section>{% endif %}
 <section>
   <h2>Earlier questions</h2>

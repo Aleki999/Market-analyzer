@@ -53,6 +53,8 @@ The app shows the daily overview, themes and their company chains, forecasts wit
 
 **Home** is your daily brief: how the news of the past 3 days leans, the stories that matter marked bullish or bearish, stocks to watch with the reasons, trending industries and topics, and a box with a fear and greed score and the VIX. The score is our own, from 0 (extreme fear) to 100 (extreme greed): the average of the VIX, the S&P 500 against its six-month average, the high-yield spread and how many industries are rising. It needs `FRED_API_KEY`, and prices for the last part. The small triage model marks each story while it sorts it, so stories sorted before this was added stay unmarked. The marks are the sentiment of the news, not a forecast. After an update, run `uv run desk init-db` once to add the new columns.
 
+**US and Canada:** the switch at the top chooses which country's stocks Home, Markets, Forecasts, News, the watchlist, the stock search and Ask show. See [Canadian stocks](#canadian-stocks).
+
 **Markets** also holds your watchlist and a stock search:
 
 - **Watchlist and price alerts:** follow companies and get a message when a price is reached. Prices arrive once a day, so an alert is checked against each day's highest and lowest price. The message comes from the background job, but the app shows reached alerts without it. The app's watchlist only adds company accounts and share counts. The `watchlist` in `config/settings.yaml` is the one that steers the research.
@@ -88,6 +90,9 @@ Tests need stored prices. The first run fetches about 70 trading days, so load a
 | `sec_market` | Sales, profit, equity and share counts of every company that reports to the SEC, for the stock search | `SEC_USER_AGENT` |
 | `sec_events` | Results days, insiders' trades and large owners of the companies you follow or research | `SEC_USER_AGENT` |
 | `bank_of_canada` | Daily exchange rates in Canadian dollars | nothing |
+| `canadian_prices` | Prices of Canadian stocks in Canadian dollars, see [Canadian stocks](#canadian-stocks) | nothing, or `EODHD_API_KEY` for prices from Toronto |
+| `canadian_accounts`, `canadian_filings` | Accounts and press releases of Canadian companies that also report in the US | `SEC_USER_AGENT` |
+| `canadian_economy` | Interest rates, inflation and commodity prices from the Bank of Canada | nothing |
 | `sec_deals` | Filings about mergers and takeovers. The first run takes a few minutes | `SEC_USER_AGENT` |
 | `massive_crypto` | Two years of daily prices of ten coins. Needs the free Currencies Basic plan in the same account | `MASSIVE_API_KEY` |
 | `world_bank`, `geopolitical_risk`, `shipping_lanes` | Yearly figures of 24 countries (World Bank), an index of geopolitical risk (Iacoviello and Tong), ships through ten sea lanes (IMF PortWatch, not for commercial use) | nothing |
@@ -124,6 +129,16 @@ Alerts go to Telegram if its two settings are filled in, and otherwise appear as
 **GDELT has holes.** Whole days are missing from its data, and its daily total swings several-fold. Compare a topic by its share of all articles, and don't read a missing day as zero.
 
 **History is marked.** Rows loaded for a past period carry the time they became public and `backfilled = true`. All other rows carry the time this program first saw them.
+
+## Canadian stocks
+
+The app knows the Toronto listings in `config/canada.csv`, about 240 of the largest. A symbol there ends in `.TO`, such as `RY.TO`, and its prices are always in Canadian dollars, written C$. Add or remove lines as you like. `us` is the ticker of the same share in the US, if there is one, and `industry` is one of the names already used there, or `fund`.
+
+- **You place these trades yourself.** The daily research, breaking news and practice trading are for US listings. Interactive Brokers doesn't take orders from programs on Canadian exchanges.
+- **Buy, keep or sell:** ask on the Canadian side of Ask, or press the button on the Canadian Home page. Claude chooses from the list, looks companies up and gives its views on the Toronto listing. The track record compares them with the Canadian market. Each question uses your Claude plan.
+- **Prices without a key:** for the 115 or so companies that are also listed in the US, the app takes the US closing price times the Bank of Canada's rate of that day. That is close to the price in Toronto but not the same, so check with your broker before you trade. Companies that trade in Toronto alone have no price then.
+- **Prices from Toronto:** put a key from [EODHD](https://eodhd.com) in `.env` as `EODHD_API_KEY`. The free plan allows 20 calls a day, which is enough for what you own and follow and a few others in turn. The paid plan "EOD All World" ($19.99 a month in December 2026) covers all of them daily: then set `eodhd_calls_per_day` under `canada` to 1000. The plans are for private use by one person. This part was written from EODHD's documentation and has only been tested with stand-in replies.
+- **Accounts, press releases and events** come from the SEC, so they exist only for companies that also report there. For the others the app links to SEDAR+ and SEDI, the official Canadian registers, which have no free access for programs.
 
 ## Watch for breaking news
 

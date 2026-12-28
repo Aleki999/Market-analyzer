@@ -12,7 +12,7 @@
 {% else %}
 {% set r = run.result %}
 <section class="hero">
-  <p class="label">{{ run.name }}, tested on {{ run.tickers|join(", ") }}</p>
+  <p class="label">{{ run.name }}, tested on {{ run.tickers|join(", ") }}{{ ", in Canadian dollars" if run.tickers[0]|is_canadian }}</p>
   <h1 class="big">{{ r.equity[-1]|money }}</h1>
   <p class="under"><span class="pair">{{ ui.move(r.own.growth) }} <span class="quiet">from {{ run.money|money(False) }}</span></span><span class="pair">{{ ui.move(r.hold.growth) }} <span class="quiet">for simply holding</span></span></p>
   {{ ui.result_chart(run.chart, "Value of the strategy and of simply holding") }}

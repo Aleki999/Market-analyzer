@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% import "parts.html" as ui with context %}
+{% block title %}Canadian stocks{% endblock %}
+{% block main %}
+<section class="hero">
+  <p class="label">{{ today.strftime("%A, %B ") }}{{ today.day }}</p>
+  <h1>Canadian stocks</h1>
+  {% if index %}<p class="under strip"><a class="pair" href="/company/{{ index.ticker }}"><b>{{ index.name }}</b> {{ ui.move(index.day, 2) }}</a><span class="pair">{{ ui.move(index.month) }} <span class="quiet">in a month</span></span><span class="quiet">on {{ index.on|day }}, in Canadian dollars</span></p>{% endif %}
+  {{ ui.by_hand(estimated) }}
+</section>
+<div class="split homegrid">
+<div>
+<section>
+  <div class="head"><h2>Buy, keep or sell</h2><a href="/ask">Ask Claude</a></div>
+  {% if views %}<ul class="list">{% for v in views[:8] %}
+  <li><a class="row" href="/ask/{{ v.chat }}"><span class="grow"><b>{{ v.name }} <em>{{ v.ticker }}</em></b><small>{{ v.why }}</small><small>{{ {"low": "Not very sure", "medium": "Fairly sure", "high": "Very sure"}[v.sure] }}, {{ v.at|ago }} at {{ v.price|price(v.ticker) }}{% if v.since is not none and v.last != v.price %}, {{ v.since|percent }} since{% endif %}</small></span><b class="call {{ v.call }}">{{ v.words }}</b></a></li>{% endfor %}</ul>
+  <p class="quiet after">Claude's latest view on each stock from the past two months. It is an AI's opinion, which can be wrong, and it doesn't say how much to buy. <a href="/ask">How earlier calls did</a></p>
+  {% else %}<p class="empty">No views yet. Claude looks at prices, accounts, news, the economy and what you own, then says what it would buy, keep or sell and why.</p>{% endif %}
+  <form method="post" action="/ask" class="after"><input type="hidden" name="text" value="{{ question }}"><button class="solid"{% if demo %} disabled{% endif %}>{{ "Get new views" if views else "Get Claude's views" }}</button></form>
+</section>
+<section>
+  <div class="head"><h2>Canadian news</h2><a href="/news">All Canadian news</a></div>
+  {% if news %}{{ ui.news_list(news) }}{% else %}<p class="empty">No Canadian news is collected yet.</p>{% endif %}
+</section>
+{% if links or forecasts %}<section>
+  <h2>In your daily research</h2>
+  <p class="quiet">The research follows US listings. These companies trade in Toronto too.</p>
+  <ul class="list after">{% for f in forecasts %}<li><a class="row" href="/forecasts/{{ f.id }}"><span class="grow"><b>{{ f.name }}</b><small>{{ ui.forecast_says(f) }}. {{ ui.verdict(f) }}</small></span><span class="end num">{% if f.stance != "no_view" %}{{ (100 * (f.review.adjusted_probability if f.review else f.probability))|round|int }}%<small>likely</small>{% endif %}</span></a></li>{% endfor %}
+  {% for k in links %}<li><a class="row" href="/company/{{ k.ticker|urlencode }}"><span class="grow"><b>{{ k.name }} <em>{{ k.ticker }}</em></b><small>{{ k.theme }}: {{ k.mechanism }}</small></span><span class="end">{{ ui.direction("bullish" if k.bullish else "bearish") }}</span></a></li>{% endfor %}</ul>
+</section>{% endif %}
+</div>
+<div class="rail">
+{% if held %}<section>
+  <div class="head"><h2>What you own</h2><a href="/holdings">All</a></div>
+  <ul class="list">{% for r in held %}<li><a class="row" href="/company/{{ r.listed|urlencode }}"><span class="grow"><b>{{ r.title }}</b><small>{{ r.listed }}</small></span><span class="end num">{{ r.shown|price(r.listed) }}{% if r.gain_pct is not none %}<small>{{ ui.move(r.gain_pct) }}</small>{% endif %}</span></a></li>{% endfor %}</ul>
+</section>{% endif %}
+<section>
+  <div class="head"><h2>Watchlist</h2><a href="/watchlist">{{ "All " ~ watching|length if watching else "Add" }}</a></div>
+  {% if watching %}{{ ui.stock_rows(watching[:6]) }}{% else %}<p class="empty">You don't follow any Canadian company yet.</p>{% endif %}
+</section>
+{% for title, rows in [("Largest rises", up), ("Largest falls", down)] if rows %}<section><div class="head"><h2>{{ title }}</h2><span class="quiet">on {{ day_shown|day }}</span></div>{{ ui.stock_rows(rows) }}</section>{% endfor %}
+{% if calendar %}<section><h2>Coming up</h2>
+  <ul class="dates">{% for e in calendar[:8] %}<li><time datetime="{{ e.day }}">{{ e.day|day }}</time>{% if e.href %}<a href="{{ e.href }}">{{ e.name }}</a>{% else %}<span>{{ e.name }}</span>{% endif %}</li>{% endfor %}</ul></section>{% endif %}
+<section>
+  <h2>Canada's economy</h2>
+  {% if economy %}<dl class="figures">{% for f in economy %}<div><dt>{{ f.name }}</dt><dd>{{ f.value }}<small>{{ f.note }}</small></dd></div>{% endfor %}</dl><p class="quiet after">Source: Bank of Canada</p>
+  {% else %}<p class="empty">No figures yet. They come with the next daily collection.</p>{% endif %}
+</section>
+</div>
+</div>
+{% endblock %}

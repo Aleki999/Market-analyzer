@@ -2,7 +2,7 @@
 {% import "parts.html" as ui with context %}
 {% block title %}News{% endblock %}
 {% block main %}
-<h1>News</h1>
+<h1>{{ "Canadian news" if country == "ca" else "News" }}</h1>
 {{ ui.news_tabs("/news") }}
 <nav class="ranges" aria-label="Filter">
   <a href="/news"{% if not kind and not important and not tone and not about %} aria-current="true"{% endif %}>Everything</a>
@@ -10,6 +10,7 @@
   {% for key, name in [("bullish", "Bullish"), ("bearish", "Bearish")] %}<a href="/news?tone={{ key }}"{% if tone == key %} aria-current="true"{% endif %}>{{ name }}</a>{% endfor %}
   {% for key, name in kinds.items() %}<a href="/news?kind={{ key }}"{% if kind == key %} aria-current="true"{% endif %}>{{ name }}</a>{% endfor %}
 </nav>
+{% if country == "ca" and not about %}<p class="lede">Press releases of Canadian companies, the Bank of Canada, and other news that names Canada or a company listed in Toronto.</p>{% endif %}
 {% if about %}<p class="lede">About {{ about }}. <a href="/news">Show everything</a></p>{% endif %}
 {% if items %}{{ ui.news_list(items) }}
 {% if items|length == 40 %}<a class="more" href="/news?before={{ items[-1].id }}{% if kind %}&amp;kind={{ kind|urlencode }}{% endif %}{% if more %}&amp;{{ more }}{% endif %}">Older news</a>{% endif %}

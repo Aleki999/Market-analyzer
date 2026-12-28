@@ -12,6 +12,7 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import sessionmaker
 
+from tradingdesk import canada
 from tradingdesk.config import ROOT, load_settings
 
 URL = os.environ.get("TEST_DATABASE_URL", "postgresql+psycopg://desk:desk@localhost:5432/desk_test")
@@ -42,6 +43,13 @@ def sessions(engine):
                        "collector_states, assets, signals, calendar_events, account_days, halts, daily_runs, "
                        "owner_goals, questions, broker_readings, watched, price_alerts, strategies, company_events, dividends, holdings_imports, notes, company_codes, deal_filings, breaking_events, trading_halts, x_posts restart identity cascade"))
     return sessionmaker(engine)
+
+
+@pytest.fixture(autouse=True)
+def real_canadian_stocks():
+    """The sample data brings listings of its own."""
+    yield
+    canada.invent(None)
 
 
 @pytest.fixture

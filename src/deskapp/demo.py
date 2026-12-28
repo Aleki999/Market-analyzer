@@ -15,10 +15,12 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.engine import URL
 from sqlalchemy.orm import Session, sessionmaker
 
+from tradingdesk import canada
 from tradingdesk.budget import NEW_YORK
 from tradingdesk.calendar import next_trading_day, order_day
 from tradingdesk.collectors import COLLECTORS
 from tradingdesk.collectors.base import new_york
+from tradingdesk.collectors.canada import ESTIMATED, REAL
 from tradingdesk.collectors.crypto import COINS
 from tradingdesk.collectors.world import ECONOMIES, LANES
 from tradingdesk.config import ROOT, Settings
@@ -64,6 +66,22 @@ ACCOUNTS = {"NGTX": (3400, .31, .14), "ALDS": (5200, .08, .07), "KSTL": (610, .1
             "CLRP": (2100, .14, .12), "BRSS": (780, .22, .13), "TRNX": (6900, .03, .09), "ORAX": (2700, .17, .16), "SNKR": (9800, -.04, .1),
             "MDWL": (21000, .27, .24), "LGHT": (3900, -.13, .05), "PNTN": (1500, -.06, .12), "SKYF": (95, .74, -.41), "RURL": (2300, .02, .01),
             "CELL": (410, .36, -.08)}
+
+# Listings in Toronto: symbol, name, US ticker, industry, price, daily drift, daily swing. Those with a US ticker get their price from it.
+CANADA = [
+    ("NGTX", "Northgrid Transformers", "NGTX", "industrials", 0, 0, 0), ("HVLC", "Havelock Cable", "HVLC", "industrials", 0, 0, 0),
+    ("KSTL", "Kestrel Insulating Oils", "KSTL", "materials", 0, 0, 0),
+    ("MAPL", "Maple Harbour Bank", "", "financials", 97.2, .0006, .009), ("PRLN", "Prairie Loan & Trust", "", "financials", 41.8, .0009, .011),
+    ("STLW", "St. Lawrence Insurance", "", "financials", 63.5, .0004, .008), ("CNTR", "Centre Rail", "", "industrials", 163.4, .0002, .01),
+    ("TKNA", "Takhini Gold", "", "materials", 12.6, .0042, .026), ("RDCH", "Red Chalk Copper", "", "materials", 31.1, .0025, .022),
+    ("ATHB", "Athabasca Bend Energy", "", "energy", 28.7, -.0011, .017), ("PCEP", "Peace Pipelines", "", "energy", 52.9, .0005, .008),
+    ("LKMN", "Lakeman Oil", "", "energy", 9.8, -.0019, .024), ("TIMB", "Timberline Grocers", "", "consumer_staples", 118.2, .0003, .009),
+    ("SGNY", "Saguenay Software", "", "technology", 86.3, -.0014, .021), ("XIU", "Toronto 60 index fund", "", "fund", 44.6, .0005, .006)]
+
+RELEASES = [  # ticker, headline, sentence, age in days
+    ("NGTX", "Northgrid opens a transformer plant in Ontario", "The plant in Sudbury will build 60 large transformers a year.", .9),
+    ("HVLC", "Havelock Cable raises its dividend by 8%", "The board raised the quarterly dividend by 8%.", 2.4),
+    ("KSTL", "Kestrel Insulating Oils names a new chief financial officer", "The change takes effect on February 1.", 8)]
 
 # What the sample news says: ticker or none, outlet, title, sentence that is quoted, age in days.
 NEWS = [
@@ -275,6 +293,7 @@ def open_demo(url: URL, settings: Settings, now: datetime | None = None) -> sess
 
 
 def fill(sessions: sessionmaker[Session], settings: Settings, now: datetime) -> None:
+    canada.invent(canada.read(["symbol,name,us,industry", *(",".join(x[:4]) for x in CANADA)]))
     rng = random.Random(11)
     earlier, days = (all_days := _price_days(settings, now))[:EARLIER], all_days[EARLIER:]
     with sessions.begin() as s:
@@ -287,6 +306,7 @@ def fill(sessions: sessionmaker[Session], settings: Settings, now: datetime) -> 
         _watchlist(s, days, now)
         _events(s, days, now)
         _holdings(s, days, now)
+        _canada(s, [*earlier, *days], now)
         _world(s, now)
         _other(s, days, now)
         overview = [{"area": area, "claims": [_claim(evidence, i, said) for i, said in facts]} for area, facts in OVERVIEW]
@@ -306,6 +326,7 @@ def fill(sessions: sessionmaker[Session], settings: Settings, now: datetime) -> 
         theses = _forecasts(s, days, themes, links, evidence, now)
         _view(s, theses, evidence, days, now)
         _question(s, theses, evidence, now)
+        _canadian_view(s, days, now)
     _trades(sessions, settings, days, theses, now)
     with sessions.begin() as s:
         _strategies(s, settings, days, now)
@@ -505,6 +526,45 @@ CNTR.TO,Centre Rail,24,151.30,162.75,3906,CAD"""
                Note(ticker=None, text="Keep at least three months of expenses outside the market.", written_at=now - timedelta(days=12))])
 
 
+def _canada(s: Session, days: list[date], now: datetime) -> None:
+    """Prices in Toronto, press releases and Canada's economy. As in reality, companies with a US listing get their price from it."""
+    rng, first = random.Random(23), new_york(days[0], 20)
+    rates = dict(s.query(Observation.period_end, Observation.value).filter(Observation.series == "cad_per", Observation.entity == "USD").all())
+    for code, _, us, _, price, drift, swing in CANADA:
+        symbol = code + canada.SUFFIX
+        if us:
+            for b in s.query(Bar).filter(Bar.symbol == us, Bar.timeframe == "1Day").all():
+                rate = float(rates[b.start.astimezone(NEW_YORK).date()])
+                s.add(Bar(symbol=symbol, timeframe="1Day", feed=ESTIMATED, start=b.start, open=round(b.open * rate, 2), high=round(b.high * rate, 2),
+                          low=round(b.low * rate, 2), close=round(b.close * rate, 2), volume=b.volume, first_seen_at=b.first_seen_at))
+            for o in s.query(Observation).filter(Observation.entity == us, Observation.series.endswith(":USD")).all():
+                s.add(Observation(source="canadian_accounts", series=o.series, entity=symbol, version=o.version, period_start=o.period_start, period_end=o.period_end,
+                                  value=o.value, first_seen_at=o.first_seen_at))
+            continue
+        for day in reversed(days):  # backwards from the price of today
+            opened = price / (1 + drift + rng.gauss(0, swing))
+            wide = price * swing * .3
+            s.add(Bar(symbol=symbol, timeframe="1Day", feed=REAL, start=new_york(day), open=round(opened, 2), high=round(max(opened, price) + wide, 2),
+                      low=round(min(opened, price) - wide, 2), close=round(price, 2), volume=round(1.4e6 * rng.uniform(.7, 1.5)), first_seen_at=new_york(day, 20, 15)))
+            price = opened
+    s.add_all(Watched(ticker=t, added_at=first + timedelta(minutes=i)) for i, t in enumerate(("MAPL.TO", "TKNA.TO", "HVLC.TO")))
+    s.add(PriceAlert(ticker="TKNA.TO", rises=True, price=14, set_at=new_york(days[-15], 20)))
+    for i, (ticker, headline, sentence, age) in enumerate(reversed(RELEASES)):
+        at, name = now - timedelta(days=age), COMPANIES[ticker][0]
+        add_evidence(s, source="canadian_filings", kind="filing", url=f"https://example.com/releases/{i + 1}", author=name, title=headline,
+                     text=f"{headline}. {sentence}", published_at=at, first_seen_at=at, tickers=[ticker, ticker + canada.SUFFIX])
+    today, month = now.astimezone(NEW_YORK).date(), now.date().replace(day=1)
+    for back in range(0, 420, 7):
+        day = today - timedelta(days=back)
+        for name, value in (("policy_rate", 2.25 if back < 90 else 2.5), ("prime_rate", 4.45 if back < 90 else 4.7), ("mortgage_5_years", 6.09),
+                            ("commodities", 640 - back * .12 + 9 * math.sin(back / 30))):
+            s.add(Observation(source="canadian_economy", series=name, period_start=day, period_end=day, value=round(value, 2), first_seen_at=first))
+    for back in range(1, 15):
+        day = date(month.year - (back - month.month + 12) // 12, (month.month - back - 1) % 12 + 1, 1)
+        for name, value in (("consumer_prices", 166.4 / 1.0018 ** back), ("core_inflation", 2.4 + .05 * back)):
+            s.add(Observation(source="canadian_economy", series=name, period_start=day, period_end=day, value=round(value, 2), first_seen_at=first))
+
+
 def _world(s: Session, now: datetime) -> None:
     """Invented figures for the world page, shaped like the real ones."""
     rng, today = random.Random(9), now.date()
@@ -695,6 +755,33 @@ def _view(s: Session, theses: dict[str, Thesis], evidence: list[int], days: list
         run = _run(s, "ask", asked := now - timedelta(minutes=90) if back == 1 else new_york(days[-back], 21))
         s.add(Question(asked_at=asked, text=text_, status="answered", run_ids=[run.id], finished_at=asked,
                        answer={"left_out": 0, "points": at(points), "views": given, "refused_views": []}))
+
+
+def _canadian_view(s: Session, days: list[date], now: datetime) -> None:
+    """Views on stocks in Toronto: one old enough to compare with the Canadian market, and three from this morning."""
+    def point(text_, *records):
+        return {"text": text_, "records": list(records), "claims": [], "unknown_numbers": []}
+
+    def view(ticker, call, owned, sure, months, why, against, changes_if, day, *warnings):
+        price = s.query(Bar.close).filter(Bar.symbol == ticker, Bar.start == new_york(day)).scalar()
+        return {"ticker": ticker, "company": canada.find(ticker).name, "call": call, "owned": owned, "sure": sure, "months": months, "why": [point(why, f"company: {ticker}")],
+                "against": [point(against)], "changes_if": changes_if, "price": price, "currency": "CAD", "day": day.isoformat(), "left_out": 0, "warnings": list(warnings)}
+
+    estimate = "The price is worked out from the US price and the exchange rate. Check the price in Toronto with your broker before you trade."
+    alone = "Not collected for it: accounts, results days, insiders and large owners, bets against it."
+    for back, text_, answer_, given in (
+            (31, "Is a Canadian gold miner worth buying?", "Takhini Gold looks worth buying, with care.", [
+                view("TKNA.TO", "buy", False, "low", 6, "Gold and other commodities that Canada sells are rising.", "Its accounts aren't in the app.", "A falling gold price.", days[-31], alone)]),
+            (1, "Which Canadian stocks should I buy, keep or sell now?", "I would buy Havelock Cable in Toronto, keep Maple Harbour Bank and stay away from Lakeman Oil.", [
+                view("HVLC.TO", "buy", True, "medium", 9, "Utilities keep ordering cable, and the company raised its outlook and its dividend.", "Copper costs reach its prices with a delay.",
+                     "A lower outlook, or copper rising sharply.", days[-1], estimate),
+                view("MAPL.TO", "hold", True, "low", 12, "Lower interest rates help borrowers, but the price has already risen.", "Bank losses usually rise when jobs get scarcer.",
+                     "More loan losses in its next report.", days[-1], alone),
+                view("LKMN.TO", "sell", False, "low", 3, "It has fallen for months while other Canadian stocks rose.", "Oil can turn quickly.", "A higher oil price for several weeks.", days[-1], alone)])):
+        asked = now - timedelta(minutes=70) if back == 1 else new_york(days[-back], 21)
+        run = _run(s, "ask", asked)
+        s.add(Question(asked_at=asked, text=text_, status="answered", run_ids=[run.id], finished_at=asked,
+                       answer={"left_out": 0, "points": [point(answer_, "canadian_stocks")], "views": given, "refused_views": []}))
 
 
 def _strategies(s: Session, settings: Settings, days: list[date], now: datetime) -> None:
