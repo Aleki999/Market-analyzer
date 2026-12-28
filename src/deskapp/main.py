@@ -29,7 +29,7 @@ from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse, Re
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
-from tradingdesk import canada, schedule
+from tradingdesk import canada, regions, schedule
 from tradingdesk.budget import NEW_YORK, spent_today_usd
 from tradingdesk.calendar import order_day
 from tradingdesk.config import Env, Settings, load_settings
@@ -80,7 +80,16 @@ QUICK = ["What should I buy, keep or sell now?", "What are my main risks?", "Doe
          "Which forecast looks weakest, and why?"]
 QUICK_CANADA = ["Which Canadian stocks should I buy, keep or sell now?", "Which Canadian banks look best now?", "Which Canadian energy and mining stocks look best now?",
                 "How does Canada's economy look for its stocks?", "Which of my Canadian stocks looks weakest, and why?"]
-MARKETS = {"us": "US", "ca": "Canada"}
+QUICK_REGIONS = {
+    "asia": ["Which Asian stocks should I buy, keep or sell now?", "Which Chinese stocks look best now, and what are their risks?", "Which Asian chip makers look best now?",
+             "How would I invest in Japan, India or Taiwan with one fund?"],
+    "emerging": ["Which emerging-market stocks should I buy, keep or sell now?", "Which Brazilian stocks look best now?", "Which emerging markets do best now, and why?",
+                 "Is a broad emerging markets fund worth buying now?"],
+    "crypto": ["Which crypto funds and companies should I buy, keep or sell now?", "What moves Bitcoin at the moment?", "Which crypto miners look best now?",
+               "How much would crypto add to my risk?"]}
+MARKETS = {"us": "US", "ca": "Canada", "asia": "Asia", "emerging": "Emerging", "crypto": "Crypto"}
+KIND = {"us": "US", "ca": "Canadian", "asia": "Asian", "emerging": "emerging-market", "crypto": "crypto"}  # as in "Asian stocks"
+ABOUT = {"ca": "About Canadian stocks", "asia": "About Asian stocks", "emerging": "About emerging markets", "crypto": "About crypto"}  # added to a question asked there
 SPLIT = ("/", "/markets", "/watchlist", "/screener", "/news", "/forecasts", "/ask")  # pages that show one market at a time
 LARGEST_FORM, LARGEST_CODE_FORM, LARGEST_FILE_FORM = 20_000, 60_000, 3_000_000  # bytes
 LONGEST_NOTE = 5000  # characters
@@ -101,6 +110,11 @@ def money(value: float | None, cents: bool = True, sign: str = "$") -> str:
 def price(value: float | None, ticker: str) -> str:
     """A price in the currency of its listing: C$ in Toronto, $ in the US."""
     return money(value, sign=canada.dollars(ticker))
+
+
+def coin_price(value: float | None) -> str:
+    """Coins that cost less than a dollar need more digits."""
+    return f"${value:,.4f}" if value is not None and value < 1 else money(value)
 
 
 def money_words(value: float) -> str:
@@ -178,12 +192,17 @@ def tone(value: float | None) -> str:
     return "" if value is None or abs(value) < .0005 else "up" if value > 0 else "down"
 
 
+def title(country: str) -> str:
+    """The name of a market's stocks at the start of a line."""
+    return {"us": "US stocks", "ca": "Canadian stocks", "asia": "Asian stocks", "emerging": "Emerging markets", "crypto": "Crypto"}[country]
+
+
 def templates() -> Environment:
     env = Environment(loader=PackageLoader("deskapp"), autoescape=True, undefined=StrictUndefined,
                       trim_blocks=True, lstrip_blocks=True)
-    env.filters.update(money=money, price=price, dollars=canada.dollars, is_canadian=canada.is_canadian, signed_money=signed_money, percent=percent, compact=compact, day=day, iso_day=iso_day, sort_mixed=sort_mixed, share=share, zip=zip, ago=ago, ahead=ahead,
+    env.filters.update(money=money, price=price, coin_price=coin_price, dollars=canada.dollars, is_canadian=canada.is_canadian, signed_money=signed_money, percent=percent, compact=compact, day=day, iso_day=iso_day, sort_mixed=sort_mixed, share=share, zip=zip, ago=ago, ahead=ahead,
                        tone=tone, plain=plain, spark=spark)
-    env.globals.update(MARKETS=MARKETS, STAGES=STAGES, SOURCES=SOURCES, AGENTS=AGENTS, chart=line_chart)
+    env.globals.update(MARKETS=MARKETS, KIND=KIND, ABOUT=ABOUT, SPLIT=SPLIT, TITLE=title, STAGES=STAGES, SOURCES=SOURCES, AGENTS=AGENTS, chart=line_chart)
     return env
 
 
@@ -208,9 +227,10 @@ class Desk:
 
     def page(self, name: str, request: Request, status: int = 200, **values) -> Response:
         path, ticker = request.url.path, request.path_params.get("ticker", "").upper()
-        shown = market_of(request) if not ticker else "ca" if canada.is_canadian(ticker) else "us"
+        chosen = "crypto" if "coin" in request.path_params else market_of(request)
+        shown = chosen if not ticker or region_of(chosen) and regions.belongs(ticker, chosen) else "ca" if canada.is_canadian(ticker) else "us"
         # A company page leads to the same company's other listing, and a page without two sides leads home.
-        there = {m: f"/company/{quote(code)}" if ticker and (code := canada.in_market(ticker, m)) else path if path in SPLIT else "/" for m in MARKETS}
+        there = {m: f"/company/{quote(code)}" if ticker and (code := listing_in(ticker, m)) else path if path in SPLIT else "/" for m in MARKETS}
         shared = dict(path=path, demo=self.demo, mode=self.env.trading_mode, now=datetime.now(UTC), country=shown, there=there)
         return HTMLResponse(self.templates.get_template(name).render(**shared, **values), status)
 
@@ -222,6 +242,8 @@ class Desk:
     def home(self, request: Request, s: Session, now: datetime) -> Response:
         if market_of(request) == "ca":
             return self._home_canada(request, s, now)
+        if region := region_of(market_of(request)):
+            return self._home_region(request, s, now, region)
         picked = request.query_params.get("news", "")
         picked = picked if picked in ("bullish", "bearish") else ""
         items = brief.stories(s, now, now - 2 * brief.WEEK)
@@ -253,6 +275,31 @@ class Desk:
                          forecasts=[f for f in q.forecasts(s, now) if canada.of_us(f.ticker)][:6],
                          calendar=q.coming_events(s, {w.ticker for w in watching} | {r.listed for r in held}, now), question=QUICK_CANADA[0])
 
+    def _home_region(self, request: Request, s: Session, now: datetime, region: str) -> Response:
+        """Asia, emerging markets or crypto: the parts of the US home page that can be told for some of its listings, and what is special about the market."""
+        picked = request.query_params.get("news", "")
+        picked = picked if picked in ("bullish", "bearish") else ""
+        items = brief.of_region(brief.stories(s, now, now - 2 * brief.WEEK), region)
+        recent = [i for i in items if i.seen > now - brief.RECENT]
+        listed, watching = q.region_stocks(s, region, now), q.watchlist(s, now, region=region)
+        forecasts, account = [f for f in q.forecasts(s, now) if regions.belongs(f.ticker, region)], q.account(s, now)
+        up, down = q.canadian_movers(listed, 100)
+        owned, held = q.region_owned(s, region, now), {p.ticker for p in account.positions if regions.belongs(p.ticker, region)} if account else set()
+        return self.page("home_region.html", request, today=now.astimezone(NEW_YORK).date(), headline=[x for t in regions.HEADLINE[region] for x in listed if x.ticker == t],
+                         mood=brief.mood(recent), news=brief.top_news(recent, picked or None), picked=picked,
+                         latest=[] if recent else q.news(s, now, region=region, limit=8), industries=brief.industries(items, now) if region != "crypto" else [],
+                         places=q.region_places(region, listed), coins=q.coins(s, now) if region == "crypto" else [], funds=[x for x in listed if x.fund], companies=[x for x in listed if not x.fund],
+                         views=q.latest_views(s, now, lambda t: regions.belongs(t, region)), question=QUICK_REGIONS[region][0],
+                         stocks=brief.to_watch(s, recent, now, forecasts=forecasts, watching=watching, movers=[*up, *down], held=held),
+                         owned=owned, watching=watching, up=up[:5], down=down[:5], day_shown=q.canadian_day(listed), links=q.region_links(s, region, now), forecasts=forecasts[:6],
+                         calendar=q.coming_events(s, {w.ticker for w in watching} | held | {r.listed for r in owned if r.listed}, now),
+                         economies=q.region_economies(s, region, now))
+
+    def coin(self, request: Request, s: Session, now: datetime) -> Response:
+        period = request.query_params.get("range", "3m")
+        period = period if period in q.RANGES else "3m"
+        return self.page("coin.html", request, c=found(q.coin(s, request.path_params["coin"].upper(), period, now)), period=period, ranges=q.RANGES)
+
     def themes(self, request: Request, s: Session, now: datetime) -> Response:
         return self.page("themes.html", request, themes=q.themes(s, now))
 
@@ -260,8 +307,10 @@ class Desk:
         return self.page("theme.html", request, theme=found(q.theme(s, request.path_params["id"], now)))
 
     def forecasts(self, request: Request, s: Session, now: datetime) -> Response:
-        found = q.forecasts(s, now)
-        return self.page("forecasts.html", request, forecasts=[f for f in found if canada.of_us(f.ticker)] if market_of(request) == "ca" else found,
+        found, market = q.forecasts(s, now), market_of(request)
+        if region := region_of(market):
+            found = [f for f in found if regions.belongs(f.ticker, region)]
+        return self.page("forecasts.html", request, forecasts=[f for f in found if canada.of_us(f.ticker)] if market == "ca" else found,
                          toronto={f.ticker: x.symbol for f in found if (x := canada.of_us(f.ticker))})
 
     def forecast(self, request: Request, s: Session, now: datetime) -> Response:
@@ -283,6 +332,12 @@ class Desk:
             up, down = q.canadian_movers(stocks)
             return self.page("markets_ca.html", request, stocks=stocks, up=up, down=down, day_shown=q.canadian_day(stocks), index=q.canadian_index_now(s, now),
                              industries=q.canadian_industries(stocks), economy=q.canadian_economy(s, now), estimated=any(x.estimated for x in stocks))
+        if region := region_of(market_of(request)):
+            listed = q.region_stocks(s, region, now)
+            up, down = q.canadian_movers(listed)
+            return self.page("markets_region.html", request, listed=listed, up=up, down=down, day_shown=q.canadian_day(listed), places=q.region_places(region, listed),
+                             industries=q.canadian_industries(listed) if region != "crypto" else [], coins=q.coins(s, now) if region == "crypto" else [], funds=[x for x in listed if x.fund],
+                             headline=[x for t in regions.HEADLINE[region] for x in listed if x.ticker == t], economies=q.region_economies(s, region, now))
         up, down = q.movers(s, now)
         sectors = sorted(q.funds(s, q.SECTORS, now), key=lambda f: -(f.day or 0))
         return self.page("markets.html", request, day_shown=q.latest_day(s, now), indexes=q.funds(s, q.INDEXES, now),
@@ -404,9 +459,11 @@ class Desk:
         return RedirectResponse(f"/company/{quote(ticker)}/options?{urlencode(asked)}", 303)
 
     def watchlist(self, request: Request, s: Session, now: datetime) -> Response:
-        canadian = market_of(request) == "ca"
-        watching = q.watchlist(s, now, canadian=canadian)
-        return self.page("watchlist.html", request, watching=watching, alerts=[a for a in q.alerts(s, now) if canada.is_canadian(a.ticker) == canadian],
+        market = market_of(request)
+        region, canadian = region_of(market), market == "ca"
+        watching = q.watchlist(s, now, canadian=canadian, region=region)
+        return self.page("watchlist.html", request, watching=watching,
+                         alerts=[a for a in q.alerts(s, now) if (regions.belongs(a.ticker, region) if region else canada.is_canadian(a.ticker) == canadian)],
                          day_shown=max((w.on for w in watching if w.on), default=None))
 
     def world(self, request: Request, s: Session, now: datetime) -> Response:
@@ -438,20 +495,22 @@ class Desk:
         return self.page("map.html", request, m=q.company_map(s, now, theme_id, ticker if name else None), theme_id=theme_id, ticker=ticker if name else None, company=name)
 
     def screener(self, request: Request, s: Session, now: datetime) -> Response:
-        form, canadian = dict(request.query_params), market_of(request) == "ca"
+        form, canadian, region = dict(request.query_params), market_of(request) == "ca", region_of(market_of(request))
         numbers, wrong = screener.read(form)
         sort = form.get("sort", "value")
         sort = sort if sort in dict(screener.COLUMNS) else "value"
         rising, at = form.get("way") == "up", form.get("page", "1")
         at = max(1, int(at)) if at.isdecimal() and len(at) < 5 else 1
         stocks = [x for x in self.canadian_stocks(s, now) if not x.fund] if canadian else self.stocks.get(q.market_stamp(s, now), lambda: q.all_stocks(s, now))
+        if region:
+            stocks = [x for x in stocks if regions.belongs(x.ticker, region)]
         results, unknown = screener.screen(stocks, numbers, sort, rising) if numbers and not wrong else ([], 0)
         typed = {f.key: form[f.key].strip()[:20] for f in screener.FILTERS if form.get(f.key, "").strip()}
 
         def link(**change) -> str:
             return "?" + urlencode({k: v for k, v in (typed | {"sort": sort, "way": "up" if rising else ""} | change).items() if v})
 
-        presets = [(name, "?" + urlencode(values), all(form.get(k) == v for k, v in values.items())) for name, values in (screener.PRESETS_CANADA if canadian else screener.PRESETS)]
+        presets = [(name, "?" + urlencode(values), all(form.get(k) == v for k, v in values.items())) for name, values in (screener.PRESETS_CANADA if canadian or region else screener.PRESETS)]
         return self.page("screener.html", request, filters=screener.FILTERS, typed=typed, wrong=wrong, presets=presets, link=link,
                          results=results[screener.PAGE * (at - 1):screener.PAGE * at], count=len(results), unknown=unknown, total=len(stocks),
                          reporting=sum(x.sales is not None or x.profit is not None for x in stocks), columns=screener.COLUMNS, sort=sort,
@@ -462,8 +521,9 @@ class Desk:
         kind, important, before = asked.get("kind"), asked.get("only") == "important", asked.get("before", "")
         tone = asked.get("tone") if asked.get("tone") in ("bullish", "bearish") else None
         industry, topic = asked.get("industry") if asked.get("industry") in q.INDUSTRIES else None, asked.get("topic", "")[:40] or None
+        region = region_of(market_of(request))
         items = q.news(s, now, kind=kind, important=important, before=int(before) if before.isdecimal() and len(before) < 18 else None,
-                       sentiment=tone, industry=industry, topic=topic, canadian=market_of(request) == "ca")
+                       sentiment=tone, industry=industry, topic=topic, canadian=None if region else market_of(request) == "ca", region=region)
         more = {"only": "important" if important else None, "tone": tone, "industry": industry, "topic": topic}
         about = q.SECTORS[q.INDUSTRIES[industry]].lower() if industry else topic and topic.replace("_", " ")
         return self.page("news.html", request, items=items, kind=kind, important=important, kinds=q.KINDS, tone=tone, about=about,
@@ -501,8 +561,8 @@ class Desk:
         return self.page("search.html", request, words=words, results=results)
 
     def ask(self, request: Request, s: Session, now: datetime) -> Response:
-        canadian = market_of(request) == "ca"
-        return self.page("ask.html", request, chats=q.chats(s), past=q.past_views(s, now, canadian=canadian), quick=QUICK_CANADA if canadian else QUICK, chat=None, longest=LONGEST_QUESTION, busy=False,
+        canadian, region = market_of(request) == "ca", region_of(market_of(request))
+        return self.page("ask.html", request, chats=q.chats(s), past=q.past_views(s, now, canadian=canadian, region=region), quick=QUICK_CANADA if canadian else QUICK_REGIONS.get(region, QUICK), chat=None, longest=LONGEST_QUESTION, busy=False,
                          started=request.query_params.get("q", "")[:LONGEST_QUESTION], billing=self.env.claude_billing)
 
     def chat(self, request: Request, s: Session, now: datetime) -> Response:
@@ -655,8 +715,9 @@ class Desk:
             raise HTTPException(409, "Questions are off with sample data. Start the app without --demo to ask about your own.")
         form = request.state.form
         text, chat = form.get("text", "").strip(), form.get("chat", "")
-        if form.get("canadian") and text and not CANADIAN.search(text):
-            text += " (About Canadian stocks)"  # Claude and the owner both see it
+        market = form.get("about", "")
+        if market in ABOUT and text and not (CANADIAN if market == "ca" else regions.ASKED[market]).search(text):
+            text += f" ({ABOUT[market]})"  # Claude and the owner both see it
         if not text or len(text) > LONGEST_QUESTION:
             raise HTTPException(400, f"Write a question of at most {LONGEST_QUESTION} characters.")
         chat_id = int(chat) if chat.isdecimal() and len(chat) < 18 else None
@@ -855,7 +916,7 @@ class Desk:
                 screen("/company/{ticker}", self.company), screen("/company/{ticker}/financials", self.financials),
                 screen("/company/{ticker}/events", self.events), screen("/company/{ticker}/outlook", self.outlook),
                 screen("/company/{ticker}/options", self.options), button("/company/{ticker}/options", self.look_up_options),
-                screen("/watchlist", self.watchlist), button("/watchlist", self.watch), button("/alerts", self.add_alert),
+                screen("/crypto/{coin}", self.coin), screen("/watchlist", self.watchlist), button("/watchlist", self.watch), button("/alerts", self.add_alert),
                 button("/alerts/remove", self.remove_alert), screen("/screener", self.screener),
                 screen("/news", self.news), screen("/news/breaking", self.breaking), screen("/news/x", self.x_feed), screen("/research", self.research),
                 screen("/search", self.search), screen("/search.json", self.search),
@@ -896,10 +957,23 @@ class Desk:
 
 
 def market_of(request: Request) -> str:
-    """The market whose stocks the owner looks at: `us` or `ca`."""
+    """The market whose stocks the owner looks at, one of `MARKETS`."""
     chosen = request.query_params.get("market")
     chosen = chosen if chosen in MARKETS else request.cookies.get("market")
     return chosen if chosen in MARKETS else "us"
+
+
+def region_of(market: str) -> str | None:
+    """Asia, emerging markets or crypto. They pick from the US listings, while the US and Canada are each a whole."""
+    return market if market in regions.PLACES else None
+
+
+def listing_in(ticker: str, market: str) -> str | None:
+    """The symbol of the same company in a market of the switch."""
+    if region := region_of(market):
+        us = canada.in_market(ticker, "us")
+        return us if us and regions.belongs(us, region) else None
+    return canada.in_market(ticker, market)
 
 
 def day_typed(text: str) -> date | None:

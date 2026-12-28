@@ -19,7 +19,9 @@ ECONOMIES = {
     "India": ("IND", "INR"), "United Kingdom": ("GBR", "GBP"), "France": ("FRA", "EUR"), "Italy": ("ITA", "EUR"), "Brazil": ("BRA", "BRL"),
     "South Korea": ("KOR", "KRW"), "Mexico": ("MEX", "MXN"), "Australia": ("AUS", "AUD"), "Spain": ("ESP", "EUR"), "Indonesia": ("IDN", "IDR"),
     "Turkey": ("TUR", "TRY"), "Netherlands": ("NLD", "EUR"), "Saudi Arabia": ("SAU", "SAR"), "Switzerland": ("CHE", "CHF"), "Poland": ("POL", None),
-    "Sweden": ("SWE", "SEK"), "Norway": ("NOR", "NOK"), "South Africa": ("ZAF", "ZAR"), "Vietnam": ("VNM", None)}
+    "Sweden": ("SWE", "SEK"), "Norway": ("NOR", "NOK"), "South Africa": ("ZAF", "ZAR"), "Vietnam": ("VNM", None),
+    "Hong Kong": ("HKG", "HKD"), "Singapore": ("SGP", "SGD"), "Thailand": ("THA", None), "Malaysia": ("MYS", None), "Philippines": ("PHL", None),
+    "Argentina": ("ARG", None), "Chile": ("CHL", None), "Colombia": ("COL", None), "Peru": ("PER", "PEN"), "United Arab Emirates": ("ARE", None)}
 INDICATORS = {"growth": "NY.GDP.MKTP.KD.ZG", "inflation": "FP.CPI.TOTL.ZG", "unemployment": "SL.UEM.TOTL.ZS", "size": "NY.GDP.MKTP.CD"}
 # The lanes that much of the world's trade has no short way around.
 LANES = {"chokepoint1": "Suez Canal", "chokepoint2": "Panama Canal", "chokepoint3": "Bosporus Strait", "chokepoint4": "Bab el-Mandeb Strait",

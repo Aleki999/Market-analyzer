@@ -81,7 +81,7 @@
 {% endmacro %}
 
 {% macro market_tabs(here) %}
-<nav class="ranges tabs slide" aria-label="Markets">{% for href, name in [("/markets", "Overview"), ("/watchlist", "Watchlist"), ("/screener", "Find stocks"), ("/world", "World"), ("/map", "Company map"), ("/takeovers", "Takeovers"), ("/other", "Crypto, gold and more"), ("/predictions", "Predictions")] if country == "us" or href == here or href not in ("/map", "/takeovers") %}<a href="{{ href }}"{% if href == here %} aria-current="page"{% endif %}>{{ name }}</a>{% endfor %}</nav>
+<nav class="ranges tabs slide" aria-label="Markets">{% for href, name in [("/markets", "Overview"), ("/watchlist", "Watchlist"), ("/screener", "Find stocks"), ("/world", "World"), ("/map", "Company map"), ("/takeovers", "Takeovers"), ("/other", "Crypto, gold and more"), ("/predictions", "Predictions")] if country not in ("ca", "crypto") or href == here or href not in ("/map", "/takeovers") %}<a href="{{ href }}"{% if href == here %} aria-current="page"{% endif %}>{{ name }}</a>{% endfor %}</nav>
 {% endmacro %}
 
 {% macro news_tabs(here) %}
@@ -235,4 +235,43 @@
 <td class="n" data-l="Price">{% if r.kind == "cash" or r.price is none %}–{% else %}{{ "{:,.2f}".format(r.price) }} {{ r.currency }}<small>{{ r.priced|day }}</small>{% endif %}</td></tr>{% endfor %}
 </tbody></table></div>
 {% if h.missing %}<p class="notice">Not counted, because {{ "its" if h.missing|length == 1 else "their" }} value or exchange rate is missing: {{ h.missing|map(attribute="title")|join(", ") }}.</p>{% endif %}
+{% endmacro %}
+
+{% macro yearly(f, year) %}{% if f %}{{ "%.1f"|format(f.value)|replace("-", "−") }}%{% if f.year != year %}<small>{{ f.year }}</small>{% endif %}{% else %}–{% endif %}{% endmacro %}
+
+{% macro economies(rows, name="Economies") %}
+{% set year = (rows|map(attribute="growth")|select|map(attribute="year")|list + [0])|max %}
+<section><h2>{{ name }}</h2>
+<p class="quiet">{% if year %}Figures of {{ year }} unless another year is shown. {% endif %}The largest economy comes first.</p>
+<div class="scroll after"><table class="results"><thead><tr><th scope="col">Country</th><th scope="col" class="n">Growth</th><th scope="col" class="n">Inflation</th><th scope="col" class="n">Unemployed</th><th scope="col" class="n">Currency</th></tr></thead><tbody>
+{% for c in rows %}<tr><th scope="row">{{ c.name }}</th><td class="n">{{ yearly(c.growth, year) }}</td><td class="n">{{ yearly(c.inflation, year) }}</td><td class="n">{{ yearly(c.unemployment, year) }}</td><td class="n">{% if c.currency == "CAD" %}–{% elif c.move is none %}–{% else %}{{ ui.move(c.move) }}{% endif %}</td></tr>{% endfor %}
+</tbody></table></div>
+<p class="quiet after">Currency is its change against the Canadian dollar in a year, from the Bank of Canada's rates. The rest comes from the World Bank, which publishes once a year.</p></section>
+{% endmacro %}
+
+{# Coins or funds with a small line of their past weeks. #}
+{% macro coin_rows(items) %}
+<ul class="list">{% for c in items %}<li class="watch"><a class="row" href="/crypto/{{ c.code }}"><span class="grow"><b>{{ c.name }}</b><small>{{ c.code }}</small></span>
+<svg viewBox="0 0 100 28" preserveAspectRatio="none" aria-hidden="true"><path d="{{ c["values"]|spark }}"/></svg>
+<span class="end num">{{ c.price|coin_price }}<small>{{ move(c.day) }} 1 day</small></span><span class="end num month">{{ move(c.month) }}<small>1 month</small></span></a></li>{% endfor %}</ul>
+{% endmacro %}
+
+{% macro line_rows(items) %}
+<ul class="list">{% for x in items %}<li class="watch"><a class="row" href="/company/{{ x.ticker|urlencode }}"><span class="grow"><b>{{ x.name }}</b><small>{{ x.ticker }}</small></span>
+<svg viewBox="0 0 100 28" preserveAspectRatio="none" aria-hidden="true"><path d="{{ x["values"]|spark }}"/></svg>
+<span class="end num">{{ x.price|price(x.ticker) }}<small>{{ move(x.day) }} 1 day</small></span><span class="end num month">{{ move(x.month) }}<small>1 month</small></span></a></li>{% endfor %}</ul>
+{% endmacro %}
+
+{# Bars to compare a few moves. Each row has a name, a month's move and maybe a page. #}
+{% macro month_bars(rows, link="/company/") %}
+{% set moves = rows|map(attribute="month")|list + [0] %}
+{% set zero = 100 * -(moves|min) / ([moves|max - moves|min, 0.005]|max) %}
+{% set scale = 100 / ([moves|max - moves|min, 0.005]|max) %}
+<ul class="bars">{% for i in rows %}<li><span>{% if i.ticker is defined %}<a href="{{ link }}{{ i.ticker|urlencode }}">{{ i.name }}</a>{% else %}{{ i.name }}{% endif %}</span><div class="bar" style="--zero:{{ zero|round(1) }}%"><i class="{{ "pos" if i.month >= 0 else "neg" }}" style="width:{{ (i.month|abs * scale)|round(1) }}%"></i></div>{{ move(i.month) }}</li>{% endfor %}</ul>
+{% endmacro %}
+
+{# What an account in Canada can trade of a market. #}
+{% macro from_canada(market) %}
+{% if market == "crypto" %}<p class="notice calm">From Canada, every fund and company here can be bought like any US stock, and some Bitcoin, Ether and XRP funds trade in Toronto in Canadian dollars. Interactive Brokers says that its Canadian accounts can't hold coins themselves. For those you need a platform on the <a href="https://www.securities-administrators.ca/crypto-trading-platforms-authorized-to-do-business-with-canadians" target="_blank" rel="noopener noreferrer">regulators' list</a>, such as Kraken or Coinbase.</p>
+{% else %}<p class="notice calm">Everything here is listed in the US, so you can trade it from Canada like any US stock, in US dollars. Shares that trade only in {{ "Tokyo, Hong Kong or Mumbai" if market == "asia" else "São Paulo, Mumbai or Johannesburg" }} aren't in the app.</p>{% endif %}
 {% endmacro %}

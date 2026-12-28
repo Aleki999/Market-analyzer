@@ -229,7 +229,7 @@ code{font:.9em ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;overflow-wra
 .switch{display:flex;gap:2px;padding:3px;border-radius:22px;background:var(--soft);flex:none}.switch a{display:inline-flex;align-items:center;min-height:38px;padding:0 16px;border-radius:19px;text-decoration:none;font-weight:600;font-size:15px;color:var(--quiet)}.switch a[aria-current]{background:var(--bg);color:var(--ink);box-shadow:0 1px 3px rgb(0 0 0/.16)}
 .notice.calm{background:var(--soft);color:var(--ink);font-weight:400;max-width:72ch}.row .call{flex:none;padding:6px 14px;border-radius:999px;background:var(--soft);color:var(--ink)!important}.row .call.buy{background:var(--up);color:var(--bg)!important}.row .call.sell{background:var(--down);color:var(--bg)!important}
 .check{display:flex!important;align-items:center;gap:10px;margin-top:12px;font-weight:500}.check input{width:20px;height:20px;accent-color:var(--blue)}form.after{margin-top:20px}
-@media(max-width:640px){.top{flex-wrap:wrap;gap:12px}.search{flex:1 1 160px}.switch a{padding:0 12px}}
+@media(max-width:640px){.top{flex-wrap:wrap;gap:12px}.search{flex:1 1 160px}.switch{flex:1 1 100%}.switch a{flex:1 1 auto;justify-content:center;padding:0 8px;font-size:14px}}
 .tiles.single{max-width:460px}
 
 .parts{position:sticky;top:0;z-index:4;display:flex;gap:4px;margin:24px calc(-1*var(--side)) 0;padding:10px var(--side);overflow-x:auto;scrollbar-width:none;background:var(--bg)}.parts::-webkit-scrollbar,.deck::-webkit-scrollbar{display:none}
@@ -241,3 +241,4 @@ code{font:.9em ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;overflow-wra
 .strip{max-width:none}.strip>.quiet{display:inline-block}.part .figures.grid{grid-template-columns:repeat(auto-fill,minmax(min(46%,200px),1fr));margin-top:20px}
 @media(max-width:900px){.part.split>:nth-child(2),.part>.split>section+section{margin-top:44px}}
 @media(prefers-reduced-motion:no-preference){@view-transition{navigation:auto}.parts a{transition:color .15s}}
+.country{border-top:1px solid var(--line)}.country>summary{min-height:48px;display:flex;align-items:center;gap:8px;font-weight:600;cursor:pointer}.country>summary::before{content:"›";color:var(--quiet);transition:transform .15s}.country[open]>summary::before{transform:rotate(90deg)}

@@ -12,6 +12,7 @@ from types import SimpleNamespace as Item
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
+from tradingdesk import regions
 from tradingdesk.budget import NEW_YORK
 from tradingdesk.tables import Evidence, Signal, Triage
 
@@ -38,6 +39,12 @@ def stories(session: Session, now: datetime, since: datetime) -> list[Item]:
     return [Item(id=r.id, title=r.title, url=q.web_link(r.url), outlet=q.outlet(r), at=r.published_at or r.first_seen_at, seen=r.first_seen_at,
                  tickers=r.tickers, important=r.relevance == 3, action=r.real_world_action, sentiment=r.sentiment,
                  industry=r.industry) for r in rows]
+
+
+def of_region(items: Iterable[Item], market: str) -> list[Item]:
+    """The stories about one market. Each names only its companies of that market, and one that names many is about none of them."""
+    return [Item(**vars(i) | {"tickers": [t for t in i.tickers if regions.belongs(t, market)] if len(i.tickers) <= 3 else []})
+            for i in items if regions.about(market, i.title, i.tickers)]
 
 
 def mood(items: Sequence[Item]) -> Item:
