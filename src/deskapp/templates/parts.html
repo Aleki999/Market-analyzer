@@ -272,7 +272,7 @@
 
 {# What an account in Canada can trade of a market. #}
 {% macro from_canada(market) %}
-{% if market == "crypto" %}<p class="notice calm">From Canada, every fund and company here can be bought like any US stock, and some Bitcoin, Ether and XRP funds trade in Toronto in Canadian dollars. Interactive Brokers says that its Canadian accounts can't hold coins themselves. For those you need a platform on the <a href="https://www.securities-administrators.ca/crypto-trading-platforms-authorized-to-do-business-with-canadians" target="_blank" rel="noopener noreferrer">regulators' list</a>, such as Kraken or Coinbase.</p>
+{% if market == "crypto" %}<p class="notice calm">From Canada, every fund and company here can be bought like any US stock, and some Bitcoin, Ether and XRP funds trade in Toronto in Canadian dollars. Interactive Brokers' help pages say that its Canadian accounts can't trade coins themselves, but check with them, as this can change. Coins are sold by the platforms on the <a href="https://www.securities-administrators.ca/crypto-trading-platforms-authorized-to-do-business-with-canadians" target="_blank" rel="noopener noreferrer">regulators' list</a>, such as Kraken or Coinbase.</p>
 {% else %}<p class="notice calm">Everything here is listed in the US, so you can trade it from Canada like any US stock, in US dollars. Shares that trade only in {{ "Tokyo, Hong Kong or Mumbai" if market == "asia" else "São Paulo, Mumbai or Johannesburg" }} aren't in the app.</p>{% endif %}
 {% endmacro %}
 
