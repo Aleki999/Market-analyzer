@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% import "parts.html" as ui with context %}
+{% block title %}{{ company }}, events and owners{% endblock %}
+{% set WHEN = {"before": "before the market opens", "after": "after the market closes", "during": "during trading"} %}
+{% block main %}
+<section class="hero"><p class="label">{{ ticker }}{% if fund %}, fund{% endif %}</p><h1>{{ company }}</h1>
+<div class="acts">{{ ui.watch_button(ticker, watched) }}</div>
+{{ ui.company_tabs(ticker, "/events") }}</section>
+{% if not e.collected and not fund %}<p class="empty after">{% if watched %}Results, insiders and owners arrive with the next daily collection, if the company reports to the SEC.{% else %}Add it to your watchlist to collect its results, insiders and owners.{% endif %}</p>{% endif %}
+<div class="split">
+<div>
+{% if e.collected %}
+<section><h2>Results</h2>
+{% if e.next %}<p class="reading">{% if e.next.day == today %}Expected around today{% else %}Next expected around {{ e.next.day|day }}{% endif %}{% if e.next.when %} <span class="quiet">{{ WHEN[e.next.when] }}</span>{% endif %}</p><p class="quiet">Our estimate from last year's day. The company announces the real one.</p>{% endif %}
+{% if e.results %}<div class="scroll"><table><thead><tr><th scope="col">Came out</th><th scope="col">When</th><th scope="col" class="n">Next price move</th></tr></thead><tbody>
+{% for r in e.results %}<tr><td>{{ r.day|day }}</td><td>{{ {"before": "Before trading", "after": "After trading", "during": "During trading"}[r.when] }}</td><td class="n">{% if r.move is none %}–{% else %}{{ ui.move(r.move) }}{% endif %}</td></tr>{% endfor %}</tbody></table></div>
+<p class="quiet after">A dash means that we have no prices from around that day, or that results came out during trading.</p>{% else %}<p class="empty">No results were announced in the past three years.</p>{% endif %}
+</section>
+<section><h2>Insiders</h2>
+{% set i = e.insiders %}
+{% if i.trades %}<p>In the past 6 months, {% if i.buyers %}<b>{{ i.buyers }}</b> bought for {{ i.bought|money(False) }}{% else %}nobody bought{% endif %} and {% if i.sellers %}<b>{{ i.sellers }}</b> sold for {{ i.sold|money(False) }}{% else %}nobody sold{% endif %}.</p>
+<ul class="list after">{% for t in i.trades[:12] %}<li><a class="row" href="{{ t.url }}" target="_blank" rel="noopener noreferrer"><span class="grow"><b>{{ t.name }}</b><small>{{ t.role or "Insider" }}, {{ t.day|day }}{% if t.planned %}, planned in advance{% endif %}</small></span><span class="end num">{{ "Bought" if t.buys else "Sold" }}{% if t.value %} {{ t.value|money(False) }}{% endif %}<small>{{ "{:,.0f}".format(t.shares) }} shares</small></span></a></li>{% endfor %}</ul>
+{% else %}<p class="empty">No insider bought or sold on the open market in the past year.</p>{% endif %}
+<p class="quiet after">Directors, top managers and owners of more than 10% have to report their trades within two days. Shares they got as pay or gave up for tax are left out. People sell for many reasons, so purchases usually say more.</p>
+</section>
+{% endif %}
+</div>
+<div class="rail">
+<section><h2>Dividends</h2>
+{% set d = e.dividends %}
+{% if d %}
+<p class="reading">{{ d.paid|money }} <span class="quiet">per share in the past year{% if d.of_price %}, {{ "%.1f%%"|format(100 * d.of_price) }} of the price{% endif %}</span></p>
+{% for c in d.coming %}<p class="after">Next: <b>{{ c.amount|money }}</b> for those who own it before {{ c.ex_day|day }}{% if c.pay_day %}, paid on {{ c.pay_day|day }}{% endif %}.</p>{% endfor %}
+{% if d.past %}<table class="after"><thead><tr><th scope="col">Own it before</th><th scope="col">Paid</th><th scope="col" class="n">Per share</th></tr></thead><tbody>{% for p in d.past %}<tr><td>{{ p.ex_day|day }}</td><td>{{ p.pay_day|day if p.pay_day else "–" }}</td><td class="n">{{ p.amount|money if p.currency == "USD" else "%.2f %s"|format(p.amount, p.currency) }}</td></tr>{% endfor %}</tbody></table>{% endif %}
+{% else %}<p class="empty">No dividend in the past year, or none collected yet.</p>{% endif %}
+</section>
+{% if e.collected %}<section><h2>Large owners</h2>
+{% if e.owners %}<ul class="list">{% for o in e.owners %}<li><a class="row" href="{{ o.url }}" target="_blank" rel="noopener noreferrer"><span class="grow"><b>{{ o.name }}</b><small>{{ "Wants a say in the company, " if o.active }}{{ o.day|day }}</small></span><span class="end num">{{ "%.1f%%"|format(o.percent) }}{% if o.shares %}<small>{{ o.shares|compact }} shares</small>{% endif %}</span></a></li>{% endfor %}</ul>
+{% else %}<p class="empty">No report of an owner of more than 5% since December 2024.</p>{% endif %}
+<p class="quiet after">Owners of more than 5% of a class of shares have to report it. Reports from before December 2024 are missing here, so some large owners may be too.</p></section>{% endif %}
+</div>
+</div>
+{% endblock %}

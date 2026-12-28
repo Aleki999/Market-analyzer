@@ -26,13 +26,13 @@ from tradingdesk.paper import day_loss, open_halts, positions
 from tradingdesk.risk import Account, Decision, Idea, decide_buy
 from tradingdesk.signals import MARKET, crowding, share_counts
 from tradingdesk.tables import (
-    AccountDay, AgentRun, Asset, Bar, BrokerReading, ChainLink, CompanyRelation, DailyRun, DailyStep, Evidence, Fill, Observation,
+    AccountDay, AgentRun, Asset, Bar, BrokerReading, ChainLink, CompanyEvent, CompanyRelation, DailyRun, DailyStep, Dividend, Evidence, Fill, Observation,
     Order, PriceAlert, Proposal, Question, RiskDecision, Strategy, StrategyPractice, StrategyRun, Theme, ThemeUpdate, Thesis, Triage, Verdict, Watched,
 )
 from tradingdesk.trading import account_now, market_now
 from tradingdesk.watching import reached, restated, watched
 
-from . import fear, financials
+from . import events, fear, financials
 from .result_chart import result_chart
 from .stockchart import Day
 
@@ -335,7 +335,7 @@ def overview(session: Session, now: datetime) -> Item | None:
 
 
 def calendar(session: Session, settings: Settings, now: datetime) -> list[Item]:
-    return [Item(day=date.fromisoformat(e["day"]), name=e["event"]) for e in coming_up(session, settings, now)]
+    return [Item(day=date.fromisoformat(e["day"]), name=e["event"], href=None) for e in coming_up(session, settings, now)]
 
 
 def figures(session: Session, settings: Settings, now: datetime) -> list[Item]:
@@ -633,6 +633,51 @@ def accounts(session: Session, ticker: str, now: datetime, *, yearly: bool) -> I
                 price_day=prices[-1][0] if prices else None, ratios=financials.ratios(facts, value, now.date()),
                 bars=[(name, by_name[name]) for name in ("Sales", "Net profit", "Free cash") if name in by_name],
                 watched=ticker in watched(session))
+
+
+def _filings(session: Session, ticker: str, kind: str, now: datetime) -> list[Item]:
+    return [Item(filed_at=r.filed_at, data=r.data, url=f"https://www.sec.gov/Archives/edgar/data/{r.cik}/{r.accession}-index.html")
+            for r in session.scalars(select(CompanyEvent).where(CompanyEvent.ticker == ticker, CompanyEvent.kind == kind, CompanyEvent.first_seen_at <= now)
+                                     .order_by(CompanyEvent.filed_at.desc(), CompanyEvent.id.desc()))]
+
+
+def _dividends(session: Session, tickers: Iterable[str], now: datetime) -> dict[str, list[Item]]:
+    """Newest first, per ticker, in today's shares."""
+    tickers, found = set(tickers), defaultdict(list)
+    splits = _splits(session, tickers, now)
+    for d in session.scalars(select(Dividend).where(Dividend.ticker.in_(tickers), Dividend.first_seen_at <= now).order_by(Dividend.ex_day.desc())):
+        ratio = math.prod(r for day, r in splits.get(d.ticker, ()) if day > d.ex_day)
+        found[d.ticker].append(Item(ex_day=d.ex_day, pay_day=d.pay_day, amount=float(d.amount) / ratio, currency=d.currency, a_year=d.a_year))
+    return found
+
+
+def company_events(session: Session, ticker: str, now: datetime) -> Item:
+    today = now.astimezone(NEW_YORK).date()
+    past = events.reports([f.filed_at for f in _filings(session, ticker, "results", now)])
+    closes = history(session, [ticker], today - timedelta(days=800), now).get(ticker, [])
+    for p in past:
+        p.move = events.reaction(p, closes)
+    return Item(results=past[:8], next=events.next_report(past, today), dividends=events.dividends(
+        _dividends(session, [ticker], now).get(ticker, []), closes[-1][1] if closes else None, today),
+        insiders=events.insiders(_filings(session, ticker, "insider", now), now), owners=events.owners(_filings(session, ticker, "owner", now)),
+        collected=session.scalar(select(CompanyEvent.id).where(CompanyEvent.ticker == ticker).limit(1)) is not None)
+
+
+def coming_events(session: Session, tickers: Iterable[str], now: datetime, days: int = 14) -> list[Item]:
+    """Expected results and ex-dividend days of the owner's companies, soonest first."""
+    today, found, tickers = now.astimezone(NEW_YORK).date(), [], set(tickers)
+    until, named, filed = today + timedelta(days=days), names(session, tickers), defaultdict(list)
+    for ticker, at in session.execute(select(CompanyEvent.ticker, CompanyEvent.filed_at).where(
+            CompanyEvent.ticker.in_(tickers), CompanyEvent.kind == "results", CompanyEvent.first_seen_at <= now)):
+        filed[ticker].append(at)
+    for ticker, times in filed.items():
+        due = events.next_report(events.reports(times), today)
+        if due and due.day <= until:
+            found.append(Item(day=due.day, name=f"{named[ticker]} results, our estimate", href=f"/company/{ticker}/events"))
+    for ticker, rows in _dividends(session, tickers, now).items():
+        found += [Item(day=d.ex_day, name=f"{named[ticker]} starts trading without its next dividend", href=f"/company/{ticker}/events")
+                  for d in rows if today < d.ex_day <= until]
+    return sorted(found, key=lambda e: e.day)
 
 
 def alerts(session: Session, now: datetime, tickers: Iterable[str] | None = None) -> list[Item]:

@@ -69,3 +69,4 @@ Models: claude-haiku-5-5 for triage, claude-opus-5-6 for all other agents. Check
 - The owner's strategy code runs only through `run_apart` in `lab.py`, in a process without the app's keys or database address. Never import or run it in the app or the pipeline. The sample data is the exception, since it holds only our own examples.
 - A strategy on practice money is worked out again from prices each time and never touches `orders`, `fills` or the practice account.
 - `sec_market` rows are dated by when we saw them, because the SEC's frames don't say when a figure was filed. Never use them in a replay of the time before.
+- `company_events` and `dividends` are for the app only (`events.py`). The next results day is our estimate from last year's, and must always be called that. Keep both away from the agents and signals.

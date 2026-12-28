@@ -128,6 +128,44 @@ class Asset(Base):
     first_seen_at: Mapped[datetime]
 
 
+class CompanyEvent(Base):
+    """What a filing at the SEC says about results or owners of a company. `data` depends on the kind.
+
+    results: nothing, since the filing's time says it all. insider: name, role, plan and trades. owner: name,
+    percent and shares. other: a filing of these forms about another company, kept so that it isn't read again.
+    """
+
+    __tablename__ = "company_events"
+    __table_args__ = (
+        CheckConstraint(one_of("kind", "results", "insider", "owner", "other"), name="kind"),
+        UniqueConstraint("ticker", "accession", "kind"), Index(None, "ticker", "kind", "filed_at"))
+
+    ticker: Mapped[str]
+    cik: Mapped[int]  # the company's number at the SEC, for the link
+    accession: Mapped[str]
+    kind: Mapped[str]
+    form: Mapped[str]
+    filed_at: Mapped[datetime]
+    first_seen_at: Mapped[datetime]
+    backfilled: Mapped[bool] = mapped_column(server_default=false())
+    data: Mapped[dict] = mapped_column(JSONB)
+
+
+class Dividend(Base):
+    """A cash dividend per share as announced, before any later split. Buy before the ex-day to receive it."""
+
+    __tablename__ = "dividends"
+    __table_args__ = (UniqueConstraint("ticker", "ex_day", "amount", "currency"),)
+
+    ticker: Mapped[str]
+    ex_day: Mapped[date]
+    pay_day: Mapped[date | None]
+    amount: Mapped[Decimal] = mapped_column(Numeric)
+    currency: Mapped[str]
+    a_year: Mapped[int | None]  # how many a year the company pays, 0 for a one-off
+    first_seen_at: Mapped[datetime]
+
+
 class CalendarEvent(Base):
     """A scheduled event, such as a data release. A date that moves is withdrawn and a new row added."""
 

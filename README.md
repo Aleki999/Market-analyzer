@@ -59,6 +59,7 @@ The app shows the daily overview, themes and their company chains, forecasts wit
 - **Charts:** candles, averages, Bollinger bands, RSI and MACD on every company page. The 200-day average needs 200 trading days of prices, and the first run fetches about 70. Load more once with `uv run desk collect massive_prices --since 2025-12-01T00:00-05:00`, which takes about an hour on the free plan.
 - **Accounts:** sales, profit, cash and debt by quarter or year, and what the price is worth against them.
 - **Possible prices:** a tab on each company page that simulates 2,000 futures from the stock's own past moves. It shows the range for up to a year, and how likely it is to reach a price you type.
+- **Events and owners:** a tab on each company page with past results and how the price moved, an estimate of the next results day, dividends, what insiders bought and sold, and owners of more than 5%. Home lists the coming days of your companies.
 - **Find stocks:** filter all US stocks by value, price, trading, growth and profit. It needs `sec_market`.
 
 **Strategies** is where you write and test your own trading rules, in Python:
@@ -75,8 +76,9 @@ Tests need stored prices. The first run fetches about 70 trading days, so load a
 
 | Collector | What it saves | What you need in `.env` |
 |---|---|---|
-| `massive_news`, `massive_prices`, `massive_splits`, `massive_tickers`, `massive_shares`, `massive_short_interest` | News, daily prices of all US stocks, splits, the list of tickers, short interest | `MASSIVE_API_KEY` ([free](https://massive.com/stocks), end-of-day, personal use) |
+| `massive_news`, `massive_prices`, `massive_splits`, `massive_dividends`, `massive_tickers`, `massive_shares`, `massive_short_interest` | News, daily prices of all US stocks, splits, dividends, the list of tickers, short interest | `MASSIVE_API_KEY` ([free](https://massive.com/stocks), end-of-day, personal use) |
 | `sec_market` | Sales, profit, equity and share counts of every company that reports to the SEC, for the stock search | `SEC_USER_AGENT` |
+| `sec_events` | Results days, insiders' trades and large owners of the companies you follow or research | `SEC_USER_AGENT` |
 | `sec_filings`, `sec_annual`, `sec_facts` | New 8-K, 10-Q and other filings, then the latest annual report and the accounts of companies we follow | `SEC_USER_AGENT` (a name and contact address, which the SEC asks for) |
 | `fred` | Economic figures with every revision | `FRED_API_KEY` (free) |
 | `fred_calendar` | When those figures are next published | `FRED_API_KEY` |

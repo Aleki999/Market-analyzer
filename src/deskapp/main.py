@@ -58,6 +58,7 @@ SOURCES = {
     "massive_news": "Company news", "massive_prices": "Daily prices", "massive_splits": "Stock splits",
     "massive_tickers": "List of stocks", "massive_shares": "Share counts", "massive_short_interest": "Short interest",
     "sec_filings": "Company filings", "sec_annual": "Annual reports", "sec_facts": "Company accounts",
+    "sec_events": "Results, insiders and large owners", "massive_dividends": "Dividends",
     "fred": "Economic figures", "fred_calendar": "Economic calendar", "fomc_calendar": "Fed meeting dates",
     "government": "Government releases", "gdelt": "World news counts", "bluesky": "Bluesky posts", "x": "X posts",
     "world_news": "World headlines", "sec_market": "Accounts of all companies", "official_feeds": "Official announcements", "hacker_news": "Technology stories"}
@@ -201,13 +202,13 @@ class Desk:
         for i in industries:
             i.week = q.change(funds.get(i.fund), 5)
         up, down = q.movers(s, now, count=100)
-        stocks = brief.to_watch(s, recent, now, forecasts=forecasts, watching=watching, movers=[*up, *down],
-                                held={p.ticker for p in account.positions} if account else set())
+        held = {p.ticker for p in account.positions} if account else set()
+        stocks = brief.to_watch(s, recent, now, forecasts=forecasts, watching=watching, movers=[*up, *down], held=held)
         return self.page("home.html", request, account=account, halts=q.halts(s), today=now.astimezone(NEW_YORK).date(),
                          opens_with=self.settings.account.paper_equity_usd, overview=q.overview(s, now), mood=brief.mood(recent),
                          news=brief.top_news(recent, picked or None), picked=picked, stocks=stocks, industries=industries,
                          topics=brief.rising_topics(s, now), fear=q.market_fear(s, now), indexes=q.funds(s, q.INDEXES, now), day_shown=q.latest_day(s, now),
-                         themes=q.themes(s, now), calendar=q.calendar(s, self.settings, now),
+                         themes=q.themes(s, now), calendar=sorted([*q.calendar(s, self.settings, now), *q.coming_events(s, {w.ticker for w in watching} | held, now)], key=lambda e: e.day),
                          figures=q.figures(s, self.settings, now), forecasts=forecasts[:4],
                          daily=q.daily(s, now, starting=self.runner.working()), watching=watching, trades_on=self.settings.daily.trade)
 
@@ -258,6 +259,12 @@ class Desk:
         yearly = request.query_params.get("by") == "year"
         return self.page("financials.html", request, yearly=yearly,
                          c=found(q.accounts(s, request.path_params["ticker"].upper(), now, yearly=yearly)))
+
+    def events(self, request: Request, s: Session, now: datetime) -> Response:
+        ticker = request.path_params["ticker"].upper()
+        asset = found(s.query(Asset).filter(Asset.symbol == ticker).first())
+        return self.page("events.html", request, ticker=ticker, company=q.names(s, [ticker])[ticker], fund=asset.kind == "ETF",
+                         watched=ticker in q.watched(s), e=q.company_events(s, ticker, now), today=now.astimezone(NEW_YORK).date())
 
     def outlook(self, request: Request, s: Session, now: datetime) -> Response:
         ticker, asked = request.path_params["ticker"].upper(), request.query_params
@@ -628,7 +635,7 @@ class Desk:
                 screen("/forecasts", self.forecasts), screen("/forecasts/{id:int}", self.forecast),
                 screen("/portfolio", self.portfolio), screen("/markets", self.markets),
                 screen("/company/{ticker}", self.company), screen("/company/{ticker}/financials", self.financials),
-                screen("/company/{ticker}/outlook", self.outlook),
+                screen("/company/{ticker}/events", self.events), screen("/company/{ticker}/outlook", self.outlook),
                 screen("/watchlist", self.watchlist), button("/watchlist", self.watch), button("/alerts", self.add_alert),
                 button("/alerts/remove", self.remove_alert), screen("/screener", self.screener),
                 screen("/news", self.news), screen("/research", self.research),

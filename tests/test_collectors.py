@@ -19,7 +19,7 @@ from tradingdesk.collectors.base import AlreadyRunning, run_collector
 from tradingdesk.config import Env
 from tradingdesk.evidence import find_near_duplicate, fingerprint, withdraw_posts
 from tradingdesk.http import Http, SourceError
-from tradingdesk.tables import Asset, Bar, CalendarEvent, CollectorRun, Evidence, Observation
+from tradingdesk.tables import Asset, Bar, CalendarEvent, CollectorRun, CompanyEvent, Dividend, Evidence, Observation, Watched
 
 NOW = datetime.now(UTC).replace(microsecond=0)
 
@@ -719,3 +719,58 @@ def test_one_failed_try_is_no_alert(sessions, settings, env, web):
     assert run_collector(sessions, settings, env, "hacker_news", make_http=web).status == "failed"
     row, = [h for h in health.check_health(sessions, settings, env) if h.name == "hacker_news"]
     assert row.state == "problem" and not row.overdue
+
+
+FORM_4 = """<?xml version="1.0"?><ownershipDocument><issuer><issuerCik>0000000{cik}</issuerCik></issuer>
+<reportingOwner><reportingOwnerId><rptOwnerName>DOE JANE</rptOwnerName></reportingOwnerId><reportingOwnerRelationship>
+<isDirector>1</isDirector><officerTitle>CEO</officerTitle></reportingOwnerRelationship></reportingOwner><aff10b5One>0</aff10b5One>
+<nonDerivativeTable><nonDerivativeTransaction><transactionDate><value>2026-12-01</value></transactionDate>
+<transactionCoding><transactionCode>P</transactionCode></transactionCoding><transactionAmounts>
+<transactionShares><value>1,000</value></transactionShares><transactionPricePerShare><value>12.5</value></transactionPricePerShare>
+<transactionAcquiredDisposedCode><value>A</value></transactionAcquiredDisposedCode></transactionAmounts>
+<postTransactionAmounts><sharesOwnedFollowingTransaction><value>5000</value></sharesOwnedFollowingTransaction></postTransactionAmounts>
+</nonDerivativeTransaction></nonDerivativeTable></ownershipDocument>"""
+FORM_13G = """<edgarSubmission xmlns="http://www.sec.gov/edgar/schedule13g"><issuerCik>0000000320</issuerCik>
+<eventDateRequiresFilingThisStatement>12/31/2025</eventDateRequiresFilingThisStatement>
+<coverPageHeaderReportingPersonDetails><reportingPersonName>Fund Parent</reportingPersonName>
+<reportingPersonBeneficiallyOwnedAggregateNumberOfShares>700</reportingPersonBeneficiallyOwnedAggregateNumberOfShares><classPercent>7.1</classPercent></coverPageHeaderReportingPersonDetails>
+<coverPageHeaderReportingPersonDetails><reportingPersonName>Fund Child</reportingPersonName>
+<reportingPersonBeneficiallyOwnedAggregateNumberOfShares>300</reportingPersonBeneficiallyOwnedAggregateNumberOfShares><classPercent>3</classPercent></coverPageHeaderReportingPersonDetails></edgarSubmission>"""
+
+
+def test_sec_events(sessions, settings, env, web):
+    with sessions.begin() as s:
+        s.add(Watched(ticker="ACME", added_at=NOW))
+    web.add("company_tickers", {"0": {"cik_str": 320, "ticker": "ACME", "title": "Acme"}})
+    filings = [("1", "8-K", "2.02,9.01", ago(days=3)), ("2", "8-K", "5.02", ago(days=4)), ("3", "4", "", ago(days=5)), ("4", "4", "", ago(days=6)),
+               ("5", "SCHEDULE 13G", "", ago(days=7)), ("6", "4", "", ago(days=8)), ("7", "8-K", "2.02", ago(days=4 * 366))]
+    web.add("submissions/", {"filings": {"recent": {
+        "accessionNumber": [f[0] for f in filings], "form": [f[1] for f in filings], "items": [f[2] for f in filings],
+        "acceptanceDateTime": [f[3] for f in filings], "primaryDocument": ["xsl/doc.xml"] * len(filings)}}})
+    web.add("/320/3/doc.xml", FORM_4.replace("{cik}", "320"))
+    web.add("/320/4/doc.xml", FORM_4.replace("{cik}", "999"))  # this company's own holding in another one
+    web.add("/320/5/doc.xml", FORM_13G)
+    web.add("/320/6/doc.xml", "<html>broken")
+    run = collect(sessions, settings, env, web, "sec_events")
+    assert run.status == "succeeded" and "1 filings could not be read, such as 6" in run.error
+    with sessions() as s:
+        rows = {e.accession: e for e in s.scalars(select(CompanyEvent))}
+    assert {a: e.kind for a, e in rows.items()} == {"1": "results", "3": "insider", "4": "other", "5": "owner"}
+    assert rows["3"].data == {"name": "DOE JANE", "role": "CEO", "plan": False, "trades": [
+        {"day": "2026-12-01", "code": "P", "got": True, "shares": 1000, "price": 12.5, "left": 5000}]}
+    assert rows["5"].data == {"name": "Fund Parent", "percent": 7.1, "shares": 700, "day": "2025-12-31", "active": False}
+
+    before = len(web.requests)
+    collect(sessions, settings, env, web, "sec_events")
+    assert sum("doc.xml" in str(r.url) for r in web.requests[before:]) == 1  # only the broken one is tried again
+
+
+def test_massive_dividends(sessions, settings, env, web):
+    web.add("/stocks/v1/dividends", {"results": [
+        {"ticker": "ACME", "ex_dividend_date": "2027-01-04", "pay_date": "2027-02-01", "cash_amount": 0.255, "currency": "USD", "frequency": 4},
+        {"ticker": "NONE", "ex_dividend_date": "2027-01-04", "cash_amount": 0}]})
+    for _ in range(2):
+        assert collect(sessions, settings, env, web, "massive_dividends").status == "succeeded"
+    with sessions() as s:
+        paid = s.scalars(select(Dividend)).one()
+    assert (paid.ticker, paid.ex_day, paid.amount, paid.a_year) == ("ACME", date(2027, 1, 4), Decimal("0.255"), 4)

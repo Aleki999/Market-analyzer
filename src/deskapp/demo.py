@@ -25,7 +25,7 @@ from tradingdesk.paper import settle
 from tradingdesk.risk import price_tick
 from tradingdesk.tables import (
     AgentRun, Asset, Bar, CalendarEvent, Candidate, ChainLink, CollectorRun, CompanyRelation, DailyRun,
-    DailyStep, Observation, Order, OwnerGoals, PriceAlert, Proposal, Question, RiskDecision, Signal, Strategy, StrategyPractice, StrategyRun, Theme, ThemeChain, ThemeUpdate, Thesis, Triage,
+    CompanyEvent, DailyStep, Dividend, Observation, Order, OwnerGoals, PriceAlert, Proposal, Question, RiskDecision, Signal, Strategy, StrategyPractice, StrategyRun, Theme, ThemeChain, ThemeUpdate, Thesis, Triage,
     Verdict, Watched,
 )
 
@@ -261,6 +261,7 @@ def fill(sessions: sessionmaker[Session], settings: Settings, now: datetime) -> 
         _market(s, now)
         _accounts(s, now)
         _watchlist(s, days, now)
+        _events(s, days, now)
         overview = [{"area": area, "claims": [_claim(evidence, i, said) for i, said in facts]} for area, facts in OVERVIEW]
         run = _run(s, "macro_themes", now - timedelta(hours=2, minutes=5), minutes=3, output={
             "overview": overview, "upcoming": [], "themes": [], "ended": []})
@@ -413,6 +414,36 @@ def _accounts(s: Session, now: datetime) -> None:
 def _reported(s: Session, ticker: str, name: str, start: date, end: date, value: float) -> None:
     s.add(Observation(source="demo", series=f"{name}:USD", entity=ticker, period_start=start, period_end=end, value=value,
                       first_seen_at=datetime.combine(end + timedelta(days=40), datetime.min.time(), UTC)))
+
+
+def _events(s: Session, days: list[date], now: datetime) -> None:
+    """Results every 13 weeks, a few trades by insiders, large owners and dividends."""
+    rng, today = random.Random(3), days[-1]
+
+    def event(ticker, kind, form, at, **data):
+        n = s.query(CompanyEvent).count() + 1
+        s.add(CompanyEvent(ticker=ticker, cik=1, accession=f"0000000000-26-{n:06}", kind=kind, form=form, filed_at=at, first_seen_at=at, data=data))
+        s.flush()
+
+    for i, ticker in enumerate(ACCOUNTS):
+        ahead = 5 + 9 * i % 80  # days until the next results
+        for back in range(1, 9):
+            event(ticker, "results", "8-K", new_york(today + timedelta(days=ahead - 91 * back), 16 if i % 2 else 7, 15))
+        price = s.query(Bar.close).filter(Bar.symbol == ticker, Bar.start == new_york(days[-1])).scalar()
+        for name, role, back, buys, shares in (("Marlow Ines T", "Chief Executive Officer", 20 + 5 * i, i % 3 != 1, 4000), ("OKAFOR DEAN JR", "Director", 47 + 3 * i, i % 4 == 0, 1500),
+                                               ("Lindqvist Sara", "Chief Financial Officer", 130 + i, False, 9000)):
+            day = today - timedelta(days=back)
+            event(ticker, "insider", "4", new_york(day + timedelta(days=1), 18), name=name, role=role, plan=not buys and i % 2 == 0, trades=[
+                {"day": day.isoformat(), "code": "P" if buys else "S", "got": buys, "shares": shares, "price": round(price * rng.uniform(.8, 1), 2), "left": 60000}])
+        for name, percent, active in (("Harrowgate Index Funds", 9.4 - i % 3, False), ("Quillon Partners", 5.3 + i % 2, i % 5 == 0)):
+            day = today - timedelta(days=60 + i)
+            event(ticker, "owner", "SCHEDULE 13D" if active else "SCHEDULE 13G", new_york(day, 17), name=name, percent=round(percent, 1),
+                  shares=round(COMPANIES[ticker][4] * 1e4 * percent), day=day.isoformat(), active=active)
+    for ticker, amount in (("SPY", 1.8), ("XLU", .62), ("MDWL", 1.15), ("ALDS", .22), ("SNKR", .41), ("HVLC", .18)):
+        for quarter in range(-1, 5):
+            ex = today + timedelta(days=9 - 91 * (quarter + 1))
+            s.add(Dividend(ticker=ticker, ex_day=ex, pay_day=ex + timedelta(days=20), amount=round(amount * (1 - .02 * max(quarter, 0)), 4),
+                           currency="USD", a_year=4, first_seen_at=now - timedelta(days=9)))
 
 
 def _watchlist(s: Session, days: list[date], now: datetime) -> None:

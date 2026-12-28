@@ -77,14 +77,14 @@ class Context:
     warning: str | None = None  # something is incomplete, though the run itself worked
     _recent: dict[int, str] | None = field(default=None, repr=False)
 
-    def _seen(self, public_at: datetime) -> dict:
+    def seen(self, public_at: datetime) -> dict:
         if self.rebuilding and public_at < self.now:
             return {"first_seen_at": public_at, "backfilled": True}
         return {"first_seen_at": datetime.now(UTC), "backfilled": False}
 
     def save_evidence(self, *, public_at: datetime, source: str | None = None, **fields) -> None:
         self.received += 1
-        fields = {"source": source or self.name, **self._seen(public_at), **fields}
+        fields = {"source": source or self.name, **self.seen(public_at), **fields}
         for key in ("title", "text"):
             fields[key] = fields[key].replace("\x00", "")  # Postgres cannot store it
         with self.sessions.begin() as session:
@@ -117,7 +117,7 @@ class Context:
         """Each row holds the Observation columns plus public_at, when the figure came out."""
         self._insert(Observation, ({"source": self.name, "entity": "", "version": "",
                                     **{k: v for k, v in r.items() if k != "public_at"},
-                                    **self._seen(r["public_at"])} for r in rows))
+                                    **self.seen(r["public_at"])} for r in rows))
 
     def save_calendar(self, events: Iterable[tuple[date, str]]) -> None:
         """Replace this source's future events. A date that disappeared is marked, not deleted."""
@@ -136,7 +136,11 @@ class Context:
 
     def save_bars(self, rows: Iterable[dict]) -> None:
         self._insert(Bar, ({**{k: v for k, v in r.items() if k != "public_at"},
-                            **self._seen(r["public_at"])} for r in rows))
+                            **self.seen(r["public_at"])} for r in rows))
+
+    def save_rows(self, table, rows: Iterable[dict]) -> None:
+        """For tables of their own. The rows hold every column, and a repeat is left out."""
+        self._insert(table, rows)
 
     def _insert(self, table, rows: Iterable[dict]) -> None:
         rows = list(rows)

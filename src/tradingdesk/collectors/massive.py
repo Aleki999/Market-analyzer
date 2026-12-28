@@ -15,7 +15,7 @@ from sqlalchemy.dialects.postgresql import insert
 from ..budget import NEW_YORK
 from ..companies import chain_tickers
 from ..http import Http, SourceError
-from ..tables import Asset, Bar, Observation
+from ..tables import Asset, Bar, Dividend, Observation
 from ..watching import watched
 from .base import Context, collector, new_york
 
@@ -98,6 +98,20 @@ def splits(ctx: Context) -> None:
                  period_end=s["execution_date"], public_at=new_york(date.fromisoformat(s["execution_date"])),
                  value=Decimal(str(s["split_to"])) / Decimal(str(s["split_from"])))
             for s in page)
+
+
+@collector("massive_dividends", "massive_api_key")
+def dividends(ctx: Context) -> None:
+    """Cash dividends of every stock and fund. Announced ones can lie in the future.
+
+    Docs: https://massive.com/docs/rest/stocks/corporate-actions/dividends
+    """
+    start = (ctx.since - timedelta(days=7)).astimezone(NEW_YORK).date().isoformat()
+    for page in _results(ctx, "/stocks/v1/dividends", {"ex_dividend_date.gte": start, "limit": 5000}):
+        rows = [dict(ticker=d["ticker"], ex_day=d["ex_dividend_date"], pay_day=d.get("pay_date"),
+                     amount=Decimal(str(d["cash_amount"])), currency=(d.get("currency") or "USD").upper(),
+                     a_year=d.get("frequency"), first_seen_at=ctx.now) for d in page if d.get("cash_amount")]
+        ctx.save_rows(Dividend, rows)
 
 
 @collector("massive_tickers", "massive_api_key")
