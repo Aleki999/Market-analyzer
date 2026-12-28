@@ -47,8 +47,11 @@ On Linux, `desk schedule on` prints the two lines to add with `crontab -e`.
 |---|---|---|
 | `massive_news`, `massive_prices`, `massive_splits`, `massive_tickers`, `massive_shares`, `massive_short_interest` | News, daily prices of all US stocks, splits, the list of tickers, short interest | `MASSIVE_API_KEY` ([free](https://massive.com/stocks), end-of-day, personal use) |
 | `sec_filings`, `sec_annual`, `sec_facts` | New 8-K, 10-Q and other filings, then the latest annual report and the accounts of companies we follow | `SEC_USER_AGENT` (a name and contact address, which the SEC asks for) |
-| `fred` | Economic figures with every revision | `FRED_API_KEY` (free) |
-| `fred_calendar` | When those figures are next published | `FRED_API_KEY` |
+| `fed` | Interest rates, Treasury yields, the dollar index and a corporate bond spread, from the Federal Reserve Board | nothing |
+| `bls` | Consumer prices, payrolls and unemployment, from the Bureau of Labor Statistics | nothing |
+| `bea` | PCE prices, from the Bureau of Economic Analysis | `BEA_API_KEY` (free) |
+| `bls_calendar`, `bea_calendar` | When those figures are next published | nothing |
+| `massive_history` | Two years of daily closes of a few funds, for measures of market fear | `MASSIVE_API_KEY` |
 | `fomc_calendar` | Dates of Federal Reserve rate decisions | nothing |
 | `government` | Fed and SEC press releases, Federal Register | `SEC_USER_AGENT` |
 | `gdelt` | Daily count of news articles per topic | nothing |
@@ -69,6 +72,12 @@ uv run desk collect sec_filings --since 2026-12-01T00:00-05:00   # load history
 ```
 
 Alerts go to Telegram if its two settings are filled in, and otherwise appear as Mac notifications. There is one when a source has delivered nothing for twice its usual pace, and one when it is back.
+
+**Economic figures come from the agencies themselves**, because [FRED's terms](https://fred.stlouisfed.org/legal/) forbid storing its data. The agencies publish only their latest figures, so a revision is recorded when the collector sees it. Figures that get revised count as known from the day they were first collected, so a replay of an earlier day doesn't show them. Daily high-yield bond spreads and the VIX are left out, because their owners don't allow storing them for free.
+
+- Source: Board of Governors of the Federal Reserve System, U.S. Bureau of Labor Statistics and U.S. Bureau of Economic Analysis.
+- BLS.gov cannot vouch for the data or analyses derived from these data after the data have been retrieved from BLS.gov.
+- This product uses the Bureau of Economic Analysis (BEA) Data API but is not endorsed or certified by BEA.
 
 **News sources were chosen by their terms.** `official_feeds` reads the publishers under `feeds` in the settings, so add only ones that allow automated reading. `world_news` reads [GDELT's list](https://blog.gdeltproject.org/announcing-the-gdelt-article-list-rss-feed/) of articles from news sites worldwide, which any use may be made of if [the GDELT Project](https://www.gdeltproject.org/) is cited. It downloads about 120 MB a day and keeps titles and short descriptions whose title has one of the `news` words or topic keywords. The New York Times closed its developer API, and the Guardian and PR Newswire don't allow use with AI without permission.
 
@@ -116,7 +125,7 @@ Use yes or no for `real_world_action`, 0 to 3 for `relevance`, and the choices i
 uv run desk macro      # needs triage and signals from the past 24 hours
 ```
 
-It runs two agents. The first searches the web and opens pages, starting from the most relevant tagged items, the signals, the calendar and the earlier themes. Each page it reads is saved as evidence. The second has no web access. It writes the overview and up to 8 themes, and every fact must quote the saved evidence word for word. Code drops any claim whose quote is not there, and any theme left without a claim. It also prints the latest FRED figures and names the sites behind each theme, with a mark if there is only one.
+It runs two agents. The first searches the web and opens pages, starting from the most relevant tagged items, the signals, the calendar and the earlier themes. Each page it reads is saved as evidence. The second has no web access. It writes the overview and up to 8 themes, and every fact must quote the saved evidence word for word. Code drops any claim whose quote is not there, and any theme left without a claim. It also prints the latest official figures and names the sites behind each theme, with a mark if there is only one.
 
 A theme keeps its id from day to day, so its stage and wording can be followed in `theme_updates`. A theme that is not mentioned for 30 days starts afresh.
 

@@ -1,6 +1,6 @@
 Write the daily macro overview and choose the themes worth deeper research.
 
-You receive evidence, a table of signals that code measured, the calendar, official figures from FRED, the earlier themes, and usually notes from a researcher who searched the web. The notes are a guide, not a source: support each claim with evidence. If the notes say something that no evidence shows, leave it out.
+You receive evidence, a table of signals that code measured, the calendar, official economic figures, the earlier themes, and usually notes from a researcher who searched the web. The notes are a guide, not a source: support each claim with evidence. If the notes say something that no evidence shows, leave it out.
 
 Overview: return one entry for each of the six areas. List what changed since the previous overview as claims, one fact each, with its date in the statement. Leave out what is old or trivial. An area where nothing changed gets no claims. The official figures are printed next to your overview, so do not repeat them, and trust them over a page that disagrees.
 

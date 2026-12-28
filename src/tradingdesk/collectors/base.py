@@ -7,6 +7,7 @@ import secrets
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
+from decimal import Decimal
 
 from bs4 import BeautifulSoup
 from sqlalchemy import func, select, text, update
@@ -118,6 +119,22 @@ class Context:
         self._insert(Observation, ({"source": self.name, "entity": "", "version": "",
                                     **{k: v for k, v in r.items() if k != "public_at"},
                                     **self._seen(r["public_at"])} for r in rows))
+
+    def save_figures(self, rows: Iterable[dict]) -> None:
+        """Observations from a source that shows only its latest figures: keep those that are new or
+        have changed. The time of the run is the version, so a later one is a revision."""
+        rows = list(rows)
+        with self.sessions() as session:
+            known = {(series, day): value for series, day, value in session.execute(
+                select(Observation.series, Observation.period_end, Observation.value)
+                .where(Observation.source == self.name)
+                .order_by(Observation.first_seen_at, Observation.id))}
+        changed = [r for r in rows if known.get((r["series"], r["period_end"])) != Decimal(str(r["value"]))]
+        self.save_observations({"version": self.now.isoformat(), **r, "value": Decimal(str(r["value"])),
+                                # A revision was not known when the period's first figure came out.
+                                **({"public_at": self.now} if (r["series"], r["period_end"]) in known else {})}
+                               for r in changed)
+        self.received += len(rows) - len(changed)
 
     def save_calendar(self, events: Iterable[tuple[date, str]]) -> None:
         """Replace this source's future events. A date that disappeared is marked, not deleted."""

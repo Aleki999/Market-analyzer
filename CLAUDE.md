@@ -29,6 +29,7 @@ Models: claude-haiku-5-5 for triage, claude-opus-5-6 for all other agents. Check
 - A collector is a function with `@collector(name, *needed_settings)` in `src/tradingdesk/collectors/`, plus an entry under `collectors` in the settings. It saves only through its `Context`, which dates and deduplicates rows, and downloads only through `Http`, which keeps keys out of errors.
 - `desk daily` runs the commands in `STEPS` (`daily.py`), each in its own process, and keeps its progress in `daily_runs` and `daily_steps`. A command must exit with 75 at a spending or plan limit, 2 when the owner has to act, and 1 on failure, and must be safe to run again.
 - The app in `src/deskapp` reads these tables. Tell its thread before you rename a column or a command.
+- Don't use FRED. Its terms forbid storing its data. Economic figures come from the publishers in `collectors/economy.py`, and `FIGURES` there names them all. A figure that gets revised is saved with `public_at` set to now, because the publisher's old rows show later knowledge.
 - Before adding a news source, check that its terms allow automated reading and use with AI. Most newspapers and press-release wires forbid it.
 - A source whose reading limit fills up belongs in `CAPPED` in `signals.py`, since its counts can't show growth.
 - Text of social posts is erased after `social_text_days`. Claims and theses can't be edited later, so they must never copy a social post's text; cite its id and use counts instead.

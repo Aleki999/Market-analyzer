@@ -158,8 +158,8 @@ class Settings(Strict):
     x_daily_post_cap: int = Field(ge=0)
     social_text_days: int = Field(gt=0)
     benchmarks: list[str]
-    fred_series: list[str]
-    fred_vintages_from: date
+    figures_from: date
+    history_symbols: list[str]
     triage: TriageConfig
     signals: SignalConfig
     macro: MacroConfig
@@ -180,7 +180,7 @@ class Env(BaseSettings):
     anthropic_api_key: SecretStr | None = None
     massive_api_key: SecretStr | None = None
     sec_user_agent: str | None = None
-    fred_api_key: SecretStr | None = None
+    bea_api_key: SecretStr | None = None
     x_bearer_token: SecretStr | None = None
     telegram_bot_token: SecretStr | None = None
     telegram_chat_id: str | None = None
