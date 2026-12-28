@@ -222,10 +222,9 @@ class Desk:
     def home(self, request: Request, s: Session, now: datetime) -> Response:
         if market_of(request) == "ca":
             return self._home_canada(request, s, now)
-        picked = request.query_params.get("news", "")
-        picked = picked if picked in ("bullish", "bearish") else ""
+        picked = tone_of(request)
         items = brief.stories(s, now, now - 2 * brief.WEEK)
-        recent = [i for i in items if i.seen > now - brief.RECENT]
+        recent, days = brief.recent(items, now)
         account, forecasts, watching, industries = q.account(s, now), q.forecasts(s, now), q.watchlist(s, now, canadian=False), brief.industries(items, now)
         funds = q.history(s, {i.fund for i in industries}, now.date() - timedelta(days=20), now)
         for i in industries:
@@ -235,7 +234,7 @@ class Desk:
         stocks = brief.to_watch(s, recent, now, forecasts=forecasts, watching=watching, movers=[*up, *down], held=held)
         owned = [r for r in q.holdings(s, "USD", now).rows if r.listed and not canada.is_canadian(r.listed)]
         return self.page("home.html", request, account=account, owned=owned, halts=q.halts(s), today=now.astimezone(NEW_YORK).date(),
-                         opens_with=self.settings.account.paper_equity_usd, overview=q.overview(s, now), mood=brief.mood(recent),
+                         opens_with=self.settings.account.paper_equity_usd, overview=q.overview(s, now), mood=brief.mood(recent), days=days,
                          fresh=q.breaking_events(s, now, since=now - timedelta(hours=24), confirmed=True, limit=3), news=brief.top_news(recent, picked or None), picked=picked, stocks=stocks, industries=industries,
                          topics=brief.rising_topics(s, now), fear=q.market_fear(s, now), indexes=q.funds(s, q.INDEXES, now), day_shown=q.latest_day(s, now),
                          themes=q.themes(s, now), calendar=sorted([*q.calendar(s, self.settings, now), *q.coming_events(s, {w.ticker for w in watching} | held | {r.listed for r in owned}, now)], key=lambda e: e.day),
@@ -247,10 +246,21 @@ class Desk:
         stocks, watching = self.canadian_stocks(s, now), q.watchlist(s, now, canadian=True)
         up, down = q.canadian_movers(stocks, 5)
         held = [r for r in q.holdings(s, "CAD", now).rows if canada.is_canadian(r.listed or "")]
-        return self.page("home_ca.html", request, today=now.astimezone(NEW_YORK).date(), index=q.canadian_index_now(s, now), economy=q.canadian_economy(s, now),
-                         views=q.canadian_views(s, now), news=q.news(s, now, canadian=True, limit=10), up=up, down=down, day_shown=q.canadian_day(stocks),
+        picked, forecasts = tone_of(request), [f for f in q.forecasts(s, now) if canada.of_us(f.ticker)]
+        items = brief.in_toronto(brief.stories(s, now, now - 2 * brief.WEEK, q.in_country(True)))
+        recent, days = brief.recent(items, now, week_if_few=True)
+        industries, moved = brief.industries(items, now), {i.key: i.week for i in q.canadian_industries(stocks)}
+        for i in industries:
+            i.week = moved.get(i.key)
+        watch = brief.to_watch(s, recent, now, forecasts=forecasts, watching=watching, movers=[m for some in q.canadian_movers(stocks, 100) for m in some],
+                               held={r.listed for r in held}, symbol=lambda t: canada.in_market(t, "ca"))
+        fresh = [e for e in q.breaking_events(s, now, since=now - timedelta(hours=24), confirmed=True) if canada.of_us(e.ticker)]
+        news = brief.top_news(recent, picked or None)
+        return self.page("home_ca.html", request, mood=brief.mood(recent), days=days, picked=picked, marked=bool(news) or bool(picked), stocks=watch,
+                         industries=industries, topics=brief.topics(items, now), fear=q.canadian_fear(s, now), fresh=fresh[:3], daily=q.daily(s, now, starting=self.runner.working()), today=now.astimezone(NEW_YORK).date(), index=q.canadian_index_now(s, now), economy=q.canadian_economy(s, now),
+                         views=q.canadian_views(s, now), news=news or ([] if picked else q.news(s, now, canadian=True, limit=10)), up=up, down=down, day_shown=q.canadian_day(stocks),
                          estimated=any(x.estimated for x in stocks), held=held, watching=watching, links=q.canadian_links(s, now),
-                         forecasts=[f for f in q.forecasts(s, now) if canada.of_us(f.ticker)][:6],
+                         forecasts=forecasts[:6],
                          calendar=q.coming_events(s, {w.ticker for w in watching} | {r.listed for r in held}, now), question=QUICK_CANADA[0])
 
     def themes(self, request: Request, s: Session, now: datetime) -> Response:
@@ -893,6 +903,12 @@ class Desk:
         log.error("tables: %s", e)
         return self.page("message.html", request, 503, title="The database needs an update",
                          text="Run this command, then reload the page.", command="uv run desk init-db")
+
+
+def tone_of(request: Request) -> str:
+    """The marks that Home's news is filtered by, or none."""
+    picked = request.query_params.get("news", "")
+    return picked if picked in ("bullish", "bearish") else ""
 
 
 def market_of(request: Request) -> str:

@@ -3,6 +3,7 @@
 import json
 import re
 from datetime import UTC, date, datetime, timedelta
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -10,12 +11,14 @@ from conftest import reply
 from pydantic import SecretStr
 from sqlalchemy import select
 
-from deskapp import queries, views
-from tradingdesk import canada
+from deskapp import brief, queries, views
+from tradingdesk import canada, macro, research, signals, triage
 from tradingdesk.breaking import waiting
 from tradingdesk.collectors.base import new_york
 from tradingdesk.collectors.canada import ESTIMATED, REAL, headline_of, reported
-from tradingdesk.tables import Asset, Bar, Evidence, HoldingsImport, Observation, Question, StrategyRun, Watched
+from tradingdesk.evidence import add_evidence
+from tradingdesk.tables import AgentRun, Asset, Bar, Evidence, HoldingsImport, Observation, Question, StrategyRun, Triage, Watched
+from tradingdesk.triage import waiting as triage_waiting
 from tradingdesk.watching import followed, held_rows
 
 from test_ask import Turns, ask_and_wait, filled, open_app, press, says  # noqa: F401
@@ -176,6 +179,7 @@ def test_press_releases_are_kept_away_from_the_daily_research(sessions, settings
         assert found.title == "Royal Bank of Canada raises its dividend by 6%" and found.tickers == ["RY", "RY.TO"]
         assert [n.title for n in queries.news(s, now(), ticker="RY.TO")] == [n.title for n in queries.news(s, now(), canadian=True)] == [found.title]
         assert not queries.news(s, now(), canadian=False) and not waiting(s, settings, now())
+        assert triage_waiting(s, settings, now()) == [found.id]  # marked for the app
 
 
 def test_only_press_releases_have_a_headline():
@@ -212,12 +216,53 @@ def test_the_switch_is_remembered_and_splits_the_pages(filled, settings):
     assert "The news leans" in app.get("/?market=us").text and "The news leans" in app.get("/?market=nonsense").text
 
 
+def test_marks_of_canadian_releases_stay_out_of_the_research(sessions, settings):
+    with sessions.begin() as s:
+        run = AgentRun(agent="triage", prompt_version="v", model="m", as_of=NOW, inputs={}, input_evidence_ids=[], cost_usd=0, status="succeeded")
+        s.add(run)
+        s.flush()
+        for source in ("canadian_filings", "wire"):
+            item, _ = add_evidence(s, source=source, kind="filing", external_id=source, title=f"From {source}", text=source, first_seen_at=NOW - timedelta(hours=5), tickers=["RY"])
+            s.add(Triage(run_id=run.id, evidence_id=item, seen_at=NOW, topics=[source], tickers=["RY" if source == "wire" else "TD"], rejected_tickers=[], event_type="other",
+                         real_world_action=True, relevance=3, manipulation_risk="low", sentiment="bullish", industry="financials"))
+    with sessions() as s:
+        wire = s.scalars(select(Evidence.id).where(Evidence.source == "wire")).all()
+        assert macro.top_evidence(s, settings, NOW - timedelta(days=1), NOW) == wire and research.about(s, settings, "TD", NOW) == []
+        assert {t for m in signals._mentions(s, settings.signals, NOW) for t in m.topics} == {"wire"}
+        assert "canadian_filings" not in triage.known_topics(s, settings, NOW) and "TD" not in triage.followed_tickers(s, settings, NOW)[len(settings.watchlist):]
+        since = NOW - timedelta(days=1)
+        assert [i.title for i in brief.stories(s, NOW, since)] == ["From wire"] and len(brief.stories(s, NOW, since, queries.in_country(True))) == 2
+
+
+def test_the_canadian_home_reads_the_news_like_the_us_one(filled, settings):
+    app = open_app(filled, settings, demo=True)
+    page = app.get("/?market=ca").text
+    assert "Canadian news leans bullish" in page and "stories this week" in page and "What is behind the score" in page
+    watch = page[page.index('id="part-stocks"'):page.index('id="part-own"')]
+    assert "/company/HVLC.TO" in watch and "Its US listing is forecast to beat" in watch and "You own it" in watch and "C$" in watch and 'href="/company/HVLC"' not in watch
+    bearish = app.get("/?news=bearish").text
+    news = bearish[bearish.index('id="stories"'):bearish.index('id="part-stocks"')]
+    assert "Lakeman Oil cuts" in news and "tone bullish" not in news
+    assert "Lakeman Oil cuts" not in app.get("/?market=us").text
+
+
+def test_stories_get_the_symbols_of_toronto(few):
+    story = SimpleNamespace(title="Constellation Software buys a rival of Royal", tickers=["RY", "AAPL"])
+    found, = brief.as_listed([story], {"RY": "RY.TO"}, {"Constellation Software": "CSU.TO"})
+    assert found.tickers == ["RY.TO", "AAPL", "CSU.TO"] and story.tickers == ["RY", "AAPL"]
+
+
+def test_a_quiet_spell_is_read_by_the_week():
+    items = [SimpleNamespace(seen=NOW - timedelta(days=d), sentiment="bullish") for d in (1, 5, 6)]
+    assert [len(x) if isinstance(x, list) else x for x in brief.recent(items, NOW, week_if_few=True)] == [3, 7] and brief.recent(items, NOW)[1] == 3
+
+
 def test_every_section_of_home_has_a_button(filled, settings):
     app = open_app(filled, settings, demo=True)
     for market in ("us", "ca"):
         page = app.get(f"/?market={market}").text
         buttons, parts = re.findall(r'<a href="#(part-\w+)"', page), re.findall(r'<div class="part[^"]*" id="(part-\w+)"', page)
-        assert buttons == parts and len(parts) == len(set(parts)) == 8 and {"part-news", "part-own", "part-watch"} <= set(parts)
+        assert buttons == parts and len(parts) == len(set(parts)) == {"us": 8, "ca": 10}[market] and {"part-news", "part-own", "part-watch"} <= set(parts)
         own = page[page.index('id="part-own"'):page.index('id="part-watch"')]
         assert ("/company/MAPL.TO" in own) == (market == "ca") and ("/company/SPY" in own) == (market == "us")
 

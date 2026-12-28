@@ -8,17 +8,10 @@
   <h1>{{ {"bullish": "The news leans bullish", "bearish": "The news leans bearish", "balanced": "The news is balanced"}[mood.word] }}</h1>
   {% else %}
   <h1>Your daily brief</h1>
-  <p class="under">{% if mood.unmarked %}The news of the past 3 days isn't marked as bullish or bearish yet. News sorted from now on will be.{% elif mood.marked %}Only {{ mood.marked }} {{ "story" if mood.marked == 1 else "stories" }} from the past 3 days so far, too few to say how the news leans.{% else %}No sorted news from the past 3 days yet. It comes with the research.{% endif %}</p>
+  {{ ui.no_mood(mood, days) }}
   {% endif %}
   {% if indexes %}<p class="under strip">{% for f in indexes %}<a class="pair" href="/company/{{ f.ticker }}"><b>{{ f.name }}</b> {{ ui.move(f.day, 2) }}</a>{% endfor %}<span class="quiet">on {{ day_shown|day }}</span></p>{% endif %}
-  {% set d = daily %}
-  <p class="status {{ d.state }}"><a href="/research">
-  {%- if d.state == "working" %}Research is running{% if d.at %}, step {{ d.at }} of {{ d.steps|length }}{% endif %}
-  {%- elif d.state == "never" %}Run your first research
-  {%- elif d.state == "waiting" or d.state == "stopped" %}Research isn't finished yet
-  {%- elif d.state == "failed" %}The last research run didn't finish
-  {%- else %}Research finished {{ d.run.finished_at|ago }}{% endif %}{% if d.paused %}. Daily runs are paused{% endif -%}
-  </a></p>
+  {{ ui.research_status(daily) }}
 </section>
 
 {{ ui.sections([("today", "Today"), ("news", "News"), ("stocks", "Stocks to watch"), ("own", "What you own"), ("watch", "Watchlist"), ("research", "Research"), ("dates", "Coming up"), ("economy", "Economy")]) }}
@@ -26,18 +19,12 @@
 <div class="part" id="part-today">
 {% if mood.word %}<section>
   <h2>How the news leans</h2>
-  {{ ui.leaning(mood, "stories that matter from the past 3 days") }}
+  {{ ui.leaning(mood, "stories that matter from the past " ~ days ~ " days") }}
 </section>{% endif %}
 {% if fear %}
 <section class="nerves" aria-label="Fear and volatility">
   <div>
-    <h2>Fear and greed</h2>
-    {% if fear.score is not none %}
-    <p class="reading"><b class="num">{{ fear.score }}</b> {{ fear.word }}</p>
-    <div class="scale" role="img" aria-label="{{ fear.score }} on a scale from 0, extreme fear, to 100, extreme greed"><i></i><i></i><i></i><i></i><i></i><span style="left:{{ fear.score }}%"></span></div>
-    <p class="ends"><span>0, extreme fear</span><span>100, extreme greed</span></p>
-    {% if fear.week_ago is not none %}<p class="quiet">A week ago: {{ fear.week_ago }}, {{ fear.week_ago_word|lower }}</p>{% endif %}
-    {% else %}<p class="empty">Not enough recent data for a score yet.</p>{% endif %}
+    {{ ui.fear_score(fear) }}
   </div>
   <div>
     <h2>Volatility</h2>
@@ -49,7 +36,7 @@
     {% else %}<p class="empty">No recent VIX. It comes with the economic figures.</p>{% endif %}
   </div>
   <details><summary>What is behind the score</summary>
-    <ul class="meters">{% for p in fear.parts %}<li><span>{{ p.name }}<small>{{ p.text }}</small></span><b class="num">{{ "–" if p.score is none else "%.0f"|format(p.score) }}</b>{% if p.score is not none %}<div class="meter"><i style="width:{{ p.score|round }}%"></i></div>{% endif %}</li>{% endfor %}</ul>
+    {{ ui.fear_parts(fear) }}
     <p class="quiet">The score is the average of these four, each from 0 (fear) to 100 (greed), mostly compared with the past year. It is our own measure, not CNN's index, and no forecast. VIX by Cboe and S&amp;P 500 by S&amp;P, from FRED.</p>
   </details>
 </section>
@@ -63,17 +50,12 @@
 <div class="part split" id="part-news">
 <section>
   <div class="head"><h2>News that matters</h2><a href="/news">All news</a></div>
-  <nav class="ranges pick" aria-label="Sentiment">{% for key, name in [("", "All"), ("bullish", "Bullish"), ("bearish", "Bearish")] %}<a href="/{{ "?news=" ~ key if key }}#part-news"{% if key == picked %} aria-current="true"{% endif %}>{{ name }}</a>{% endfor %}</nav>
-  <div id="stories">{% if news %}{{ ui.news_list(news) }}{% else %}<p class="empty">{{ "None in the past 3 days." if picked else "Nothing important in the past 3 days." }}</p>{% endif %}</div>
-  <p class="quiet">Claude marks each story by what it means for the companies in it. That is the sentiment of the news, not a forecast.</p>
+  {{ ui.marked_news(news, picked, days) }}
 </section>
 <div>
 <section>
   <h2>Trending industries</h2>
-  {% if industries %}<ul class="list industries">{% for x in industries[:6] %}<li><a class="row" href="/news?industry={{ x.key }}"><span class="grow"><b>{{ x.name }}</b><small>{{ x.count }} stories{% if x.change is not none %}, {% if x.change >= 0.02 %}a larger share than last week{% elif x.change <= -0.02 %}a smaller share than last week{% else %}much the same share as last week{% endif %}{% endif %}</small>{{ ui.lean_bar(x.mood) }}</span>
-  <span class="end num">{{ ui.move(x.week) }}<small>stocks, 5 days</small></span></a></li>{% endfor %}</ul>
-  {{ ui.lean_key() }}
-  {% else %}<p class="empty">This needs at least 3 marked stories about an industry within a week.</p>{% endif %}
+  {{ ui.trending(industries) }}
 </section>
 {% if topics %}<section>
   <h2>Topics picking up</h2>
@@ -85,11 +67,7 @@
 <div class="part" id="part-stocks">
 <section>
   <h2>Stocks to watch</h2>
-  {% if stocks %}<ul class="list watchfor">{% for x in stocks %}
-  <li><a class="row" href="/company/{{ x.ticker|urlencode }}"><span class="grow"><b>{{ x.name }} <em>{{ x.ticker }}</em></b>{% if x.held %}<small>In your practice account</small>{% endif %}</span><span class="end num">{{ x.price|money }}<small>{{ ui.move(x.day) }}</small></span></a>
-  <ul class="reasons">{% for r in x.reasons %}<li>{{ ui.tone_tag(r.tone) }}{% if r.href %}<a href="{{ r.href }}"{% if not r.href.startswith("/") %} target="_blank" rel="noopener noreferrer"{% endif %}>{{ r.text }}</a>{% else %}{{ r.text }}{% endif %}</li>{% endfor %}</ul></li>{% endfor %}</ul>
-  <p class="quiet after">Listed because of a forecast, a price alert or important news. It is no advice to buy or sell.</p>
-  {% else %}<p class="empty">No stock stands out. Forecasts, price alerts and important news bring stocks here.</p>{% endif %}
+  {{ ui.to_watch(stocks) }}
 </section>
 </div>
 

@@ -81,7 +81,7 @@ Models: claude-haiku-5-5 for triage, claude-opus-5-6 for all other agents. Check
 - A bar with the feed `ESTIMATED` is a US price times the exchange rate, not a Toronto price. The app and `ask` must say so. A symbol has bars of one feed at a time.
 - Print a stock's price with the `price` filter, which picks $ or C$, and never add or compare amounts of two currencies. A Canadian company's accounts can be in US dollars, so take the currency from `reported` in `queries.py`.
 - `market_of` in `main.py` is the owner's choice of country, passed to templates as `country`. Pages that show one country at a time are in `SPLIT`.
-- `canadian_filings` rows aren't triaged and never reach the breaking-news monitor.
+- `canadian_filings` rows are triaged only for the app's Canadian side. Every reader of `triage` for the research leaves out `FOR_THE_APP`, and they never reach the breaking-news monitor.
 - `breaking.py` judges breaking news, `monitor.py` is its loop, `aftermath.py` works out what the stocks did later. They must never place, propose or size a trade, and no other agent may read `breaking_events`.
 - Breaking news is confirmed by an official source or by two outlets in their own words. Posts on X never confirm anything, and never reach the `breaking` agent, because it writes claims.
 - `headlines` and `x_breaking` are collected for the monitor alone, so `FOR_THE_MONITOR` in `triage.py` keeps them out of triage and so out of the signals.
@@ -91,3 +91,4 @@ Models: claude-haiku-5-5 for triage, claude-opus-5-6 for all other agents. Check
 - One code can mean several things ($CL is oil to a futures trader and Colgate to others), so `links` reads a post by its account's group. Futures count by a fund and options by their stock, and the app has to say so.
 - The track record starts at the first price after the news was known, never at the last one before it. It is worked out from `bars` each time and not stored.
 - Home is a deck in both countries: `ui.sections` makes the buttons, and each `.part` in `.deck` is one section, with the same key in both countries where the section exists in both. A new section of Home is a new part with a button, never more length above the buttons.
+- The Home pages share the macros at the end of `parts.html` and the functions of `brief.py`, which take any market: `stories` a condition, `as_listed` a market's symbols, `to_watch` a function that gives a ticker's symbol there. `fear.from_prices` is the score of a market without a VIX, and mustn't be compared with the US score.

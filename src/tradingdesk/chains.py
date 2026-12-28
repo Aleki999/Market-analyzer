@@ -19,6 +19,7 @@ from .stages import Written, research_and_write
 from .tables import (
     Candidate, ChainLink, Evidence, Observation, Theme, ThemeChain, ThemeUpdate, Thesis, Triage,
 )
+from .triage import FOR_THE_APP
 
 MAX_LINKS = 30
 NO_EXPOSURE = 0.1        # the weight of a company that does not sell the product
@@ -153,7 +154,7 @@ def related_evidence(session: Session, settings: Settings, theme: ThemeUpdate, n
     others = session.scalars(
         select(Evidence.id).join(Triage, Triage.evidence_id == Evidence.id).where(
             Triage.topics.overlap(sorted(topics)), Triage.relevance >= 2, Triage.manipulation_risk != "high",
-            Triage.seen_at <= now, Evidence.kind != "social", Evidence.duplicate_of.is_(None),
+            Triage.seen_at <= now, Evidence.kind != "social", Evidence.source.not_in(FOR_THE_APP), Evidence.duplicate_of.is_(None),
             Evidence.first_seen_at <= now, Evidence.first_seen_at > now - timedelta(days=30))
         .order_by(Triage.relevance.desc(), Evidence.first_seen_at.desc())
         .limit(settings.chains.max_evidence)) if topics else ()

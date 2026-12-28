@@ -19,7 +19,7 @@ from .budget import NEW_YORK
 from .collectors.gdelt import query_version
 from .config import SignalConfig, Settings
 from .tables import Bar, Evidence, Observation, Signal, Triage
-from .triage import TOO_BROAD, waiting
+from .triage import FOR_THE_APP, TOO_BROAD, waiting
 
 DAY = timedelta(days=1)
 CAPPED = ("x", "world_news")  # their reading limits fill up, so their counts can't show growth
@@ -100,7 +100,7 @@ def _mentions(session: Session, config: SignalConfig, as_of: datetime) -> list[M
                Triage.copy_key, Triage.topics, Triage.tickers, Triage.relevance,
                Triage.real_world_action, Triage.manipulation_risk)
         .join(Triage, Triage.evidence_id == Evidence.id)
-        .where(Triage.seen_at <= as_of, Evidence.first_seen_at <= as_of,
+        .where(Evidence.source.not_in(FOR_THE_APP), Triage.seen_at <= as_of, Evidence.first_seen_at <= as_of,
                Evidence.first_seen_at > as_of - (config.baseline_days + 1) * DAY)).all()
     accounts = defaultdict(set)
     for r in rows:

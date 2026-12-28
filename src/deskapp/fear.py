@@ -15,7 +15,8 @@ from types import SimpleNamespace as Item
 Series = Sequence[tuple[date, float]]  # oldest first
 YEAR, FEWEST_DAYS = 252, 120  # trading days to compare with, at most and at least
 STALE = timedelta(days=7)
-NEEDED = 3  # of the four parts, for a score
+NEEDED = 3  # parts, for a score
+FEWEST_STOCKS = 10  # to say how many take part
 WORDS = ((25, "Extreme fear"), (45, "Fear"), (55, "Neutral"), (75, "Greed"), (101, "Extreme greed"))
 
 
@@ -77,6 +78,30 @@ def parts(day: date, vix: Series, market: Series, spread: Series, industries: Se
 def score(found: Sequence[Item]) -> int | None:
     known = [p.score for p in found if p.score is not None]
     return round(fmean(known)) if len(known) >= NEEDED else None
+
+
+def price_parts(day: date, market: Series, stocks: Sequence[Series], called: str) -> list[Item]:
+    """The same idea for a market without free figures of expected swings or risky borrowers: three parts from prices alone."""
+    market = until(market, day)
+    moved = [swings(market[:i]) for i in range(max(21, len(market) - YEAR), len(market) + 1)]
+    wild, distance = rank(moved), above_average([v for _, v in market], 125)
+    known = [above_average([v for _, v in rows], 50)[-1] for rows in (until(r, day) for r in stocks) if len(rows) >= 50]
+    rising = sum(d > 0 for d in known)
+    away = distance and f"{called} are {abs(100 * distance[-1]):.1f}% {'above' if distance[-1] >= 0 else 'below'} their average of six months"
+    return [Item(name=name, score=score, text=text if score is not None else "Not enough recent data") for name, score, text in (
+        ("Calm of the past month", None if wild is None else 100 - wild, wild is not None and f"Prices swing more than on {wild:.0f}% of days in the past year"),
+        ("Direction of the market", rank(distance), away),
+        ("Stocks taking part", 100 * rising / len(known) if len(known) >= FEWEST_STOCKS else None, f"{rising} of {len(known)} stocks are above their average of ten weeks"))]
+
+
+def from_prices(today: date, market: Series, stocks: Sequence[Series], called: str) -> Item | None:
+    """What the box on such a market's Home shows, or none without a recent price of its index."""
+    now, recent = price_parts(today, market, stocks, called), until(market, today)
+    if not recent:
+        return None
+    total, before, actual = score(now), score(price_parts(today - timedelta(days=7), market, stocks, called)), swings(recent)
+    return Item(score=total, word=None if total is None else word(total), parts=now, week_ago=before, week_ago_word=None if before is None else word(before),
+                daily=None if actual is None else actual / sqrt(YEAR), year=[v for _, v in recent[-YEAR:]])
 
 
 def reading(today: date, vix: Series, market: Series, spread: Series, industries: Sequence[Series]) -> Item | None:
