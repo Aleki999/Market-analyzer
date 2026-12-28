@@ -93,10 +93,17 @@ REGIONS = [
     ("IBIT", "Sample Bitcoin fund", "Crypto", "fund", "BTC", 52, .0006, .024), ("ETHA", "Sample Ethereum fund", "Crypto", "fund", "ETH", 24, .0004, .032),
     ("CNHB", "Coin Harbor Exchange", "Crypto", "financials", "", 188, .0016, .033), ("HSHM", "Hashmere Mining", "Crypto", "technology", "", 13.4, -.0024, .042)]
 
-RELEASES = [  # ticker, headline, sentence, age in days
-    ("NGTX", "Northgrid opens a transformer plant in Ontario", "The plant in Sudbury will build 60 large transformers a year.", .9),
-    ("HVLC", "Havelock Cable raises its dividend by 8%", "The board raised the quarterly dividend by 8%.", 2.4),
-    ("KSTL", "Kestrel Insulating Oils names a new chief financial officer", "The change takes effect on February 1.", 8)]
+RELEASES = [  # Toronto symbol, headline, sentence, age in days, then the marks: sentiment, industry, topic, relevance
+    ("HVLC", "Havelock Cable wins a five-year order from two utilities", "The order is worth C$640 million.", .3, "bullish", "industrials", "grid_spending", 3),
+    ("NGTX", "Northgrid opens a transformer plant in Ontario", "The plant in Sudbury will build 60 large transformers a year.", .9, "bullish", "industrials", "transformer_shortage", 3),
+    ("TKNA", "Takhini Gold finds more gold below its Yukon mine", "Drilling reached gold 300 metres deeper than before.", 1.1, "bullish", "materials", "gold_mining", 2),
+    ("LKMN", "Lakeman Oil cuts its output plan for next year", "The company now expects to pump 9% less oil.", 1.5, "bearish", "energy", "oil_output", 3),
+    ("MAPL", "Maple Harbour Bank sets aside less for bad loans", "Provisions fell by a fifth from the quarter before.", 1.9, "bullish", "financials", "bank_lending", 2),
+    ("HVLC", "Havelock Cable raises its dividend by 8%", "The board raised the quarterly dividend by 8%.", 2.4, "bullish", "industrials", "grid_spending", 2),
+    ("ATHB", "Athabasca Bend Energy delays a pipeline by a year", "The line now opens in 2029.", 2.7, "bearish", "energy", "pipelines", 2),
+    ("PCEP", "Peace Pipelines runs at full pressure again", "Repairs finished two weeks early.", 3.6, "bullish", "energy", "pipelines", 2),
+    ("RDCH", "Red Chalk Copper gets its last permit", "Work at the mine can start in spring.", 4.8, "bullish", "materials", "copper_supply", 2),
+    ("KSTL", "Kestrel Insulating Oils names a new chief financial officer", "The change takes effect on February 1.", 8, "neutral", "materials", "", 1)]
 
 # What the sample news says: ticker or none, outlet, title, sentence that is quoted, age in days.
 NEWS = [
@@ -582,10 +589,13 @@ def _canada(s: Session, days: list[date], now: datetime) -> None:
             price = opened
     s.add_all(Watched(ticker=t, added_at=first + timedelta(minutes=i)) for i, t in enumerate(("MAPL.TO", "TKNA.TO", "HVLC.TO")))
     s.add(PriceAlert(ticker="TKNA.TO", rises=True, price=14, set_at=new_york(days[-15], 20)))
-    for i, (ticker, headline, sentence, age) in enumerate(reversed(RELEASES)):
-        at, name = now - timedelta(days=age), COMPANIES[ticker][0]
-        add_evidence(s, source="canadian_filings", kind="filing", url=f"https://example.com/releases/{i + 1}", author=name, title=headline,
-                     text=f"{headline}. {sentence}", published_at=at, first_seen_at=at, tickers=[ticker, ticker + canada.SUFFIX])
+    run = _run(s, "triage", now - timedelta(hours=1))
+    for i, (code, headline, sentence, age, sentiment, industry, topic, relevance) in enumerate(reversed(RELEASES)):
+        at, x = now - timedelta(days=age), canada.find(code + canada.SUFFIX)
+        item, _ = add_evidence(s, source="canadian_filings", kind="filing", url=f"https://example.com/releases/{i + 1}", author=x.name, title=headline,
+                               text=f"{headline}. {sentence}", published_at=at, first_seen_at=at, tickers=[t for t in (x.us, x.symbol) if t])
+        s.add(Triage(run_id=run.id, evidence_id=item, seen_at=now - timedelta(hours=1), topics=[topic] if topic else [], tickers=[x.us] if x.us else [], rejected_tickers=[x.symbol],
+                     event_type="other", real_world_action=True, relevance=relevance, manipulation_risk="low", sentiment=sentiment, industry=industry))
     today, month = now.astimezone(NEW_YORK).date(), now.date().replace(day=1)
     for back in range(0, 420, 7):
         day = today - timedelta(days=back)

@@ -4,15 +4,16 @@ It counts what triage said about each item. That is the sentiment of the news, n
 views are its forecasts, and the two can disagree. Social posts are left out, since promoters would tilt them.
 """
 
+import re
 from collections import Counter, defaultdict
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import datetime, timedelta
 from types import SimpleNamespace as Item
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import ColumnElement, func, or_, select
 from sqlalchemy.orm import Session
 
-from tradingdesk import regions
+from tradingdesk import canada
 from tradingdesk.budget import NEW_YORK
 from tradingdesk.tables import Evidence, Signal, Triage
 
@@ -26,25 +27,40 @@ BIG_MOVE = .05
 UNUSUAL = 2  # standard deviations above a topic's usual number of mentions
 
 
-def stories(session: Session, now: datetime, since: datetime) -> list[Item]:
-    """Tagged news that matters, newest first: no near-copies, no promotion, nothing routine."""
+def stories(session: Session, now: datetime, since: datetime, which: ColumnElement[bool] | None = None) -> list[Item]:
+    """Tagged news that matters, newest first: no near-copies, no promotion, nothing routine. `which` picks a market's stories."""
     rows = session.execute(select(
         Evidence.id, Evidence.title, Evidence.url, Evidence.source, Evidence.author, Evidence.kind, Evidence.first_seen_at,
-        Evidence.published_at, Triage.tickers, Triage.relevance, Triage.real_world_action, Triage.sentiment, Triage.industry)
+        Evidence.published_at, Triage.tickers, Triage.topics, Triage.relevance, Triage.real_world_action, Triage.sentiment, Triage.industry)
         .join(Triage, Triage.evidence_id == Evidence.id).where(
-        Evidence.kind.in_(q.KINDS), Evidence.duplicate_of.is_(None), Evidence.withdrawn_at.is_(None), Evidence.first_seen_at <= now,
+        q.in_country(False) if which is None else which, Evidence.kind.in_(q.KINDS), Evidence.duplicate_of.is_(None), Evidence.withdrawn_at.is_(None), Evidence.first_seen_at <= now,
         Evidence.first_seen_at > since, Triage.seen_at <= now, Triage.relevance >= 2, Triage.manipulation_risk != "high",
         or_(Evidence.published_at.is_(None), Evidence.published_at > since))  # a new source brings old stories
         .order_by(Evidence.first_seen_at.desc(), Evidence.id.desc())).all()
     return [Item(id=r.id, title=r.title, url=q.web_link(r.url), outlet=q.outlet(r), at=r.published_at or r.first_seen_at, seen=r.first_seen_at,
-                 tickers=r.tickers, important=r.relevance == 3, action=r.real_world_action, sentiment=r.sentiment,
+                 tickers=r.tickers, topics=r.topics, important=r.relevance == 3, action=r.real_world_action, sentiment=r.sentiment,
                  industry=r.industry) for r in rows]
 
 
-def of_region(items: Iterable[Item], market: str) -> list[Item]:
-    """The stories about one market. Each names only its companies of that market, and one that names many is about none of them."""
-    return [Item(**vars(i) | {"tickers": [t for t in i.tickers if regions.belongs(t, market)] if len(i.tickers) <= 3 else []})
-            for i in items if regions.about(market, i.title, i.tickers)]
+def as_listed(items: Iterable[Item], symbols: Mapping[str, str], names: Mapping[str, str]) -> list[Item]:
+    """The same items with a market's own symbols: in place of a US ticker, and for companies that a title names."""
+    named = re.compile(rf"(?<!\w)({'|'.join(map(re.escape, names))})(?!\w)") if names else None
+    return [Item(**vars(i) | {"tickers": list(dict.fromkeys([*(symbols.get(t, t) for t in i.tickers), *(names[n] for n in (named.findall(i.title) if named else ()))]))})
+            for i in items]
+
+
+def in_toronto(items: Iterable[Item]) -> list[Item]:
+    listings = canada.listings().values()
+    return as_listed(items, {x.us: x.symbol for x in listings if x.us},
+                     {x.name: x.symbol for x in listings if not x.us and not x.fund and x.name not in q.ORDINARY_WORDS})
+
+
+def recent(items: Sequence[Item], now: datetime, *, week_if_few: bool = False) -> tuple[list[Item], int]:
+    """The newest items and how many days they span. A market with less news is read by the week in a quiet spell."""
+    found = [i for i in items if i.seen > now - RECENT]
+    if week_if_few and mood(found).word is None:
+        return [i for i in items if i.seen > now - WEEK], WEEK.days
+    return found, RECENT.days
 
 
 def mood(items: Sequence[Item]) -> Item:
@@ -85,6 +101,12 @@ def industries(items: Sequence[Item], now: datetime) -> list[Item]:
     return sorted(found, key=lambda i: (-(i.change or 0), -i.count) if comparable else (0, -i.count))
 
 
+def topics(items: Iterable[Item], now: datetime, count: int = 8) -> list[Item]:
+    """What the past week's items are about, if at least two are about the same."""
+    found = Counter(t for i in items if i.seen > now - WEEK for t in dict.fromkeys(i.topics))
+    return [Item(topic=t, name=t.replace("_", " ").capitalize(), count=n) for t, n in found.most_common(count) if n >= 2]
+
+
 def rising_topics(session: Session, now: datetime, count: int = 8) -> list[Item]:
     """Topics with clearly more mentions than usual in the latest measurement, if it is recent."""
     at = session.scalar(select(func.max(Signal.as_of)).where(Signal.as_of <= now))
@@ -101,8 +123,11 @@ def rising_topics(session: Session, now: datetime, count: int = 8) -> list[Item]
 
 
 def to_watch(session: Session, items: Iterable[Item], now: datetime, *, forecasts: Sequence[Item], watching: Sequence[Item],
-             held: Iterable[str], movers: Iterable[Item], count: int = 6) -> list[Item]:
-    """Stocks with a reason to look at them today. Code adds up the reasons, and each is shown."""
+             held: Iterable[str], movers: Iterable[Item], count: int = 6,
+             symbol: Callable[[str], str | None] = lambda t: None if canada.is_canadian(t) else t) -> list[Item]:
+    """Stocks with a reason to look at them today. Code adds up the reasons, and each is shown.
+
+    `symbol` gives a ticker's symbol in the market that is shown, or none for a stock that doesn't trade there."""
     points, reasons, views = Counter(), defaultdict(list), {}
 
     def add(ticker: str, worth: int, text: str, href: str | None = None, tone: str | None = None) -> None:
@@ -115,17 +140,18 @@ def to_watch(session: Session, items: Iterable[Item], now: datetime, *, forecast
             if a.hit and (today - a.hit.day).days <= RECENT.days:
                 add(w.ticker, 3, f"Your price alert was reached on {q.day_text(a.hit.day)}", f"/company/{w.ticker}")
     for f in forecasts:
+        ticker = symbol(f.ticker)
         rejected = f.review and f.review.verdict == "reject"
-        if f.ticker not in views and f.stance != "no_view" and not rejected and f.days < f.horizon_days:
-            views[f.ticker] = f.stance
+        if ticker and ticker not in views and f.stance != "no_view" and not rejected and f.days < f.horizon_days:
+            views[ticker] = f.stance
             odds = round(100 * (f.review.adjusted_probability if f.review else f.probability))
-            add(f.ticker, 3 if f.review and f.review.verdict == "pass" else 2,
-                f"Forecast to {'beat' if f.stance == 'bullish' else 'lag'} {f.versus}, {odds}% likely", f"/forecasts/{f.id}", f.stance)
+            add(ticker, 3 if f.review and f.review.verdict == "pass" else 2,
+                f"{'Forecast' if ticker == f.ticker else 'Its US listing is forecast'} to {'beat' if f.stance == 'bullish' else 'lag'} {f.versus}, {odds}% likely", f"/forecasts/{f.id}", f.stance)
     named = defaultdict(list)
     for i in items:
-        for t in i.tickers[:3]:  # an item that names more is about none of them
-            if len(i.tickers) <= 3:
-                named[t].append(i)
+        for t in i.tickers if len(i.tickers) <= 3 else ():  # an item that names more is about none of them
+            if own := symbol(t):
+                named[own].append(i)
     for ticker, about in named.items():
         best = top_news(about, count=1)[0]
         add(ticker, 2 if best.important else 1, best.title, best.url, best.sentiment)

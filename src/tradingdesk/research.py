@@ -18,6 +18,7 @@ from .records import Thesis as ThesisRecord
 from .records import Verdict as VerdictRecord
 from .stages import research_and_write
 from .tables import AgentRun, Candidate, ChainLink, Evidence, Observation, Signal, ThemeUpdate, Thesis, Triage, Verdict
+from .triage import FOR_THE_APP
 
 STALE = timedelta(days=4)
 FUNDAMENTAL_DAYS = (20, 120)  # trading days
@@ -163,7 +164,7 @@ def about(session: Session, settings: Settings, ticker: str, now: datetime) -> l
     return list(session.scalars(
         select(Evidence.id).join(Triage, Triage.evidence_id == Evidence.id).where(
             Triage.tickers.contains([ticker]), Triage.relevance >= 1, Triage.manipulation_risk != "high",
-            Triage.seen_at <= now, Evidence.kind != "social", Evidence.duplicate_of.is_(None),
+            Triage.seen_at <= now, Evidence.kind != "social", Evidence.source.not_in(FOR_THE_APP), Evidence.duplicate_of.is_(None),
             Evidence.first_seen_at <= now,
             Evidence.first_seen_at > now - timedelta(days=settings.research.news_days))
         .order_by(Triage.relevance.desc(), Evidence.first_seen_at.desc(), Evidence.id.desc())

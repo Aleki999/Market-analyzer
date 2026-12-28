@@ -94,8 +94,3 @@ def pattern(market: str) -> str:
 def coin_pattern(coin: str) -> str:
     """Finds a coin by its name in a headline, for Postgres. Codes such as SOL and LINK mean other things too."""
     return rf"(?i)\y{re.escape(COINS[coin])}\y"
-
-
-def about(market: str, title: str | None, tickers: Iterable[str]) -> bool:
-    """Whether a story belongs to a market: it names one of its companies, or the place or subject in its headline."""
-    return any(belongs(t, market) for t in tickers) or bool(title and re.search(_WORDS[market], title))

@@ -4,11 +4,42 @@
 {% block main %}
 <section class="hero">
   <p class="label">{{ today.strftime("%A, %B ") }}{{ today.day }}</p>
-  <h1>Canadian stocks</h1>
+  {% if mood.word %}<h1>{{ {"bullish": "Canadian news leans bullish", "bearish": "Canadian news leans bearish", "balanced": "Canadian news is balanced"}[mood.word] }}</h1>
+  {% else %}<h1>Canadian stocks</h1>
+  {{ ui.no_mood(mood, days) }}{% endif %}
   {% if index %}<p class="under strip"><a class="pair" href="/company/{{ index.ticker }}"><b>{{ index.name }}</b> {{ ui.move(index.day, 2) }}</a><span class="pair">{{ ui.move(index.month) }} <span class="quiet">in a month</span></span><span class="quiet">on {{ index.on|day }}, in Canadian dollars</span></p>{% endif %}
+  {{ ui.research_status(daily) }}
 </section>
-{{ ui.sections([("views", "Buy or sell"), ("news", "News"), ("own", "What you own"), ("watch", "Watchlist"), ("movers", "Rises and falls"), ("research", "Research"), ("dates", "Coming up"), ("economy", "Economy")]) }}
+{{ ui.sections([("today", "Today"), ("views", "Buy or sell"), ("news", "News"), ("stocks", "Stocks to watch"), ("own", "What you own"), ("watch", "Watchlist"), ("movers", "Rises and falls"), ("research", "Research"), ("dates", "Coming up"), ("economy", "Economy")]) }}
 <div class="deck">
+<div class="part" id="part-today">
+{% if mood.word %}<section>
+  <h2>How the news leans</h2>
+  {{ ui.leaning(mood, "Canadian stories that matter from the past " ~ days ~ " days") }}
+</section>{% endif %}
+{% if fear %}<section class="nerves" aria-label="Fear and swings in Canada">
+  <div>
+    {{ ui.fear_score(fear) }}
+  </div>
+  <div>
+    <h2>Swings</h2>
+    {% if fear.daily is not none %}<p class="reading"><b class="num">{{ "%.1f"|format(fear.daily) }}%</b> on a normal day</p>
+    <svg viewBox="0 0 100 28" preserveAspectRatio="none" aria-hidden="true"><path d="{{ fear.year|spark }}"/></svg>
+    <p class="ends"><span>{% if fear.year|length > 240 %}A year ago{% else %}{{ fear.year|length }} trading days ago{% endif %}</span><span>Now</span></p>
+    <p class="quiet">How much Canadian stocks moved a day over the past month. The line is the market's price.</p>
+    {% else %}<p class="empty">Not enough recent prices.</p>{% endif %}
+  </div>
+  <details><summary>What is behind the score</summary>
+    {{ ui.fear_parts(fear) }}
+    <p class="quiet">The score is the average of these three, each from 0 (fear) to 100 (greed). It is our own measure and no forecast. The US score also uses the VIX and what risky companies pay to borrow, which have no free Canadian version, so don't compare the two number by number.</p>
+  </details>
+</section>{% endif %}
+<section>
+  <div class="head"><h2>Breaking news</h2><a href="/news/breaking">All breaking news</a></div>
+  {% if fresh %}{{ ui.breaking_list(fresh) }}{% else %}<p class="empty">Nothing confirmed in the past 24 hours. The app watches the Canadian companies that also trade in the US.</p>{% endif %}
+</section>
+</div>
+
 <div class="part" id="part-views">
 <section>
   <div class="head"><h2>Buy, keep or sell</h2><a href="/ask">Ask Claude</a></div>
@@ -21,10 +52,28 @@
 {{ ui.by_hand(estimated) }}
 </div>
 
-<div class="part" id="part-news">
+<div class="part split" id="part-news">
 <section>
-  <div class="head"><h2>Canadian news</h2><a href="/news">All Canadian news</a></div>
-  {% if news %}{{ ui.news_list(news) }}{% else %}<p class="empty">No Canadian news is collected yet.</p>{% endif %}
+  <div class="head"><h2>{{ "News that matters" if marked else "Canadian news" }}</h2><a href="/news">All news</a></div>
+  {% if marked %}{{ ui.marked_news(news, picked, days) }}
+  {% elif news %}{{ ui.news_list(news) }}{% else %}<p class="empty">No Canadian news is collected yet.</p>{% endif %}
+</section>
+<div>
+<section>
+  <h2>Trending industries</h2>
+  {{ ui.trending(industries) }}
+</section>
+{% if topics %}<section>
+  <h2>Topics in Canadian news</h2>
+  <ul class="topics">{% for t in topics %}<li><a class="chip" href="/news?topic={{ t.topic|urlencode }}">{{ t.name }} <small>{{ t.count }} stories this week</small></a></li>{% endfor %}</ul>
+</section>{% endif %}
+</div>
+</div>
+
+<div class="part" id="part-stocks">
+<section>
+  <h2>Stocks to watch</h2>
+  {{ ui.to_watch(stocks) }}{% if stocks %}{{ ui.estimates(estimated) }}{% endif %}
 </section>
 </div>
 
