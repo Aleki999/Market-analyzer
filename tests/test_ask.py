@@ -43,7 +43,7 @@ def press(app, path, **form):
 
 def says(*points, look_up=()):
     return reply(json.dumps({"look_up": [{"kind": k, "what": w} for k, w in look_up], "answer": [
-        {"text": t, "records": list(r), "claims": list(c)} for t, r, c in points]}))
+        {"text": t, "records": list(r), "claims": list(c)} for t, r, c in points], "views": []}))
 
 
 class Turns(FakeClaude):

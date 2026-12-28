@@ -284,6 +284,7 @@ def fill(sessions: sessionmaker[Session], settings: Settings, now: datetime) -> 
         _collectors(s, settings, now)
         _daily(s, now)
         theses = _forecasts(s, days, themes, links, evidence, now)
+        _view(s, theses, evidence, days, now)
         _question(s, theses, evidence, now)
     _trades(sessions, settings, days, theses, now)
     with sessions.begin() as s:
@@ -617,6 +618,37 @@ def _question(s: Session, theses: dict[str, Thesis], evidence: list[int], now: d
         ("I would worry more about how alike the companies are than about any one of them.", [], [])]
     s.add(Question(asked_at=at, text="What are my main risks?", status="answered", run_ids=[run.id], finished_at=at, answer={
         "left_out": 0, "points": [{"text": t, "records": r, "claims": c, "unknown_numbers": []} for t, r, c in points]}))
+
+
+def _view(s: Session, theses: dict[str, Thesis], evidence: list[int], days: list[date], now: datetime) -> None:
+    """Two answers with views on stocks: one from this morning, and one old enough to be compared with the market."""
+    def at(points):
+        return [{"text": t, "records": r, "claims": c, "unknown_numbers": []} for t, r, c in points]
+
+    def view(ticker, call, owned, sure, months, why, against, changes_if, day, warnings=()):
+        price = s.query(Bar.close).filter(Bar.symbol == ticker, Bar.start == new_york(day)).scalar()
+        name = queries.names(s, [ticker])[ticker]
+        return {"ticker": ticker, "company": name, "call": call, "owned": owned, "sure": sure, "months": months, "why": at(why), "against": at(against),
+                "changes_if": changes_if, "price": price, "day": day.isoformat(), "left_out": 0, "warnings": list(warnings)}
+
+    for back, text_, points, given in (
+            (26, "Should I buy Northgrid or Lighterage?", [("One is worth buying, the other isn't.", [], [])], [
+                view("NGTX", "buy", False, "medium", 6, [("Its waiting list keeps growing.", [f"forecast: {theses['NGTX'].id}"], [])],
+                     [("Much of it is in the price.", ["company: NGTX"], [])], "Shorter waiting times.", days[-26]),
+                view("LGHT", "sell", False, "low", 3, [("Freight rates are falling.", ["themes"], [])], [("They can turn quickly.", [], [])], "Rising freight rates.", days[-26])]),
+            (1, "What should I buy, keep or sell now?", [
+                ("I would keep Northgrid, wait with Havelock and sell Sunday Snacks. Nothing looks cheap enough to buy today.", ["themes", "forecasts"], [])], [
+                view("NGTX", "hold", True, "medium", 6, [
+                    ("The shortage of transformers still looks real, and it has orders for years.", [f"forecast: {theses['NGTX'].id}"], [_claim(evidence, 0)]),
+                    ("It is already one of your largest holdings, so buying more would tie you closer to one idea.", ["what_you_own"], [])],
+                    [("New factories could end the shortage sooner than the price expects.", [f"forecast: {theses['NGTX'].id}"], [])],
+                    "Waiting times for transformers getting shorter, or large orders being cancelled.", days[-1], ["Results are expected within days, by our estimate. The price can jump then."]),
+                view("SNKR", "sell", True, "low", 3, [("It isn't part of any theme your research follows, and it has lagged the market.", ["company: SNKR"], [])],
+                     [("A takeover offer is open, which can lift the price.", ["company: SNKR"], [])], "A higher offer.", days[-1],
+                     ["It is part of a takeover or merger, so its price follows the deal more than the business."])])):
+        run = _run(s, "ask", asked := now - timedelta(minutes=90) if back == 1 else new_york(days[-back], 21))
+        s.add(Question(asked_at=asked, text=text_, status="answered", run_ids=[run.id], finished_at=asked,
+                       answer={"left_out": 0, "points": at(points), "views": given, "refused_views": []}))
 
 
 def _strategies(s: Session, settings: Settings, days: list[date], now: datetime) -> None:

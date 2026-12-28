@@ -13,20 +13,23 @@ from sqlalchemy import or_, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from tradingdesk.agents import AgentFailed, BudgetExceeded, Client, run_agent
+from tradingdesk.budget import NEW_YORK
 from tradingdesk.config import Env, Settings
 from tradingdesk.goals import current_goals
 from tradingdesk.plan import PlanClaude, PlanUnavailable
 from tradingdesk.records import Claim, Record
 from tradingdesk.tables import Evidence, Question, Thesis
 
+from . import options as own_options
 from . import queries as q
+from . import views
 
 log = logging.getLogger("deskapp")
 LONGEST_QUESTION = 1000
 
 
 class LookUp(Record):
-    kind: Literal["company", "theme", "forecast", "news", "economy"]
+    kind: Literal["company", "theme", "forecast", "news", "economy", "investments"]
     what: str
 
 
@@ -36,9 +39,22 @@ class Point(Record):
     claims: list[Claim]
 
 
+class View(Record):
+    """Whether to buy, hold or sell one stock or fund."""
+
+    ticker: str
+    call: Literal["buy", "hold", "sell"]
+    sure: Literal["low", "medium", "high"]
+    months: int = Field(description="How far ahead it looks")
+    why: list[Point] = Field(description="At most 3")
+    against: list[Point] = Field(description="At most 3")
+    changes_if: str = Field(description="What would change this view, in one sentence")
+
+
 class Reply(Record):
     look_up: list[LookUp] = Field(description="At most 4. Empty when you answer.")
     answer: list[Point] = Field(description="At most 6. Empty when you look something up.")
+    views: list[View] = Field(description="At most 6. Only when asked what to buy, keep or sell.")
 
 
 def open_client(env: Env) -> Client:
@@ -105,12 +121,12 @@ def answer(sessions: sessionmaker[Session], settings: Settings, client: Client, 
         records = standing(s, settings, now)
     evidence: list[int] = []
     for left in range(rules.rounds - 1, -1, -1):
-        written: list[Point] = []
+        written: list[Reply] = []
 
         def check(reply: Reply) -> None:
             if not reply.answer and not (reply.look_up and left):
                 raise ValueError("neither an answer nor something to look up")
-            written[:] = [p.model_copy(deep=True) for p in reply.answer]  # before claims are dropped
+            written[:] = [reply.model_copy(deep=True)]  # before claims are dropped
 
         result = run_agent(
             sessions, settings, client, "ask", Reply, evidence_ids=evidence[:rules.max_evidence],
@@ -120,7 +136,9 @@ def answer(sessions: sessionmaker[Session], settings: Settings, client: Client, 
             row = s.get_one(Question, question_id)
             row.run_ids = [*row.run_ids, result.run_id]
         if result.output.answer:
-            return checked(result.output.answer, written, records, text)
+            found = checked(result.output.answer, written[0].answer, records, text)
+            with sessions() as s:
+                return found | judged(s, result.output.views, written[0].views, records, text, now)
         with sessions() as s:
             for wish in result.output.look_up[:4]:
                 name, found, cited = look_up(s, settings, wish, now)
@@ -135,7 +153,9 @@ def earlier(s: Session, question: Question, count: int) -> list[dict]:
     rows = s.scalars(select(Question).where(
         or_(Question.id == question.chat_id, Question.chat_id == question.chat_id), Question.id < question.id,
         Question.status == "answered").order_by(Question.id.desc()).limit(count)).all()
-    return [{"question": r.text, "answer": " ".join(p["text"] for p in r.answer["points"])} for r in reversed(rows)]
+    return [{"question": r.text, "answer": " ".join(p["text"] for p in r.answer["points"])} | (
+        {"views": [{k: v[k] for k in ("ticker", "call", "sure", "day")} for v in views_given]} if (views_given := r.answer.get("views")) else {})
+        for r in reversed(rows)]
 
 
 def checked(points: list[Point], written: list[Point], records: dict, question: str) -> dict:
@@ -152,6 +172,32 @@ def checked(points: list[Point], written: list[Point], records: dict, question: 
                      "unknown_numbers": [shown for shown, value, digits in numbers(point.text)
                                          if value > 10 and not any(abs(value - x) <= .5 * 10 ** -digits + 1e-9 for x in said)]})
     return {"points": kept, "left_out": left_out}
+
+
+def judged(s: Session, found: list[View], written: list[View], records: dict, question: str, now: datetime) -> dict:
+    """The views that rest on what was looked up, with the price of the moment and warnings that code works out."""
+    companies = {r["ticker"]: r for name, r in records.items() if name.startswith("company: ") and isinstance(r, dict)}
+    goals, today = records["goals"] if isinstance(records["goals"], dict) else {}, now.astimezone(NEW_YORK).date()
+    kept, refused = [], []
+    for view, before in zip(found, written, strict=True):
+        ticker = view.ticker.strip().upper()
+        company = companies.get(ticker)
+        if any(v["ticker"] == ticker for v in kept):
+            continue
+        if reason := views.refused(company, ticker, today):
+            refused.append(reason)
+            continue
+        why, against = checked(view.why, before.why, records, question), checked(view.against, before.against, records, question)
+        if not why["points"]:
+            refused.append(f"{ticker}, because no reason for it held up")
+            continue
+        sources = sum(len(p["claims"]) for p in why["points"])
+        kept.append({
+            "ticker": ticker, "company": company["company"], "call": view.call, "owned": bool(company.get("you_own")), "months": min(max(view.months, 1), 60),
+            "sure": views.certainty(view.sure, company, sources), "why": why["points"], "against": against["points"], "changes_if": view.changes_if,
+            "price": company["price_usd"], "day": company["price_day"], "left_out": why["left_out"] + against["left_out"],
+            "warnings": views.warnings(view.call, company, goals, today)})
+    return {"views": kept, "refused_views": refused}
 
 
 SIZES = {"k": 1e3, "thousand": 1e3, "m": 1e6, "million": 1e6, "b": 1e9, "billion": 1e9, "t": 1e12, "trillion": 1e12}
@@ -197,6 +243,11 @@ def standing(s: Session, settings: Settings, now: datetime) -> dict:
     if watching := q.watchlist(s, now):
         records["watchlist"] = [{"ticker": w.ticker, "company": w.name, "price_usd": w.price, "past_day_pct": pct(w.day),
                                  "past_month_pct": pct(w.month)} for w in watching]
+    if mood := q.market_fear(s, now):
+        records["market_mood"] = {"fear_0_to_greed_100": mood.score, "in_words": mood.word, "a_week_ago": mood.week_ago,
+                                  "vix": mood.vix, "vix_day": mood.vix_day and mood.vix_day.isoformat()}
+    if owned := own(s, now):
+        records["what_you_own"] = owned
     if account is None:
         records["account"] = "practice trading has not started"
     else:
@@ -221,6 +272,17 @@ def standing(s: Session, settings: Settings, now: datetime) -> dict:
     return records
 
 
+def own(s: Session, now: datetime) -> dict | None:
+    """The owner's real holdings as shares of the whole. Amounts, account names and notes stay out."""
+    held = q.holdings(s, "CAD", now)
+    if not held.rows:
+        return None
+    return {"cash_pct": pct(held.cash / held.worth) if held.worth > 0 else None, "not_valued": [r.title for r in held.missing],
+            "industries": [{"industry": i.name, "share_pct": pct(i.part)} for i in held.industries],
+            "holdings": [{"ticker": r.listed or r.ticker, "company": r.title, "share_pct": pct(r.part), "gain_pct": pct(r.gain_pct), "priced_on": r.priced.isoformat()}
+                         for r in held.rows if r.kind != "cash"][:60]}
+
+
 def brief(f) -> dict:
     return {"id": f.id, "ticker": f.ticker, "company": f.name, "made_on": f.at.date().isoformat(), "stance": f.stance,
             "against": f.benchmark, "trading_days": f.horizon_days, "probability_pct": pct(f.probability, 0),
@@ -232,7 +294,7 @@ def look_up(s: Session, settings: Settings, wish: LookUp, now: datetime) -> tupl
     """The record's name, what it holds and the evidence behind it."""
     what = " ".join(wish.what.split())[:60]
     name = f"{wish.kind}: {what}".removesuffix(": ")
-    found = {"company": _company, "theme": _theme, "forecast": _forecast, "news": _news, "economy": _economy}[wish.kind](
+    found = {"company": _company, "theme": _theme, "forecast": _forecast, "news": _news, "economy": _economy, "investments": _investments}[wish.kind](
         s, settings, what, now)
     return (name, "not found", []) if found is None else (name, *found)
 
@@ -243,12 +305,44 @@ def _company(s: Session, settings: Settings, what: str, now: datetime):
     if c is None:
         return None
     news = [n.id for n in c.news]
-    return {"ticker": c.ticker, "company": c.name, "price_usd": c.price, "price_day": c.day and c.day.isoformat(),
+    return about(s, c, now) | {"ticker": c.ticker, "company": c.name, "price_usd": c.price, "price_day": c.day and c.day.isoformat(),
             "moves_pct": {k: pct(v) for k, v in c.moves}, "lowest_close_usd": c.low, "highest_close_usd": c.high,
             "company_value_usd": c.value and round(c.value), "accounts_of_the_past_year": reported(c.ratios), "shares_bet_against_pct": c.short,
             "linked_to": [{"theme": r.theme, "because": r.mechanism, "direction": "gains" if r.bullish else "loses"} for r in c.reasons],
             "ties": [{"kind": t.kind, "company": t.name} for t in c.ties],
             "forecasts": [brief(f) | {"case": f.summary} for f in c.forecasts], "news_evidence_ids": news}, news
+
+
+def about(s: Session, c, now: datetime) -> dict:
+    """What the app knows of a company beyond the research: its events and owners, deals, and whether the owner has it."""
+    today, e = now.astimezone(NEW_YORK).date(), q.company_events(s, c.ticker, now)
+    found, missing = {}, []
+    if not c.fund:
+        missing += [] if c.ratios.until else ["accounts"]
+        missing += [] if e.collected else ["results days, insiders and large owners"]
+        missing += [] if c.short is not None else ["bets against it"]
+    if e.next:
+        found["next_results_estimate"] = e.next.day.isoformat()
+    if moves := [{"day": r.day.isoformat(), "price_move_pct": pct(r.move)} for r in e.results[:4] if r.move is not None]:
+        found["after_past_results"] = moves
+    if e.collected:
+        i = e.insiders
+        found["insiders_past_6_months"] = {"buyers": i.buyers, "bought_usd": round(i.bought), "sellers": i.sellers, "sold_usd": round(i.sold)}
+        found["large_owners"] = [{"name": o.name, "share_pct": round(o.percent, 1), "wants_a_say": o.active} for o in e.owners[:5]]
+    if e.dividends and e.dividends.of_price:
+        found["dividends_pct_of_price"] = pct(e.dividends.of_price)
+    closes = [d.close for d in c.days]
+    if swings := own_options.swings(closes):
+        found["yearly_swings_pct"] = pct(swings, 0)
+    if deal := next((d for d in q.takeovers(s, now) if any(p.ticker == c.ticker for p in d.companies)), None):
+        found["takeover"] = {"companies": [p.name for p in deal.companies], "stage": deal.stage, "last_filing": deal.last.date().isoformat()}
+    held = [r for r in q.holdings(s, "CAD", now).rows if c.ticker in (r.listed, r.ticker)]
+    if held:
+        cost = sum(r.cost for r in held if r.cost) if all(r.cost for r in held) else 0
+        found["you_own"] = {"share_of_everything_pct": pct(sum(r.part or 0 for r in held)), "gain_pct": pct(sum(r.shown for r in held) / cost - 1) if cost else None}
+    if c.price and c.day and today - c.day > views.OLDEST_PRICE:
+        found["price_is_old"] = True
+    return found | {"not_collected": missing}
 
 
 def reported(r) -> dict | None:
@@ -299,8 +393,20 @@ def _news(s: Session, settings: Settings, what: str, now: datetime):
 
 
 def _economy(s: Session, settings: Settings, what: str, now: datetime):
-    return {"figures": [{"name": f.name, "value": f.value, "note": f.note, "date": f.day.isoformat()} for f in q.figures(s, settings, now)],
+    w = q.world(s, now)
+    beyond = {"geopolitical_risk_100_is_usual": round(w.risk.level)} if w.risk else {}
+    if lanes := [{"lane": x.name, "ships_against_a_year_ago_pct": pct(x.change, 0)} for x in w.lanes if x.change is not None and abs(x.change) >= .1]:
+        beyond["sea_lanes_that_changed"] = lanes
+    return beyond | {"figures": [{"name": f.name, "value": f.value, "note": f.note, "date": f.day.isoformat()} for f in q.figures(s, settings, now)],
             "coming_up": [{"day": e.day.isoformat(), "event": e.name} for e in q.calendar(s, settings, now)]}, []
+
+
+def _investments(s: Session, settings: Settings, what: str, now: datetime):
+    """Crypto, metals, property and bonds, for comparison."""
+    found = q.other_investments(s, now).groups
+    return ({kind: [{"name": r.title, "fund_or_coin": r.symbol, "price_usd": r.price, "past_month_pct": pct(r.month), "past_3_months_pct": pct(r.quarter),
+                     "past_year_pct": pct(r.year), "yearly_swings_pct": pct(r.swings, 0), "compared_with_stocks": r.words} for r in rows]
+             for kind, rows in found.items()}, []) if found else None
 
 
 def plain_claims(claims) -> list[dict]:

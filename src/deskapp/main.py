@@ -73,7 +73,7 @@ AGENTS = {"triage": "News sorter", "macro_research": "Theme researcher", "macro_
           "chain_research": "Company chain researcher", "chain_links": "Company chain writer", "company_map": "Supplier and customer reader",
           "company_research": "Company researcher", "thesis": "Forecast writer", "skeptic": "Forecast reviewer",
           "portfolio_manager": "Portfolio manager", "ask": "Answers to your questions"}
-QUICK = ["What are my main risks?", "Does my portfolio fit my goals?", "What changed today that affects what I hold?",
+QUICK = ["What should I buy, keep or sell now?", "What are my main risks?", "Does my portfolio fit my goals?", "What changed today that affects what I hold?",
          "Which forecast looks weakest, and why?"]
 LARGEST_FORM, LARGEST_CODE_FORM, LARGEST_FILE_FORM = 20_000, 60_000, 3_000_000  # bytes
 LONGEST_NOTE = 5000  # characters
@@ -442,13 +442,13 @@ class Desk:
         return self.page("search.html", request, words=words, results=results)
 
     def ask(self, request: Request, s: Session, now: datetime) -> Response:
-        return self.page("ask.html", request, chats=q.chats(s), quick=QUICK, chat=None, longest=LONGEST_QUESTION, busy=False,
+        return self.page("ask.html", request, chats=q.chats(s), past=q.past_views(s, now), quick=QUICK, chat=None, longest=LONGEST_QUESTION, busy=False,
                          started=request.query_params.get("q", "")[:LONGEST_QUESTION], billing=self.env.claude_billing)
 
     def chat(self, request: Request, s: Session, now: datetime) -> Response:
         active = self.asker.current
         questions = found(q.chat(s, request.path_params["id"], active))
-        return self.page("ask.html", request, chats=[], quick=[], chat=questions, longest=LONGEST_QUESTION, started="",
+        return self.page("ask.html", request, chats=[], past=[], quick=[], chat=questions, longest=LONGEST_QUESTION, started="",
                          busy=request.query_params.get("busy") == "1", billing=self.env.claude_billing)
 
     def goals(self, request: Request, s: Session, now: datetime) -> Response:

@@ -35,7 +35,7 @@ from tradingdesk.tables import (
 from tradingdesk.trading import account_now, market_now
 from tradingdesk.watching import held_rows, reached, restated, watched
 
-from . import alternatives, companymap, deals, events, fear, financials
+from . import alternatives, companymap, deals, events, fear, financials, views
 from . import holdings as own
 from . import options as own_options
 from .result_chart import result_chart
@@ -464,7 +464,8 @@ def chats(session: Session, limit: int = 20) -> list[Question]:
 RECORDS = {"account": ("Practice account", "/portfolio"), "risk": ("Risk", "/portfolio"), "limits": ("Safety limits", "/portfolio"),
            "goals": ("Your goals", "/goals"), "goal_checks": ("Your goals", "/goals"), "themes": ("Themes", "/themes"),
            "forecasts": ("Forecasts", "/forecasts"), "broker": ("Interactive Brokers", "/broker"), "watchlist": ("Watchlist", "/watchlist"),
-           "economy": ("The economy", "/markets")}
+           "economy": ("The economy", "/markets"), "market_mood": ("Fear and volatility", "/"), "what_you_own": ("What you own", "/holdings"),
+           "investments": ("Crypto, gold and more", "/other")}
 
 
 def chat(session: Session, chat_id: int, active: int | None) -> list[Item] | None:
@@ -474,10 +475,31 @@ def chat(session: Session, chat_id: int, active: int | None) -> list[Item] | Non
         return None
     return [Item(id=r.id, text=r.text, asked_at=r.asked_at, error=r.error,
                  status="stopped" if r.status == "working" and r.id != active else r.status, looked_up=len(r.run_ids),
-                 left_out=r.answer["left_out"] if r.answer else 0, points=[
-                     Item(text=p["text"], unknown=p["unknown_numbers"], claims=sourced(session, p["claims"]),
-                          records=list(dict.fromkeys(filter(None, (_record(session, n) for n in p["records"])))))
-                     for p in (r.answer["points"] if r.answer else [])]) for r in rows]
+                 left_out=r.answer["left_out"] if r.answer else 0, points=_points(session, r.answer["points"] if r.answer else []), refused=(r.answer or {}).get("refused_views", []),
+                 views=[Item(**v | {"why": _points(session, v["why"]), "against": _points(session, v["against"]), "words": views.WORDS[v["call"], v["owned"]],
+                                    "day": date.fromisoformat(v["day"])}) for v in (r.answer or {}).get("views", [])]) for r in rows]
+
+
+def _points(session: Session, points: Iterable[dict]) -> list[Item]:
+    return [Item(text=p["text"], unknown=p["unknown_numbers"], claims=sourced(session, p["claims"]),
+                 records=list(dict.fromkeys(filter(None, (_record(session, n) for n in p["records"]))))) for p in points]
+
+
+def past_views(session: Session, now: datetime, limit: int = 30) -> list[Item]:
+    """Earlier calls to buy or sell, with what the price did since. Of the same call on the same price day, one counts."""
+    rows = session.execute(select(Question.id, Question.chat_id, Question.answer).where(
+        Question.status == "answered", Question.asked_at > now - timedelta(days=400)).order_by(Question.id.desc()).limit(300)).all()
+    given = {}
+    for r in rows:
+        for v in r.answer.get("views", []):
+            if v["call"] != "hold":
+                given.setdefault((v["ticker"], v["day"]), (r.chat_id or r.id, v))
+    given = list(given.values())[:limit]
+    if not given:
+        return []
+    closes = history(session, {MARKET, *(v["ticker"] for _, v in given)}, min(date.fromisoformat(v["day"]) for _, v in given), now)
+    return [Item(chat=chat_id, ticker=v["ticker"], name=v["company"], words=views.WORDS[v["call"], v["owned"]], since=after)
+            for chat_id, v in given if (after := views.since(v, closes.get(v["ticker"], []), closes.get(MARKET, [])))]
 
 
 def _record(session: Session, name: str) -> tuple[str, str] | None:
