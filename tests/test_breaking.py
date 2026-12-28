@@ -318,7 +318,8 @@ def test_each_source_keeps_its_own_pace_and_nights_are_slower(sessions, settings
     watch(sessions, settings, env, Clock(), 5, collected)
     assert [t for name, t in collected if name == "sec_breaking"] == [0, 60, 120, 180, 240, 300]
     assert [t for name, t in collected if name == "headlines"] == [0, 300]
-    assert not {"x_breaking", "trading_halts"} & {name for name, _ in collected}  # turned off in the settings
+    assert "x_breaking" not in {name for name, _ in collected}  # turned off in the settings
+    assert [t for name, t in collected if name == "trading_halts"] == [0, 60, 120, 180, 240, 300]
     night = []
     watch(sessions, settings, env, Clock(datetime(2026, 12, 29, 5, 0, tzinfo=UTC)), 14, night)
     assert [t for name, t in night if name == "sec_breaking"] == [0]

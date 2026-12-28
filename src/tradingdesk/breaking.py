@@ -319,7 +319,8 @@ def confirmed_by(reports: Sequence[Evidence]) -> str | None:
 
 
 # Nasdaq's codes: https://www.nasdaqtrader.com/Trader.aspx?id=TradeHaltCodes
-HALT_REASONS = {"T1": "for news to come", "T2": "while its news was coming out", "T12": "because an exchange asked it for information",
+HALT_REASONS = {"M1": "for a change to the shares, such as a split", "H11": "by order of a regulator",
+                "T1": "for news to come", "T2": "while its news was coming out", "T12": "because an exchange asked it for information",
                 "LUDP": "after a sharp move", "LUDS": "after a sharp move", "T5": "after a sharp move", "H10": "by order of the SEC"}
 
 

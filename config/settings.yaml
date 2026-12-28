@@ -96,7 +96,7 @@ collectors:
   # For the breaking-news monitor, which runs them much more often than this. See `monitor` below.
   sec_breaking: {interval_minutes: 30, lookback_days: 1}
   headlines: {interval_minutes: 30, lookback_days: 1}
-  trading_halts: {enabled: false, interval_minutes: 30, lookback_days: 1}  # off until Nasdaq's full terms have been read
+  trading_halts: {interval_minutes: 30, lookback_days: 1}  # free. Nasdaq forbids changing or misrepresenting it
   x_breaking: {enabled: false, interval_minutes: 30, lookback_days: 1}  # off for the same reasons as x
 
 # Only publishers that allow automated reading. Newspapers and press-release wires mostly don't.

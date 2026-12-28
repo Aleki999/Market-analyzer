@@ -84,7 +84,7 @@ Tests need stored prices. The first run fetches about 70 trading days, so load a
 | Collector | What it saves | What you need in `.env` |
 |---|---|---|
 | `massive_news`, `massive_prices`, `massive_splits`, `massive_dividends`, `massive_tickers`, `massive_shares`, `massive_short_interest` | News, daily prices of all US stocks, splits, dividends, the list of tickers, short interest | `MASSIVE_API_KEY` ([free](https://massive.com/stocks), end-of-day, personal use) |
-| `sec_breaking`, `headlines`, `trading_halts`, `x_breaking` | Fast sources of the breaking-news monitor | `SEC_USER_AGENT` for the first, `X_BEARER_TOKEN` for the last. The last two are off |
+| `sec_breaking`, `headlines`, `trading_halts`, `x_breaking` | Fast sources of the breaking-news monitor | `SEC_USER_AGENT` for the first, `X_BEARER_TOKEN` for the last. The last is off |
 | `sec_market` | Sales, profit, equity and share counts of every company that reports to the SEC, for the stock search | `SEC_USER_AGENT` |
 | `sec_events` | Results days, insiders' trades and large owners of the companies you follow or research | `SEC_USER_AGENT` |
 | `bank_of_canada` | Daily exchange rates in Canadian dollars | nothing |
@@ -165,7 +165,7 @@ The feed also shows which accounts were right, 1, 5 and 20 days later. Not every
 | Futures | A fund that follows the same price, such as USO for oil |
 | Options | The stock only, since there are no past prices of option contracts |
 
-**Trading halts are off** until Nasdaq's full terms for its feed have been read. With them, an alert would say when trading in the stock was stopped.
+**Trading halts** come from [Nasdaq's free feed](https://www.nasdaqtrader.com/Trader.aspx?id=TradeHaltRSS), which covers all US exchanges. An alert says when trading in the stock was stopped. Using the feed means accepting [its terms](https://www.nasdaqtrader.com/content/administrationsupport/agreementstrading/THRSSFeedTermsCond.pdf).
 
 ## Find what is growing
 
