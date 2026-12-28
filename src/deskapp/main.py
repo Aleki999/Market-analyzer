@@ -67,9 +67,10 @@ SOURCES = {
     "bank_of_canada": "Exchange rates of the Bank of Canada", "sec_events": "Results, insiders and large owners", "massive_dividends": "Dividends",
     "fred": "Economic figures", "fred_calendar": "Economic calendar", "fomc_calendar": "Fed meeting dates",
     "government": "Government releases", "gdelt": "World news counts", "bluesky": "Bluesky posts", "x": "X posts",
-    "world_news": "World headlines", "sec_market": "Accounts of all companies", "official_feeds": "Official announcements", "hacker_news": "Technology stories"}
+    "world_news": "World headlines", "sec_market": "Accounts of all companies", "official_feeds": "Official announcements", "sec_breaking": "New company filings, every minute", "headlines": "Headlines about companies",
+    "trading_halts": "Trading halts", "x_breaking": "Chosen X accounts", "hacker_news": "Technology stories"}
 
-AGENTS = {"triage": "News sorter", "macro_research": "Theme researcher", "macro_themes": "Theme writer",
+AGENTS = {"triage": "News sorter", "breaking": "Breaking-news reader", "macro_research": "Theme researcher", "macro_themes": "Theme writer",
           "chain_research": "Company chain researcher", "chain_links": "Company chain writer", "company_map": "Supplier and customer reader",
           "company_research": "Company researcher", "thesis": "Forecast writer", "skeptic": "Forecast reviewer",
           "portfolio_manager": "Portfolio manager", "ask": "Answers to your questions"}
@@ -214,7 +215,7 @@ class Desk:
         stocks = brief.to_watch(s, recent, now, forecasts=forecasts, watching=watching, movers=[*up, *down], held=held)
         return self.page("home.html", request, account=account, halts=q.halts(s), today=now.astimezone(NEW_YORK).date(),
                          opens_with=self.settings.account.paper_equity_usd, overview=q.overview(s, now), mood=brief.mood(recent),
-                         news=brief.top_news(recent, picked or None), picked=picked, stocks=stocks, industries=industries,
+                         fresh=q.breaking_events(s, now, since=now - timedelta(hours=24), confirmed=True, limit=3), news=brief.top_news(recent, picked or None), picked=picked, stocks=stocks, industries=industries,
                          topics=brief.rising_topics(s, now), fear=q.market_fear(s, now), indexes=q.funds(s, q.INDEXES, now), day_shown=q.latest_day(s, now),
                          themes=q.themes(s, now), calendar=sorted([*q.calendar(s, self.settings, now), *q.coming_events(s, {w.ticker for w in watching} | held | {h for _, r in held_rows(s) if (h := r["listed"])}, now)], key=lambda e: e.day),
                          figures=q.figures(s, self.settings, now), forecasts=forecasts[:4],
@@ -424,6 +425,10 @@ class Desk:
         about = q.SECTORS[q.INDUSTRIES[industry]].lower() if industry else topic and topic.replace("_", " ")
         return self.page("news.html", request, items=items, kind=kind, important=important, kinds=q.KINDS, tone=tone, about=about,
                          more=urlencode({k: v for k, v in more.items() if v}))
+
+    def breaking(self, request: Request, s: Session, now: datetime) -> Response:
+        return self.page("breaking.html", request, b=q.breaking(s, self.settings, now), limit=self.settings.monitor.alerts_per_day,
+                         phone=bool(self.env.telegram_bot_token and self.env.telegram_chat_id))
 
     def research(self, request: Request, s: Session, now: datetime) -> Response:
         return self.page("research.html", request, health=check_health(self.read, self.settings, self.env), runs=q.runs(s),
@@ -784,7 +789,7 @@ class Desk:
                 screen("/company/{ticker}/options", self.options), button("/company/{ticker}/options", self.look_up_options),
                 screen("/watchlist", self.watchlist), button("/watchlist", self.watch), button("/alerts", self.add_alert),
                 button("/alerts/remove", self.remove_alert), screen("/screener", self.screener),
-                screen("/news", self.news), screen("/research", self.research),
+                screen("/news", self.news), screen("/news/breaking", self.breaking), screen("/research", self.research),
                 screen("/search", self.search), screen("/search.json", self.search),
                 screen("/ask", self.ask), screen("/ask/{id:int}", self.chat), button("/ask", self.ask_question),
                 screen("/goals", self.goals), button("/goals", self.save_goals),

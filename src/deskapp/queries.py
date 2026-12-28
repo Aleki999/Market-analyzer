@@ -15,6 +15,8 @@ from sqlalchemy import func, or_, select, text, true
 from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.orm import Session, aliased
 
+from tradingdesk.aftermath import AFTER, known_at, moves, scores
+from tradingdesk.breaking import TYPES, halts as trading_halts, new_york_day, today as read_today
 from tradingdesk.budget import NEW_YORK
 from tradingdesk.calendar import horizon_end, order_day
 from tradingdesk.chains import last_chain, live_themes
@@ -25,11 +27,12 @@ from tradingdesk.config import Settings
 from tradingdesk.daily import STEPS, is_paused
 from tradingdesk.goals import Goals, current_goals, with_goals
 from tradingdesk.macro import coming_up, official_figures
+from tradingdesk.monitor import SILENT_AFTER, last_sign
 from tradingdesk.paper import day_loss, open_halts, positions
 from tradingdesk.risk import Account, Decision, Idea, decide_buy
 from tradingdesk.signals import MARKET, crowding, share_counts
 from tradingdesk.tables import (
-    AccountDay, AgentRun, Asset, Bar, BrokerReading, ChainLink, CompanyCode, CompanyEvent, CompanyRelation, DailyRun, DailyStep, DealFiling, Dividend, Evidence, Fill, Note, Observation,
+    AccountDay, AgentRun, Asset, Bar, BreakingEvent, BreakingRead, BrokerReading, ChainLink, CompanyCode, CompanyEvent, CompanyRelation, DailyRun, DailyStep, DealFiling, Dividend, Evidence, Fill, Note, Observation,
     Order, PriceAlert, Proposal, Question, RiskDecision, Strategy, StrategyPractice, StrategyRun, Theme, ThemeChain, ThemeUpdate, Thesis, Triage, Verdict, Watched,
 )
 from tradingdesk.trading import account_now, market_now
@@ -57,6 +60,7 @@ VERSUS = {"SPY": "the S&P 500", "QQQ": "the Nasdaq 100", "IWM": "small companies
           "XLK": "technology stocks", "XLP": "makers of everyday goods", "XLRE": "real estate stocks", "XLU": "utilities",
           "XLV": "health care stocks", "XLY": "consumer stocks"}
 STOCKS = ("CS", "ADRC")  # common stock, and foreign companies listed in the US
+TRACKED_DAYS = 180  # of breaking news
 MOVER_PRICE, MOVER_VALUE = 5, 20_000_000  # leave out penny stocks and thin trading, which jump every day
 
 
@@ -1048,6 +1052,44 @@ def news(session: Session, now: datetime, *, ticker: str | None = None, kind: st
     return [Item(id=e.id, title=e.title, url=web_link(e.url), outlet=outlet(e), at=e.published_at or e.first_seen_at,
                  tickers=list(dict.fromkeys(t.tickers if t else e.tickers))[:4], important=bool(t and t.relevance == 3),
                  kind=KINDS[e.kind], sentiment=t and t.sentiment) for e, t in rows]
+
+
+def breaking_events(session: Session, now: datetime, *, since: datetime, confirmed: bool = False, limit: int | None = None) -> list[Item]:
+    """Breaking news, newest first, with its reports."""
+    query = select(BreakingEvent).where(BreakingEvent.made_at > since, BreakingEvent.made_at <= now)
+    if confirmed:
+        query = query.where(BreakingEvent.confirmed_at.is_not(None))
+    rows = session.scalars(query.order_by(func.coalesce(BreakingEvent.confirmed_at, BreakingEvent.made_at).desc(), BreakingEvent.id.desc()).limit(limit)).all()
+    reports = {e.id: e for e in session.scalars(select(Evidence).where(Evidence.id.in_({i for r in rows for i in r.evidence_ids})))}
+    called, found = names(session, {r.ticker for r in rows}), []
+    stopped = trading_halts(session, {r.ticker for r in rows}, since)
+    for r in rows:
+        own = [reports[i] for i in r.evidence_ids if i in reports]
+        halt = stopped.get(r.ticker)
+        found.append(Item(id=r.id, ticker=r.ticker, name=called[r.ticker], direction=r.direction, kind=TYPES[r.event_type], headline=r.headline, important=r.importance == 3,
+                          by=r.confirmed_by, at=known_at(r), told=r.told_at is not None, halted=halt.halted_at if halt and abs(halt.halted_at - known_at(r)) < timedelta(hours=6) else None,
+                          reports=[Item(outlet="SEC filing" if e.kind == "filing" else outlet(e), url=web_link(e.url), at=e.published_at or e.first_seen_at) for e in own], row=r))
+    return found
+
+
+def breaking(session: Session, settings: Settings, now: datetime) -> Item:
+    """The monitor's state, what it found, and what the stocks did afterwards."""
+    everything = breaking_events(session, now, since=now - timedelta(days=TRACKED_DAYS))
+    rows = [e.row for e in everything]
+    after = moves(session, rows, now)
+    for e in everything:
+        e.move = after.get(e.id)
+    sure, alone = [r for r in rows if r.confirmed_at], [r for r in rows if not r.confirmed_at]
+    groups = [("All confirmed news", sure), *((name, [r for r in sure if r.event_type == key]) for key, name in TYPES.items()), ("Only one source", alone)]
+    record = [Item(name=name, count=len(some), scores={x.days: x for x in scored}) for name, some in groups if (scored := scores(some, after, settings))]
+    sign, (arrived, by_claude, dropped) = last_sign(session), read_today(session, now)
+    at = sign and datetime.fromisoformat(sign["at"])
+    posts = session.execute(select(BreakingRead, Evidence).join(Evidence, Evidence.id == BreakingRead.evidence_id).where(
+        Evidence.source == "x_breaking", Evidence.first_seen_at > now - timedelta(days=1)).order_by(Evidence.id.desc()).limit(20)).all()
+    return Item(on=settings.monitor.enabled, at=at, running=bool(at and now - at < SILENT_AFTER), problem=sign and sign["problem"], arrived=arrived, by_claude=by_claude,
+                dropped=dropped.most_common(), alerts=session.scalar(select(func.count()).where(BreakingEvent.told_at >= new_york_day(now))),
+                confirmed=[e for e in everything if e.by][:40], alone=[e for e in everything if not e.by][:15], record=record, after=AFTER, days=TRACKED_DAYS,
+                posts=[Item(tickers=[c["ticker"] for c in r.companies], url=web_link(e.url), at=e.published_at) for r, e in posts])
 
 
 # --- the research itself

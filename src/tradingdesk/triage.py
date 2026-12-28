@@ -26,6 +26,8 @@ KINDS = ("news", "filing", "macro", "social")
 TOO_BROAD = {*get_args(EventType), "economy", "market", "markets", "stock_market", "stocks", "news",
              "business", "technology", "guidance", "revenue", "sales", "regulation", "litigation", "lawsuit", "dividend",
              "dividends", "mergers_and_acquisitions", "acquisition", "acquisitions"}
+# Collected only for the breaking-news monitor. Tagging them too would cost more of the plan and tilt the signals.
+FOR_THE_MONITOR = ("headlines", "x_breaking")
 GIVE_UP_AFTER = 2  # bad replies about one item on its own
 
 
@@ -67,7 +69,7 @@ def waiting(session: Session, settings: Settings, as_of: datetime, days: int | N
     start = as_of - timedelta(days=days or settings.triage.lookback_days)
     return list(session.scalars(
         select(Evidence.id).where(
-            Evidence.kind.in_(KINDS), Evidence.duplicate_of.is_(None), Evidence.withdrawn_at.is_(None),
+            Evidence.kind.in_(KINDS), Evidence.source.not_in(FOR_THE_MONITOR), Evidence.duplicate_of.is_(None), Evidence.withdrawn_at.is_(None),
             Evidence.first_seen_at > start, Evidence.first_seen_at <= as_of,
             *[not_(Evidence.title.icontains(phrase, autoescape=True))
               for phrase in settings.triage.skip_titles],

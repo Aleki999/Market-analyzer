@@ -27,7 +27,7 @@ from tradingdesk.evidence import add_evidence
 from tradingdesk.paper import settle
 from tradingdesk.risk import price_tick
 from tradingdesk.tables import (
-    AgentRun, Asset, Bar, CalendarEvent, Candidate, ChainLink, CollectorRun, CompanyRelation, DailyRun,
+    AgentRun, Asset, Bar, BreakingEvent, BreakingRead, CalendarEvent, CollectorState, TradingHalt, Candidate, ChainLink, CollectorRun, CompanyRelation, DailyRun,
     CompanyCode, CompanyEvent, DailyStep, DealFiling, Dividend, HoldingsImport, Note, Observation, Order, OwnerGoals, PriceAlert, Proposal, Question, RiskDecision, Signal, Strategy, StrategyPractice, StrategyRun, Theme, ThemeChain, ThemeUpdate, Thesis, Triage,
     Verdict, Watched,
 )
@@ -133,6 +133,16 @@ SHORT_NEWS = [
     (None, "Bank Review", "Regional banks raise reserves for offices", 10.3, "bearish", "financials", "office_loans", 2),
     (None, "Energy desk", "Pipeline returns to full pressure", 11.5, "bullish", "energy", "pipelines", 2),
     (None, "Chip Ledger", "Phone makers trim chip orders", 12.4, "bearish", "technology", "phone_demand", 2)]
+
+# Breaking news: ticker, outlets, title, quote, trading days ago, direction, kind, importance.
+BREAKING = [
+    ("NGTX", None, "Northgrid agreed to supply transformers worth $900 million to a group of utilities.", "a five-year supply agreement worth $900 million", 0, "bullish", "contract", 3),
+    ("CELL", ("Battery Report", "Ohio Ledger"), "Cellwright stopped work at its Ohio plant after a fire.", "work at the plant has stopped", 0, "bearish", "supply", 3),
+    ("SKYF", ("Aviation Monitor",), "Skyferry is said to be in talks about a sale.", "is in early talks about a sale", 0, "bullish", "takeover", 2),
+    ("SNKR", None, "Sunday Snacks lowered its sales forecast for the year.", "now expects sales to fall by 6%", 6, "bearish", "outlook", 3),
+    ("MDWL", None, "The regulator approved a second use of Meadowell's tablet.", "approved the tablet for a second use", 12, "bullish", "regulator", 3),
+    ("LGHT", ("Harbor Notes", "Shipping Daily"), "A court ordered Lighterage to pay $120 million over an oil spill.", "ordered to pay $120 million", 19, "bearish", "legal", 2),
+    ("BRSS", None, "Brasswell's chief executive is leaving at once.", "resigned with immediate effect", 27, "bearish", "leadership", 2)]
 
 THEMES = [
     dict(name="Data centers are outgrowing the power grid", stage="building", direction="bullish", confidence=.78,
@@ -282,6 +292,7 @@ def fill(sessions: sessionmaker[Session], settings: Settings, now: datetime) -> 
         links = _chains(s, themes, evidence, now)
         _candidates(s, settings, links, now)
         _collectors(s, settings, now)
+        _breaking(s, days, now)
         _daily(s, now)
         theses = _forecasts(s, days, themes, links, evidence, now)
         _view(s, theses, evidence, days, now)
@@ -542,6 +553,25 @@ def _watchlist(s: Session, days: list[date], now: datetime) -> None:
     for ticker, rises, times in (("NGTX", True, 1.04), ("CELL", False, .7), ("MDWL", True, 1.5)):
         close = s.query(Bar.close).filter(Bar.symbol == ticker, Bar.start == new_york(days[-15])).scalar()
         s.add(PriceAlert(ticker=ticker, rises=rises, price=round(close * times, 2), set_at=set_at, told_at=now if ticker == "NGTX" else None))
+
+
+def _breaking(s: Session, days: list[date], now: datetime) -> None:
+    for i, (ticker, outlets, headline, quote, ago, direction, kind, importance) in enumerate(BREAKING):
+        at = now - timedelta(minutes=25 + 40 * i) if not ago else new_york(days[-ago - 1], 8, 20)
+        run, ids = _run(s, "breaking", at), []
+        for n, name in enumerate(outlets or (None,)):
+            title = f"{COMPANIES[ticker][0]}: 8-K (Entry into a Material Definitive Agreement)" if name is None else f"{headline.rstrip('.')} ({name})"
+            evidence, _ = add_evidence(s, source="sec_filings" if name is None else "headlines", kind="news" if name else "filing", author=name or COMPANIES[ticker][0],
+                                       url=f"https://example.com/breaking/{i}-{n}", title=title, text=f"The company said {quote}.", tickers=[ticker],
+                                       published_at=at - timedelta(minutes=4), first_seen_at=at)
+            s.add(BreakingRead(evidence_id=evidence, run_id=run.id, read_at=at, companies=[{"ticker": ticker, "direction": direction}]))
+            ids.append(evidence)
+        by = "official" if outlets is None else "outlets" if len(outlets) > 1 else None
+        s.add(BreakingEvent(ticker=ticker, direction=direction, event_type=kind, importance=importance, headline=headline, evidence_ids=ids, made_at=at,
+                            claims=[{"statement": headline, "evidence_id": ids[0], "quote": quote}], confirmed_at=at if by else None, confirmed_by=by,
+                            told_at=at if by and importance == 3 else None))
+    s.add(TradingHalt(symbol="CELL", reason="LUDP", halted_at=now - timedelta(minutes=58), first_seen_at=now - timedelta(minutes=57)))
+    s.add(CollectorState(collector="_monitor", state={"at": now.isoformat(), "problem": None}))
 
 
 def _themes(s: Session, run: AgentRun, evidence: list[int], now: datetime) -> list[Theme]:

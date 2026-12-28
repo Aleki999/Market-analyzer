@@ -3,7 +3,7 @@
 import os
 from datetime import date, time
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
@@ -158,6 +158,27 @@ class AskConfig(Strict):
     remembered: int = Field(ge=0, le=20)  # earlier questions of the same chat
 
 
+class MonitorConfig(Strict):
+    enabled: bool
+    keep_awake: bool
+    seconds: dict[str, Annotated[int, Field(ge=60)]]
+    quiet_seconds: int = Field(ge=60)
+    max_age_hours: float = Field(gt=0, le=24)
+    words: list[str] = Field(min_length=1)
+    common_names: list[str]
+    filing_items: list[str]
+    min_dollar_volume: float = Field(ge=0)
+    min_price: float = Field(ge=0)
+    headlines_per_hour: int = Field(gt=0)
+    items_per_day: int = Field(ge=0)
+    batch_size: int = Field(gt=0, le=20)
+    text_chars: int = Field(gt=0)
+    same_event_hours: float = Field(gt=0)
+    alerts_per_day: int = Field(ge=0)
+    x_accounts: list[Annotated[str, Field(pattern=r"^\w{1,15}$")]] = Field(max_length=20)
+    x_daily_post_cap: int = Field(ge=0)
+
+
 class Settings(Strict):
     account: Account
     budget: Budget
@@ -169,6 +190,7 @@ class Settings(Strict):
     collectors: dict[str, CollectorConfig]
     feeds: dict[str, str]
     news: NewsConfig
+    monitor: MonitorConfig
     x_daily_post_cap: int = Field(ge=0)
     social_text_days: int = Field(gt=0)
     benchmarks: list[str]

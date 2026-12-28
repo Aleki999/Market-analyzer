@@ -166,6 +166,31 @@ class TriageReport(Record):
     items: list[TriagedItem]
 
 
+BreakingType = Literal["takeover", "results", "outlook", "contract", "regulator", "legal", "product", "money_trouble",
+                       "leadership", "security_incident", "supply", "policy", "other"]
+
+
+class BreakingCompany(Record):
+    company: str
+    ticker: str
+    direction: Literal["bullish", "bearish", "unclear"] = Field(description="What the news means for this stock")
+
+
+class BreakingItem(Record):
+    evidence_id: int
+    headline: str = Field(description="What happened, in one plain sentence of at most 25 words")
+    event_type: BreakingType
+    is_new: bool = Field(description="False for opinion, a recap, a preview or old news")
+    importance: int = Field(ge=0, le=3)
+    manipulation_risk: Literal["low", "medium", "high"]
+    companies: list[BreakingCompany] = Field(description="At most 3, the most affected first")
+    claims: list[Claim] = Field(description="The one or two facts that the headline rests on")
+
+
+class BreakingReport(Record):
+    items: list[BreakingItem]
+
+
 class SmokeReport(Record):
     summary: str
     claims: list[Claim]

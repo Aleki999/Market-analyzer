@@ -11,7 +11,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
-from .records import Industry, Sentiment
+from .records import BreakingType, Industry, Sentiment
 
 EVIDENCE_KINDS = ("news", "filing", "macro", "social", "web", "test")
 
@@ -654,6 +654,57 @@ class DealFiling(Base):
     parties: Mapped[list] = mapped_column(JSONB)
     first_seen_at: Mapped[datetime]
     backfilled: Mapped[bool] = mapped_column(server_default=false())
+
+
+class BreakingRead(Base):
+    """What the breaking-news monitor did with one piece of evidence. Holds no text of a social post."""
+
+    __tablename__ = "breaking_reads"
+    __table_args__ = (UniqueConstraint("evidence_id"), Index(None, "read_at"))
+
+    evidence_id: Mapped[int] = mapped_column(ForeignKey("evidence.id"))
+    run_id: Mapped[int | None] = mapped_column(ForeignKey("agent_runs.id"))  # none if a rule decided
+    read_at: Mapped[datetime]
+    dropped: Mapped[str | None]  # why it went no further
+    companies: Mapped[list[dict]] = mapped_column(server_default=text("'[]'::jsonb"))  # ticker and direction
+
+
+class BreakingEvent(Base):
+    """One piece of breaking news about one stock or fund, with every report of it. Nothing trades on it."""
+
+    __tablename__ = "breaking_events"
+    __table_args__ = (
+        CheckConstraint(one_of("direction", "bullish", "bearish", "unclear"), name="direction"),
+        CheckConstraint(one_of("event_type", *get_args(BreakingType)), name="event_type"),
+        CheckConstraint(one_of("confirmed_by", "official", "outlets"), name="confirmed_by"),
+        CheckConstraint("(confirmed_at is null) = (confirmed_by is null)", name="confirmed"),
+        CheckConstraint("importance between 0 and 3", name="importance"),
+        Index(None, "ticker", "made_at"), Index(None, "made_at"),
+    )
+
+    ticker: Mapped[str]
+    direction: Mapped[str]
+    event_type: Mapped[str]
+    importance: Mapped[int]
+    headline: Mapped[str]
+    claims: Mapped[list[dict]]
+    evidence_ids: Mapped[list[int]]  # the first report first
+    made_at: Mapped[datetime]  # when the monitor knew of it
+    confirmed_at: Mapped[datetime | None]
+    confirmed_by: Mapped[str | None]
+    told_at: Mapped[datetime | None]  # when the owner got a message
+
+
+class TradingHalt(Base):
+    """A stock whose trading was stopped, as Nasdaq reports it for all US exchanges."""
+
+    __tablename__ = "trading_halts"
+    __table_args__ = (UniqueConstraint("symbol", "halted_at", "reason"),)
+
+    symbol: Mapped[str]
+    reason: Mapped[str]  # Nasdaq's code
+    halted_at: Mapped[datetime]
+    first_seen_at: Mapped[datetime]
 
 
 class CompanyCode(Base):

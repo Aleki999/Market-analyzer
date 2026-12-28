@@ -77,3 +77,9 @@ Models: claude-haiku-5-5 for triage, claude-opus-5-6 for all other agents. Check
 - `options.py`, `deals.py` and `alternatives.py` are plain functions without a database. `optionprices.py` looks up closing prices only when the owner presses the button, and stores nothing. The app never trades options.
 - `predictions.py` reads Polymarket only when the owner opens the page, keeps the answer in memory for a few minutes, and must never store it or hand it to an agent, because its terms forbid collecting the data. Kalshi's terms forbid storing too.
 - `deal_filings` and the coins of `massive_crypto` are for the app and `ask` only. The filings don't say reliably who buys whom, so the app must not claim it.
+- `breaking.py` judges breaking news, `monitor.py` is its loop, `aftermath.py` works out what the stocks did later. They must never place, propose or size a trade, and no other agent may read `breaking_events`.
+- Breaking news is confirmed by an official source or by two outlets in their own words. Posts on X never confirm anything, and never reach the `breaking` agent, because it writes claims.
+- `headlines` and `x_breaking` are collected for the monitor alone, so `FOR_THE_MONITOR` in `triage.py` keeps them out of triage and so out of the signals.
+- The monitor drops as much as it can by rule in `why_not`, since each item it passes on uses the owner's Claude plan. Every item gets a row in `breaking_reads`, with the reason if it was dropped.
+- `x_breaking` asks for posts instead of using X's stream, so that its cost has a hard limit. Keep it that way.
+- The track record starts at the first price after the news was known, never at the last one before it. It is worked out from `bars` each time and not stored.

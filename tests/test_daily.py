@@ -189,7 +189,7 @@ def test_the_jobs_are_written_and_started(monkeypatch, tmp_path):
     monkeypatch.setattr(schedule.subprocess, "run", launchctl)
     monkeypatch.setattr(schedule.shutil, "which", lambda name: f"/opt/{name}/bin/{name}")
     schedule.turn_on()
-    assert calls == ["bootout", "bootout", "bootstrap", "bootstrap"]
+    assert calls == ["bootout"] * 3 + ["bootstrap"] * 3
     job = plistlib.loads((tmp_path / "agents/local.market-analyzer.daily.plist").read_bytes())
     assert job["ProgramArguments"] == ["/opt/uv/bin/uv", "run", "desk", "daily"]
     assert job["EnvironmentVariables"]["PATH"].startswith("/opt/uv/bin:/opt/docker/bin:/opt/claude/bin")
