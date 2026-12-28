@@ -1,13 +1,15 @@
 """Company accounts worked out from single reported figures. Plain code: no database, no network."""
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 
 Periods = Mapping[tuple[date, date], float]  # what was reported from one day to another
 
-QUARTER, YEAR = range(75, 106), range(340, 386)  # days
-SALES = ("Revenues", "RevenueFromContractWithCustomerExcludingAssessedTax")
+QUARTER, YEAR = range(75, 121), range(340, 386)  # days. Some companies have quarters of 12 and 16 weeks
+# The third is what large banks report.
+SALES = ("Revenues", "RevenueFromContractWithCustomerExcludingAssessedTax", "RevenuesNetOfInterestExpense")
+PROFIT = ("NetIncomeLoss", "NetIncomeLossAvailableToCommonStockholdersBasic")
 STALE = timedelta(days=200)  # a quarter is reported within about 45 days, a year within 90
 STALE_YEAR = timedelta(days=480)
 
@@ -16,18 +18,23 @@ def quarters(values: Periods) -> dict[date, float]:
     """Each quarter's own figure by its last day.
 
     Companies report the last quarter only inside the year, and cash flows only since the year began,
-    so those quarters are the difference between two reported periods.
+    so those quarters are the difference between two reported periods. A figure restated in between can make that
+    difference negative for something that never is, such as sales. Such a quarter is left out.
     """
     found = {end: v for (start, end), v in values.items() if (end - start).days in QUARTER}
+    never_negative = all(v >= 0 for v in values.values())
     for (start, end), v in sorted(values.items(), key=lambda p: p[0][1]):
-        if end in found or not 105 < (end - start).days < YEAR.stop:
+        if end in found or not QUARTER.stop <= (end - start).days < YEAR.stop:
             continue
         before = [e for (s, e) in values if s == start and (end - e).days in QUARTER]
         inside = [e for e in found if start < e < end and (e - start).days >= QUARTER.start]
+        own = None
         if before:
-            found[end] = v - values[start, max(before)]
+            own = v - values[start, max(before)]
         elif (end - start).days in YEAR and len(inside) == 3 and _in_a_row([*sorted(inside), end]):
-            found[end] = v - sum(found[e] for e in inside)
+            own = v - sum(found[e] for e in inside)
+        if own is not None and (own >= 0 or not never_negative):
+            found[end] = own
     return dict(sorted(found.items()))
 
 
@@ -55,7 +62,8 @@ def year_to(values: Periods, end: date) -> float | None:
 def latest_year(values: Periods, today: date) -> tuple[date, float] | None:
     """The latest twelve months that can be worked out, unless they are out of date."""
     own, whole = quarters(values), years(values)
-    oldest = today - (STALE if own else STALE_YEAR)  # some companies report only once a year
+    # Some companies report only once a year.
+    oldest = today - (STALE if any(end >= today - STALE_YEAR for end in own) else STALE_YEAR)
     for end in sorted({*own, *whole}, reverse=True):
         if end < oldest:
             return None
@@ -72,10 +80,18 @@ def growth(values: Periods, end: date) -> float | None:
     return now / before - 1 if now is not None and before is not None and before > 0 else None
 
 
-def sales(facts: Mapping[str, Periods]) -> Periods:
-    """Companies use one of two names for sales, and some change over. Take the one in use, and keep to it."""
-    used = [facts[name] for name in SALES if facts.get(name)]
-    return max(used, key=lambda v: (max(end for _, end in v), len(v)), default={})
+def under(names: Sequence[str], facts: Mapping[str, Periods]) -> Periods:
+    """Companies report the same figure under one of several names, and some change over. Take the one in use.
+    Another only fills its gaps, and only when both agree on every period they share."""
+    used = [facts[name] for name in names if facts.get(name)]
+    if not used:
+        return {}
+    main = max(used, key=lambda v: (max(end for _, end in v), len(v)))
+    for other in used:
+        shared = main.keys() & other.keys()
+        if shared and all(abs(main[p] - other[p]) <= .001 * abs(main[p]) for p in shared):
+            main = {**other, **main}
+    return main
 
 
 @dataclass(frozen=True)
@@ -99,8 +115,9 @@ def ratios(facts: Mapping[str, Periods], value: float | None, today: date) -> Ra
     def per(total: float | None) -> float | None:
         return value / total if value and total and total > 0 else None
 
-    sold = latest_year(sales(facts), today)
-    earned = latest_year(facts.get("NetIncomeLoss", {}), today)
+    sold, earned = latest_year(under(SALES, facts), today), latest_year(under(PROFIT, facts), today)
+    if sold and earned and abs(sold[0] - earned[0]) > STALE:  # the older one has newer reports under another name
+        sold, earned = (sold, None) if sold[0] > earned[0] else (None, earned)
     until = max((x[0] for x in (sold, earned) if x), default=None)
     # Both must cover the same twelve months to be compared.
     same = sold is not None and earned is not None and sold[0] == earned[0]
@@ -109,7 +126,7 @@ def ratios(facts: Mapping[str, Periods], value: float | None, today: date) -> Ra
     free = free_cash(facts)
     cash = latest_year(free, today) if free else None
     return Ratios(
-        until=until, sales=sold and sold[1], profit=earned and earned[1], growth=growth(sales(facts), sold[0]) if sold else None,
+        until=until, sales=sold and sold[1], profit=earned and earned[1], growth=growth(under(SALES, facts), sold[0]) if sold else None,
         margin=earned[1] / sold[1] if same and sold[1] > 0 else None, price_to_profit=per(earned and earned[1]),
         price_to_sales=per(sold and sold[1]), price_to_cash=per(cash and cash[1]), price_to_equity=per(owned),
         debt_to_equity=debt / owned if debt is not None and owned and owned > 0 else None)
@@ -127,8 +144,8 @@ def _latest(values: Periods, today: date) -> float | None:
     return at[max(at)] if at and today - max(at) <= STALE else None
 
 
-ROWS = (("Sales", None, "flow"), ("Gross profit", "GrossProfit", "flow"), ("Operating profit", "OperatingIncomeLoss", "flow"),
-        ("Net profit", "NetIncomeLoss", "flow"), ("Cash from the business", "NetCashProvidedByUsedInOperatingActivities", "flow"),
+ROWS = (("Sales", SALES, "flow"), ("Gross profit", "GrossProfit", "flow"), ("Operating profit", "OperatingIncomeLoss", "flow"),
+        ("Net profit", PROFIT, "flow"), ("Cash from the business", "NetCashProvidedByUsedInOperatingActivities", "flow"),
         ("Spent on buildings and machines", "PaymentsToAcquirePropertyPlantAndEquipment", "flow"), ("Free cash", "free", "flow"),
         ("Cash held", "CashAndCashEquivalentsAtCarryingValue", "moment"), ("Goods in stock", "InventoryNet", "moment"),
         ("Long-term debt", "LongTermDebt", "moment"), ("Owners' share", "StockholdersEquity", "moment"))
@@ -138,7 +155,7 @@ def statement(facts: Mapping[str, Periods], *, yearly: bool) -> tuple[list[date]
     """The last periods, oldest first, and each line's figures in them. Lines without any are left out."""
     lines = []
     for name, concept, kind in ROWS:
-        values = sales(facts) if concept is None else free_cash(facts) if concept == "free" else facts.get(concept, {})
+        values = free_cash(facts) if concept == "free" else facts.get(concept, {}) if isinstance(concept, str) else under(concept, facts)
         lines.append((name, kind, moments(values) if kind == "moment" else years(values) if yearly else quarters(values)))
     ends = sorted({end for _, kind, found in lines if kind == "flow" for end in found})[-(4 if yearly else 6):]
     return ends, [(name, [found.get(e) for e in ends]) for name, _, found in lines if any(e in found for e in ends)]

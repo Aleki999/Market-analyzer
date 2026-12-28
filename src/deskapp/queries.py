@@ -587,7 +587,7 @@ def market_values(session: Session, prices: dict[str, float], now: datetime) -> 
 
 def company_facts(session: Session, ticker: str, now: datetime) -> dict[str, dict[tuple[date, date], float]]:
     """What a company reported in dollars, by name and period. The last filing wins."""
-    return _facts(session, now, {c for _, c, _ in financials.ROWS if c and c != "free"} | set(financials.SALES), [ticker]).get(ticker, {})
+    return _facts(session, now, {c for _, c, _ in financials.ROWS if isinstance(c, str) and c != "free"} | {*financials.SALES, *financials.PROFIT}, [ticker]).get(ticker, {})
 
 
 def _facts(session: Session, now: datetime, concepts: Iterable[str], tickers: Iterable[str] | None = None, since: date | None = None):
@@ -669,7 +669,7 @@ def all_stocks(session: Session, now: datetime) -> list[Item]:
         Bar.timeframe == "1Day", Bar.start >= calendar[:20][-1], Bar.first_seen_at <= now).group_by(Bar.symbol)).all())
     prices = {t: c for t, c in closes[calendar[0]].items() if t in assets}
     values, splits, today = market_values(session, prices, now), _splits(session, None, now), now.date()
-    facts = _facts(session, now, (*financials.SALES, "NetIncomeLoss", "StockholdersEquity"), since=today - timedelta(days=1300))
+    facts = _facts(session, now, (*financials.SALES, *financials.PROFIT, "StockholdersEquity"), since=today - timedelta(days=1300))
 
     def moved(ticker: str, mark: str) -> float | None:
         before = closes[marks[mark]].get(ticker) if mark in marks else None

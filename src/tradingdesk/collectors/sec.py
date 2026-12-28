@@ -23,8 +23,10 @@ PAGE = 100
 MAX_PAGES = 30
 CONCEPTS = (
     "EntityCommonStockSharesOutstanding",
-    "Revenues", "RevenueFromContractWithCustomerExcludingAssessedTax", "GrossProfit",
-    "OperatingIncomeLoss", "NetIncomeLoss", "NetCashProvidedByUsedInOperatingActivities",
+    "Revenues", "RevenueFromContractWithCustomerExcludingAssessedTax",
+    "RevenuesNetOfInterestExpense", "GrossProfit",
+    "OperatingIncomeLoss", "NetIncomeLoss", "NetIncomeLossAvailableToCommonStockholdersBasic",
+    "NetCashProvidedByUsedInOperatingActivities",
     "PaymentsToAcquirePropertyPlantAndEquipment", "CashAndCashEquivalentsAtCarryingValue",
     "LongTermDebt", "StockholdersEquity", "InventoryNet",
 )
@@ -164,9 +166,13 @@ def facts(ctx: Context) -> None:
 # What the app's screener compares: series, how the SEC names it, and whether it covers a period or one moment.
 MARKET_FACTS = (("us-gaap", "Revenues", "USD", True),
                 ("us-gaap", "RevenueFromContractWithCustomerExcludingAssessedTax", "USD", True),
-                ("us-gaap", "NetIncomeLoss", "USD", True), ("us-gaap", "StockholdersEquity", "USD", False),
+                ("us-gaap", "RevenuesNetOfInterestExpense", "USD", True),
+                ("us-gaap", "NetIncomeLoss", "USD", True),
+                ("us-gaap", "NetIncomeLossAvailableToCommonStockholdersBasic", "USD", True),  # what some report instead
+                ("us-gaap", "StockholdersEquity", "USD", False),
                 ("dei", "EntityCommonStockSharesOutstanding", "shares", False))
 FEWEST_COMPANIES = 1000  # a finished period with fewer has not arrived in full
+RARE = ("RevenuesNetOfInterestExpense",)  # only a few dozen large banks use it
 
 
 @collector("sec_market", "sec_user_agent")
@@ -176,13 +182,14 @@ def market(ctx: Context) -> None:
     The SEC leaves out when each figure was filed, so a row is dated by when we saw it.
     """
     today = ctx.now.astimezone(NEW_YORK).date()
-    # Comparing two years takes eight finished quarters, and the last one or two are still coming in.
+    # Two years to compare are eight quarters, but a fourth quarter is worked out from its whole year and the
+    # three before it, so that takes up to eleven, and the newest may still be empty.
     # After the first run, only recent periods change.
-    quarters, years = (10, 3) if ctx.rebuilding else (3, 1)
-    recent = _quarters(today, quarters)
-    periods = [f"CY{y}Q{q}" for y, q in recent]
-    # A year that ended less than three months ago has few reports yet, but some.
-    annual = [f"CY{today.year - n}" for n in range(1, years + 2)]
+    quarters, years = (12, 3) if ctx.rebuilding else (3, 1)
+    periods = [f"CY{y}Q{q}" for y, q in _quarters(today, quarters)]
+    # Many companies' years end before December, so this year counts too. Share counts are dated after the quarter.
+    annual = [f"CY{today.year - n}" for n in range(years + 1)]
+    moments = [f"CY{today.year}Q{(today.month + 2) // 3}I", *(f"{p}I" for p in periods[:3])]
     with ctx.sessions() as session:
         stocks = dict(session.execute(select(Asset.symbol, Asset.kind).where(Asset.kind.in_(("CS", "ADRC")))).all())
     if not stocks:
@@ -192,7 +199,7 @@ def market(ctx: Context) -> None:
     late = []
     for taxonomy, concept, unit, lasting in MARKET_FACTS:
         full = 0
-        for period in [*periods, *annual] if lasting else [f"{p}I" for p in periods[:3]]:
+        for period in [*periods, *annual] if lasting else moments:
             try:
                 found = http.json(f"https://data.sec.gov/api/xbrl/frames/{taxonomy}/{concept}/{unit}/{period}.json")["data"]
             except SourceError as e:
@@ -206,7 +213,7 @@ def market(ctx: Context) -> None:
                 for f in found for ticker in tickers.get(f["cik"], ())
                 # One share traded in the US can stand for several of a foreign company, so its count would mislead.
                 if concept != "EntityCommonStockSharesOutstanding" or stocks[ticker] == "CS")
-        if not full:
+        if not full and concept not in RARE:
             late.append(concept)
     if late:
         raise SourceError(f"the SEC sent too few companies for {', '.join(late)}")

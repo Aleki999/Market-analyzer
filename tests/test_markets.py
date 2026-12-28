@@ -168,6 +168,23 @@ def test_the_missing_quarter_is_worked_out():
     assert list(financials.quarters(since_january).values()) == [10, 15, 20, 35]
     incomplete = {k: v for k, v in Y.items() if v != 20}
     assert list(financials.quarters(incomplete).values()) == [10, 30, 15]  # no guess about the rest
+    restated = Y | {(D("2025-01-01"), D("2025-12-31")): 50}  # less than its first three quarters
+    assert list(financials.quarters(restated).values()) == [10, 20, 30, 15]
+
+
+def test_the_two_names_for_sales():
+    a, b, c = ((D(f"2025-0{m}-01"), D(e)) for m, e in ((1, "2025-03-31"), (4, "2025-06-30"), (7, "2025-09-30")))
+    new, old, _ = financials.SALES
+    assert financials.under(financials.SALES, {new: {b: 2, c: 3}, old: {a: 1, b: 2}}) == {a: 1, b: 2, c: 3}
+    assert financials.under(financials.SALES, {new: {b: 2, c: 3}, old: {a: 1, b: 5}}) == {b: 2, c: 3}  # they mean different things here
+    assert financials.under(financials.SALES, {}) == {}
+
+
+def test_quarters_of_12_and_16_weeks():
+    ends = [D(d) for d in ("2025-03-22", "2025-06-14", "2025-09-06", "2025-12-27", "2026-03-21")]
+    starts = [D("2024-12-29"), *(e + timedelta(days=1) for e in ends)]
+    facts = {(starts[i], ends[i]): v for i, v in ((0, 10), (1, 20), (2, 30), (4, 12))} | {(starts[0], ends[3]): 100}
+    assert financials.quarters(facts)[ends[3]] == 40 and financials.year_to(facts, ends[4]) == 102
 
 
 def test_the_past_year_and_its_growth():
@@ -186,6 +203,8 @@ def test_ratios_only_say_what_makes_sense():
     r = financials.ratios(facts, 400, today)
     assert (r.price_to_profit, r.margin, r.price_to_sales, r.price_to_equity, r.debt_to_equity) == (None, -.05, 2, 8, .5)
     assert financials.ratios(facts, None, today).price_to_sales is None
+    old = {(D("2024-01-01"), D("2024-12-31")): 30}  # its newer profits are filed under a name we don't read
+    assert financials.ratios(facts | {"NetIncomeLoss": old}, 400, today).profit is None
     assert financials.ratios({}, 400, today) == financials.Ratios()
 
 
