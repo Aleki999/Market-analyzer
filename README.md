@@ -62,6 +62,8 @@ The app shows the daily overview, themes and their company chains, forecasts wit
 - **Possible prices:** a tab on each company page that simulates 2,000 futures from the stock's own past moves. It shows the range for up to a year, and how likely it is to reach a price you type.
 - **Events and owners:** a tab on each company page with past results and how the price moved, an estimate of the next results day, dividends, what insiders bought and sold, and owners of more than 5%. Home lists the coming days of your companies.
 - **Find stocks:** filter all US stocks by value, price, trading, growth and profit. It needs `sec_market`.
+- **World:** geopolitical risk, how many ships pass the main sea lanes compared with a year ago, and growth, inflation, unemployment and currency of 24 countries.
+- **Company map:** a picture of who supplies whom, from the research, for everything, one theme or one company.
 
 **Strategies** is where you write and test your own trading rules, in Python:
 
@@ -81,6 +83,7 @@ Tests need stored prices. The first run fetches about 70 trading days, so load a
 | `sec_market` | Sales, profit, equity and share counts of every company that reports to the SEC, for the stock search | `SEC_USER_AGENT` |
 | `sec_events` | Results days, insiders' trades and large owners of the companies you follow or research | `SEC_USER_AGENT` |
 | `bank_of_canada` | Daily exchange rates in Canadian dollars | nothing |
+| `world_bank`, `geopolitical_risk`, `shipping_lanes` | Yearly figures of 24 countries (World Bank), an index of geopolitical risk (Iacoviello and Tong), ships through ten sea lanes (IMF PortWatch, not for commercial use) | nothing |
 | `sec_filings`, `sec_annual`, `sec_facts` | New 8-K, 10-Q and other filings, then the latest annual report and the accounts of companies we follow | `SEC_USER_AGENT` (a name and contact address, which the SEC asks for) |
 | `fred` | Economic figures with every revision | `FRED_API_KEY` (free) |
 | `fred_calendar` | When those figures are next published | `FRED_API_KEY` |

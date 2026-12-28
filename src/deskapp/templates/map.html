@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% import "parts.html" as ui with context %}
+{% block title %}Company map{% endblock %}
+{% block main %}
+<h1>{{ "Companies around " ~ company if company else "Company map" }}</h1>
+{{ ui.market_tabs("/map") }}
+<p class="lede">Who supplies whom, as far as the research has found it in its sources.</p>
+{% if m.themes %}<nav class="ranges slide" aria-label="Theme"><a href="/map"{% if not theme_id and not company %} aria-current="true"{% endif %}>Everything</a>{% for id, name in m.themes.items() %}<a href="/map?theme={{ id }}"{% if theme_id == id %} aria-current="true"{% endif %}>{{ name }}</a>{% endfor %}</nav>{% endif %}
+{% if m.picture %}{% set p = m.picture %}
+<div class="scroll mapbox"><svg class="map" viewBox="0 0 {{ p.width }} {{ p.height }}" style="width:{{ p.width }}px" role="group" aria-label="Companies as dots, ties as lines. The same ties are listed below.">
+{% for l in p.lines %}<line class="{{ l.kind }}" x1="{{ l.x1 }}" y1="{{ l.y1 }}" x2="{{ l.x2 }}" y2="{{ l.y2 }}"/>{% endfor %}
+{% for n in p.nodes %}{% if n.href %}<a href="{{ n.href }}">{% endif %}<circle class="{{ n.kind }}{{ " here" if ticker and n.key == ticker }}" cx="{{ n.x }}" cy="{{ n.y }}" r="{{ 9 if n.kind == "theme" else 6 + [n.ties, 5]|min }}"/><text x="{{ n.x }}" y="{{ n.y + 24 }}">{{ n.name[:26] }}{{ "…" if n.name|length > 26 }}</text>{% if n.href %}</a>{% endif %}
+{% endfor %}</svg></div>
+<p class="leankey"><span><i class="dot theme"></i>Theme</span><span><i class="dot listed"></i>Listed company</span><span><i class="dot other"></i>Not listed in the US</span></p>
+{% if p.left_out %}<p class="quiet">{{ p.left_out }} with fewer ties are left out of the picture. Choose one theme to see them.</p>{% endif %}
+<section><h2>The same as a list</h2><ul class="list">{% for t in m.ties %}<li class="tie">{% if t.href %}<a href="{{ t.href }}"><b>{{ t.name }}</b></a>{% else %}<b>{{ t.name }}</b>{% endif %} <span class="quiet">{% if t.kind in ("theme", "chain") %}{{ t.words }}, for <a href="{{ t.other_href or "/map" }}">{{ t.other }}</a>{% else %}{{ t.words }}{% endif %}</span></li>{% endfor %}</ul></section>
+{% else %}<p class="empty after">{{ "No ties of this company have been found." if company else "The map fills once the research has traced its first theme to companies." }}</p>{% endif %}
+{% endblock %}

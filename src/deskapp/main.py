@@ -60,6 +60,7 @@ SOURCES = {
     "massive_news": "Company news", "massive_prices": "Daily prices", "massive_splits": "Stock splits",
     "massive_tickers": "List of stocks", "massive_shares": "Share counts", "massive_short_interest": "Short interest",
     "sec_filings": "Company filings", "sec_annual": "Annual reports", "sec_facts": "Company accounts",
+    "world_bank": "Other countries, from the World Bank", "geopolitical_risk": "Geopolitical risk", "shipping_lanes": "Shipping lanes, from the IMF",
     "bank_of_canada": "Exchange rates of the Bank of Canada", "sec_events": "Results, insiders and large owners", "massive_dividends": "Dividends",
     "fred": "Economic figures", "fred_calendar": "Economic calendar", "fomc_calendar": "Fed meeting dates",
     "government": "Government releases", "gdelt": "World news counts", "bluesky": "Bluesky posts", "x": "X posts",
@@ -301,6 +302,15 @@ class Desk:
 
     def watchlist(self, request: Request, s: Session, now: datetime) -> Response:
         return self.page("watchlist.html", request, watching=q.watchlist(s, now), alerts=q.alerts(s, now), day_shown=q.latest_day(s, now))
+
+    def world(self, request: Request, s: Session, now: datetime) -> Response:
+        return self.page("world.html", request, w=q.world(s, now))
+
+    def company_map(self, request: Request, s: Session, now: datetime) -> Response:
+        theme, ticker = request.query_params.get("theme", ""), request.query_params.get("company", "").upper()[:20]
+        theme_id = int(theme) if theme.isdecimal() and len(theme) < 18 else None
+        name = q.names(s, [ticker])[ticker] if ticker and s.query(Asset.id).filter(Asset.symbol == ticker).first() else None
+        return self.page("map.html", request, m=q.company_map(s, now, theme_id, ticker if name else None), theme_id=theme_id, ticker=ticker if name else None, company=name)
 
     def screener(self, request: Request, s: Session, now: datetime) -> Response:
         form = dict(request.query_params)
@@ -686,6 +696,7 @@ class Desk:
                 screen("/", self.home), screen("/themes", self.themes), screen("/themes/{id:int}", self.theme),
                 screen("/forecasts", self.forecasts), screen("/forecasts/{id:int}", self.forecast),
                 screen("/portfolio", self.portfolio), screen("/markets", self.markets),
+                screen("/world", self.world), screen("/map", self.company_map),
                 screen("/company/{ticker}", self.company), screen("/company/{ticker}/financials", self.financials),
                 screen("/company/{ticker}/events", self.events), screen("/company/{ticker}/outlook", self.outlook),
                 screen("/watchlist", self.watchlist), button("/watchlist", self.watch), button("/alerts", self.add_alert),

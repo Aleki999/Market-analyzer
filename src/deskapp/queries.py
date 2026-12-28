@@ -9,7 +9,7 @@ from collections import defaultdict
 from collections.abc import Iterable, Sequence
 from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace as Item
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 from sqlalchemy import func, or_, select, text, true
 from sqlalchemy.dialects.postgresql import distinct_on
@@ -26,14 +26,15 @@ from tradingdesk.macro import coming_up, official_figures
 from tradingdesk.paper import day_loss, open_halts, positions
 from tradingdesk.risk import Account, Decision, Idea, decide_buy
 from tradingdesk.signals import MARKET, crowding, share_counts
+from tradingdesk.collectors.world import ECONOMIES, INDICATORS, LANES
 from tradingdesk.tables import (
     AccountDay, AgentRun, Asset, Bar, BrokerReading, ChainLink, CompanyCode, CompanyEvent, CompanyRelation, DailyRun, DailyStep, Dividend, Evidence, Fill, Note, Observation,
-    Order, PriceAlert, Proposal, Question, RiskDecision, Strategy, StrategyPractice, StrategyRun, Theme, ThemeUpdate, Thesis, Triage, Verdict, Watched,
+    Order, PriceAlert, Proposal, Question, RiskDecision, Strategy, StrategyPractice, StrategyRun, Theme, ThemeChain, ThemeUpdate, Thesis, Triage, Verdict, Watched,
 )
 from tradingdesk.trading import account_now, market_now
 from tradingdesk.watching import held_rows, reached, restated, watched
 
-from . import events, fear, financials, holdings as own
+from . import companymap, events, fear, financials, holdings as own
 from .result_chart import result_chart
 from .stockchart import Day
 
@@ -339,6 +340,114 @@ def notes(session: Session, ticker: str | None = None) -> list[Item]:
     rows = session.scalars(select(Note).where(Note.ticker == ticker if ticker else true()).order_by(Note.id.desc())).all()
     named = names(session, {n.ticker for n in rows if n.ticker})
     return [Item(id=n.id, ticker=n.ticker, name=named.get(n.ticker), text=n.text, at=n.written_at) for n in rows]
+
+
+# --- the wider world
+
+
+def _latest_values(session: Session, source: str, series: str, since: date, now: datetime) -> dict[str, dict[date, float]]:
+    """Each day's last known figure, by entity."""
+    found = defaultdict(dict)
+    for r in session.execute(select(Observation.entity, Observation.period_end, Observation.value).where(
+            Observation.source == source, Observation.series == series, Observation.period_end >= since, Observation.first_seen_at <= now)
+            .order_by(Observation.period_end, Observation.first_seen_at, Observation.id)):
+        found[r.entity][r.period_end] = float(r.value)
+    return found
+
+
+def world(session: Session, now: datetime) -> Item:
+    today = now.astimezone(NEW_YORK).date()
+    return Item(risk=_risk(session, today, now), lanes=_lanes(session, today, now), economies=_economies(session, today, now))
+
+
+def _risk(session: Session, today: date, now: datetime) -> Item | None:
+    """Geopolitical risk as averages of 30 days, since single days jump around."""
+    days = sorted(_latest_values(session, "geopolitical_risk", "risk", today - timedelta(days=3 * 366), now).get("", {}).items())
+    if len(days) < 60 or today - days[-1][0] > timedelta(days=75):  # it comes once a month
+        return None
+    smooth = [(d, statistics.fmean(v for _, v in days[i - 29:i + 1])) for i, (d, _) in enumerate(days) if i >= 29]
+    last, level = smooth[-1]
+    year = [v for d, v in smooth if d > last - timedelta(days=365)]
+    before = next((v for d, v in reversed(smooth) if d <= last - timedelta(days=30)), None)
+    parts = _latest_values(session, "geopolitical_risk", "country_risk", today - timedelta(days=130), now)
+    month = max((d for v in parts.values() for d in v), default=None)
+    ranked = sorted(((v[month], c) for c, v in parts.items() if month in v), reverse=True)[:6]
+    return Item(day=last, level=level, points=[(d, round(v)) for d, v in smooth], month_ago=before, high=max(year), low=min(year),
+                month=month, countries=[Item(name=c, value=v) for v, c in ranked], most=ranked[0][0] if ranked else 0)
+
+
+def _lanes(session: Session, today: date, now: datetime) -> list[Item]:
+    """Ships a day over the last week that is known, against the same week a year before."""
+    found = []
+    for lane, known in _latest_values(session, "shipping_lanes", "ships", today - timedelta(days=420), now).items():
+        last = max(known)
+        if today - last > timedelta(days=30) or lane not in LANES:
+            continue
+
+        def week(end: date) -> float | None:
+            values = [known[d] for i in range(7) if (d := end - timedelta(days=i)) in known]
+            return statistics.fmean(values) if len(values) >= 5 else None
+
+        ships, earlier = week(last), week(last - timedelta(days=364))
+        found.append(Item(name=LANES[lane], day=last, ships=ships, change=ships / earlier - 1 if ships is not None and earlier else None,
+                          weeks=[w for i in range(52, -1, -1) if (w := week(last - timedelta(days=7 * i))) is not None]))
+    return sorted((lane for lane in found if lane.ships is not None), key=lambda lane: -abs(lane.change or 0))
+
+
+def _economies(session: Session, today: date, now: datetime) -> list[Item]:
+    """The latest yearly figures of each country, and what its currency did against the Canadian dollar in a year."""
+    figures = {name: _latest_values(session, "world_bank", name, today - timedelta(days=4 * 366), now) for name in INDICATORS}
+    rates, found = _latest_values(session, "bank_of_canada", "cad_per", today - timedelta(days=380), now), []
+    for country, (code, currency) in ECONOMIES.items():
+        shown = {name: Item(value=known[code][max(known[code])], year=max(known[code]).year) if known.get(code) else None for name, known in figures.items()}
+        if not any(shown.values()):
+            continue
+        days, move = rates.get(currency) or {}, None
+        if days and today - (last := max(days)) <= timedelta(days=10):
+            old = next((d for i in range(8) if (d := last - timedelta(days=364 + i)) in days), None)
+            move = days[last] / days[old] - 1 if old else None
+        found.append(Item(name=country, currency=currency, move=move, **shown))
+    return sorted(found, key=lambda c: -(c.size.value if c.size else 0))
+
+
+def company_map(session: Session, now: datetime, theme_id: int | None = None, ticker: str | None = None) -> Item:
+    """Companies of the live themes and every sourced tie between companies. Only one theme's, or only those near one company."""
+    named, nodes, ties = {t.theme_id: t.name for t in live_themes(session, now)}, {}, {}
+
+    def node(name: str, symbol: str | None) -> str:
+        key = symbol or name.lower()
+        nodes.setdefault(key, Item(name=short_name(name), kind="listed" if symbol else "other", href=f"/company/{quote(symbol)}" if symbol else None))
+        return key
+
+    def tie(a: str, b: str, kind: str, words: str) -> None:
+        ties.setdefault((a, b, kind), Item(a=a, b=b, kind=kind, words=words))
+
+    for t in [theme_id] if theme_id in named else named:
+        trace = session.scalars(select(ThemeChain).where(ThemeChain.theme_id == t, ThemeChain.as_of <= now).order_by(ThemeChain.as_of.desc(), ThemeChain.id.desc()).limit(1)).first()
+        links = {k.id: k for k in session.scalars(select(ChainLink).where(ChainLink.run_id == trace.run_id).order_by(ChainLink.id))} if trace else {}
+        if not links:
+            continue
+        nodes[f"theme {t}"] = Item(name=named[t], kind="theme", href=f"/themes/{t}")
+        for link in links.values():
+            key, parent = node(link.company, link.ticker), links.get(link.parent_link_id)
+            if parent:
+                tie(key, node(parent.company, parent.ticker), "chain", link.product)
+            else:
+                tie(key, f"theme {t}", "theme", link.product)
+    words = {"supplier": "supplies {b}", "customer": "buys from {b}", "substitute": "can replace {b}", "material": "goes into what {b} makes"}
+    for r in session.scalars(select(CompanyRelation).where(CompanyRelation.first_seen_at <= now).order_by(CompanyRelation.id)):
+        known = (r.ticker or r.company.lower()) in nodes or (r.other_ticker or r.other.lower()) in nodes
+        if theme_id in named and not known:
+            continue
+        tie(node(r.other, r.other_ticker), node(r.company, r.ticker), r.relation, words[r.relation].format(b=short_name(r.company)))
+    if ticker:
+        near = {ticker}
+        for _ in range(2):  # its neighbours, and theirs
+            near |= {k for t in ties.values() if near & {t.a, t.b} for k in (t.a, t.b) if ticker in (t.a, t.b) or not k.startswith("theme ")}
+        nodes, ties = {k: v for k, v in nodes.items() if k in near}, {k: t for k, t in ties.items() if t.a in near and t.b in near}
+    listed = [Item(name=nodes[t.a].name, href=nodes[t.a].href, words=t.words, kind=t.kind,
+                   other=nodes[t.b].name, other_href=nodes[t.b].href) for t in ties.values()]
+    return Item(picture=companymap.draw(nodes, list(ties.values())) if ties else None, ties=listed, themes=named)
 
 
 # --- questions

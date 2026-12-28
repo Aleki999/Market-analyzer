@@ -787,3 +787,34 @@ def test_bank_of_canada(sessions, settings, env, web):
     assert rows == [("EUR", 23, 1.6011), ("USD", 23, 1.3702), ("USD", 24, 1.3699)]
     web.add("FX_RATES_DAILY", {"observations": []})
     assert run_collector(sessions, settings, env, "bank_of_canada", make_http=web).status == "failed"
+
+
+def test_world_bank(sessions, settings, env, web):
+    def reply(value):
+        return httpx.Response(200, json=[{"page": 1}, [{"countryiso3code": "CAN", "date": "2025", "value": value}, {"countryiso3code": "CAN", "date": "2024", "value": None}]])
+    web.add("api.worldbank.org", reply(1.5))
+    assert collect(sessions, settings, env, web, "world_bank").added == 4
+    assert collect(sessions, settings, env, web, "world_bank").added == 0
+    web.add("NY.GDP.MKTP.KD.ZG", reply(1.7))  # a correction
+    assert collect(sessions, settings, env, web, "world_bank").added == 1
+    web.add("api.worldbank.org", httpx.Response(200, json=[{"message": "bad"}]))
+    assert run_collector(sessions, settings, env, "world_bank", make_http=web).status == "failed"
+
+
+def test_geopolitical_risk(sessions, settings, env, web):
+    day = (NOW - timedelta(days=20)).date()
+    web.add("ai_gpr_data_daily", httpx.Response(200, text=f"Date,GPR_AI,GPR_OIL\n1960-01-01,1,1\n{day},120.5,\n"))
+    web.add("ai_gpr_country_monthly", httpx.Response(200, text=f"Date,GPR_AI,USA_all,USA_initiator\n{day},120,80.1,3\n"))
+    collect(sessions, settings, env, web, "geopolitical_risk")
+    with sessions() as s:
+        assert {(o.series, o.entity, float(o.value)) for o in s.scalars(select(Observation))} == {("risk", "", 120.5), ("country_risk", "USA", 80.1)}
+
+
+def test_shipping_lanes(sessions, settings, env, web):
+    def page(day, more):
+        return {"features": [{"attributes": {"date": day, "portid": "chokepoint1", "n_total": 50, "n_tanker": 9}}], "exceededTransferLimit": more}
+    web.add("Daily_Chokepoints", [page("2026-12-01", True), page("2026-12-02", False)])
+    assert collect(sessions, settings, env, web, "shipping_lanes").added == 4
+    web.add("Daily_Chokepoints", {"error": {"code": 400, "message": "Cannot perform query"}})
+    run = run_collector(sessions, settings, env, "shipping_lanes", make_http=web)
+    assert run.status == "failed" and "Cannot perform query" in run.error

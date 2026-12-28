@@ -72,3 +72,4 @@ Models: claude-haiku-5-5 for triage, claude-opus-5-6 for all other agents. Check
 - `company_events` and `dividends` are for the app only (`events.py`). The next results day is our estimate from last year's, and must always be called that. Keep both away from the agents and signals.
 - `holdings_imports` and `notes` are private to the owner. Never give them to an agent, never let them feed the paper account, and never keep an account number. `holdings.py` reads the files and knows brokers' column names.
 - A Canadian ticker can be another company in the US, so `find_listings` compares names before it links one.
+- `collectors/world.py` is for the app's World page only. Its sources don't say when a figure came out, so `save_changed` dates it by when we saw it, and it can't be used in a replay. The World page has to name each source, as their terms ask.

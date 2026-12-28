@@ -212,3 +212,11 @@ code{font:.9em ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;overflow-wra
 .notes li{padding:16px 0}.written{white-space:pre-wrap;overflow-wrap:anywhere;max-width:70ch}.noted{display:flex;justify-content:space-between;align-items:center;gap:16px;margin-top:8px}.noting label{display:block;font-weight:600;margin-bottom:8px}.noting button{margin-top:14px}.list+.noting{margin-top:24px}.wide-note{max-width:640px;margin-top:28px}
 .importing{max-width:520px}.importing button{margin-top:24px}.importing input[type=file]{padding:10px}.tight{margin-top:0}
 @media print{:root{color-scheme:light}.side,.top,.back,.noprint,.skip{display:none!important}.shell{display:block}main{padding:0;max-width:none}section{margin-top:28px}tr,li{break-inside:avoid}a{text-decoration:none}body{font-size:12px}.meter i{print-color-adjust:exact}}
+
+.lane{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(60px,1fr) 96px;gap:20px;align-items:center;padding:12px 0}.lane b{font-weight:600}.lane svg{width:100%;height:32px;overflow:visible}.lane path{fill:none;stroke:var(--blue);stroke-width:1.8;vector-effect:non-scaling-stroke;stroke-linejoin:round}
+.meters.three{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,260px),1fr));gap:0 40px}
+.mapbox{margin-top:20px;background:var(--soft);border-radius:22px;padding:12px}.map{display:block;min-width:100%;height:auto;margin:auto}.map text{font-size:13px;font-weight:500;fill:var(--ink);text-anchor:middle;paint-order:stroke;stroke:var(--soft);stroke-width:4px;stroke-linejoin:round}.map line{stroke:color-mix(in srgb,var(--quiet) 55%,transparent);stroke-width:1.5}.map line.theme{stroke-dasharray:3 4}
+.map circle{fill:var(--blue);stroke:var(--soft);stroke-width:2}.map circle.theme{fill:var(--ink)}.map circle.other{fill:var(--soft);stroke:var(--quiet)}.map circle.here{stroke:var(--ink);stroke-width:3}.map a:hover text,.map a:focus text{fill:var(--blue)}
+.leankey i.dot{border-radius:50%;width:12px;height:12px}.leankey i.dot.theme{background:var(--ink)}.leankey i.dot.listed{background:var(--blue)}.leankey i.dot.other{background:var(--bg);border:2px solid var(--quiet)}.tie{padding:12px 0}
+.slide{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:thin}.slide a{flex:none}
+@media(min-width:900px){.map{width:100%!important}}

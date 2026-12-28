@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% import "parts.html" as ui with context %}
+{% block title %}World{% endblock %}
+{% block main %}
+<h1>World</h1>
+{{ ui.market_tabs("/world") }}
+{% macro yearly(f, year) %}{% if f %}{{ "%.1f"|format(f.value)|replace("-", "−") }}%{% if f.year != year %}<small>{{ f.year }}</small>{% endif %}{% else %}–{% endif %}{% endmacro %}
+{% if w.risk %}{% set r = w.risk %}
+<section><h2>Geopolitical risk</h2>
+<p class="reading"><b>{{ "%.0f"|format(r.level) }}</b>{{ "Far above" if r.level >= 200 else "Above" if r.level > 115 else "Below" if r.level < 85 else "Near" }} the usual 100</p>
+<p class="quiet">Average of the 30 days to {{ r.day|day }}.{% if r.month_ago is not none %} A month before it was {{ "%.0f"|format(r.month_ago) }}.{% endif %} In the past year it was between {{ "%.0f"|format(r.low) }} and {{ "%.0f"|format(r.high) }}.</p>
+{{ ui.line(r.points, "Geopolitical risk, average of 30 days", money=False, reference=100, reference_name="Average of 1985 to 2019") }}
+{% if r.countries %}<h3>Countries behind it in {{ r.month.strftime("%B") }}</h3>
+<ul class="meters three">{% for c in r.countries %}<li><span>{{ c.name }}</span><span class="num">{{ "%.0f"|format(c.value) }}</span><div class="meter"><i style="width:{{ (100 * c.value / r.most if r.most else 0)|round(1) }}%"></i></div></li>{% endfor %}</ul>{% endif %}
+<p class="quiet after">How much three large US newspapers write about wars, threats and tensions, judged by an AI model. New figures come once a month. Source: <a href="https://www.matteoiacoviello.com/ai_gpr.html" target="_blank" rel="noopener noreferrer">AI-GPR index by Iacoviello and Tong</a>.</p></section>
+{% endif %}
+{% if w.lanes %}
+<section><h2>Shipping lanes</h2>
+<p class="quiet">Ships a day in the week to {{ w.lanes|map(attribute="day")|max|day }}, against the same week a year before. The largest changes come first.</p>
+<ul class="list after">{% for l in w.lanes %}<li class="lane"><b>{{ l.name }}</b><svg viewBox="0 0 100 28" preserveAspectRatio="none" aria-hidden="true"><path d="{{ l.weeks|spark }}"/></svg><span class="end num">{{ "%.0f"|format(l.ships) }}<small>{% if l.change is none %}no year to compare{% else %}{{ ui.move(l.change, 0) }}{% endif %}</small></span></li>{% endfor %}</ul>
+<p class="quiet after">The lines show a year of weeks. Counted from ships' signals, which can be switched off or disturbed near conflicts. Source: IMF PortWatch, averages by this app.</p></section>
+{% endif %}
+{% if w.economies %}{% set year = (w.economies|map(attribute="growth")|select|map(attribute="year")|list + [0])|max %}
+<section><h2>Economies</h2>
+<p class="quiet">{% if year %}Figures of {{ year }} unless another year is shown. {% endif %}The largest economy comes first.</p>
+<div class="scroll after"><table class="results"><thead><tr><th scope="col">Country</th><th scope="col" class="n">Growth</th><th scope="col" class="n">Inflation</th><th scope="col" class="n">Unemployed</th><th scope="col" class="n">Currency</th></tr></thead><tbody>
+{% for c in w.economies %}<tr><th scope="row">{{ c.name }}</th><td class="n">{{ yearly(c.growth, year) }}</td><td class="n">{{ yearly(c.inflation, year) }}</td><td class="n">{{ yearly(c.unemployment, year) }}</td><td class="n">{% if c.currency == "CAD" %}–{% elif c.move is none %}–{% else %}{{ ui.move(c.move) }}{% endif %}</td></tr>{% endfor %}
+</tbody></table></div>
+<p class="quiet after">Currency is its change against the Canadian dollar in a year, from the Bank of Canada's rates. The rest comes from the World Bank, which publishes once a year.</p></section>
+{% endif %}
+{% if not (w.risk or w.lanes or w.economies) %}<p class="empty after">Nothing collected yet. It arrives with the next daily collection and needs no key.</p>{% endif %}
+{% endblock %}

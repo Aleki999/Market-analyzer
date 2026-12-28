@@ -119,6 +119,26 @@ class Context:
                                     **{k: v for k, v in r.items() if k != "public_at"},
                                     **self.seen(r["public_at"])} for r in rows))
 
+    def save_changed(self, rows: Iterable[dict]) -> None:
+        """For sources that send everything each time without saying when a figure came out.
+
+        A figure is kept if it is new or was corrected. It is dated by when we saw it, never earlier.
+        """
+        rows = [{"source": self.name, "entity": "", "version": "", **r, "first_seen_at": self.now, "backfilled": False} for r in rows]
+        if not rows:
+            return
+        with self.sessions() as session:
+            known = {(o.series, o.entity, o.period_end): o.value for o in session.execute(
+                select(Observation.series, Observation.entity, Observation.period_end, Observation.value).where(
+                    Observation.source == self.name, Observation.series.in_({r["series"] for r in rows}),
+                    Observation.period_end >= min(r["period_end"] for r in rows)).order_by(Observation.first_seen_at, Observation.id))}
+        for r in rows:
+            r["version"] = self.now.isoformat() if (r["series"], r["entity"], r["period_end"]) in known else ""
+        self.received += len(rows)
+        new = [r for r in rows if known.get((r["series"], r["entity"], r["period_end"])) != r["value"]]
+        self.received -= len(new)  # counted again when they are stored
+        self._insert(Observation, new)
+
     def save_calendar(self, events: Iterable[tuple[date, str]]) -> None:
         """Replace this source's future events. A date that disappeared is marked, not deleted."""
         events, today = set(events), self.now.astimezone(NEW_YORK).date()

@@ -19,6 +19,7 @@ from tradingdesk.budget import NEW_YORK
 from tradingdesk.calendar import next_trading_day, order_day
 from tradingdesk.collectors import COLLECTORS
 from tradingdesk.collectors.base import new_york
+from tradingdesk.collectors.world import ECONOMIES, LANES
 from tradingdesk.config import ROOT, Settings
 from tradingdesk.daily import STEPS
 from tradingdesk.evidence import add_evidence
@@ -265,6 +266,7 @@ def fill(sessions: sessionmaker[Session], settings: Settings, now: datetime) -> 
         _watchlist(s, days, now)
         _events(s, days, now)
         _holdings(s, days, now)
+        _world(s, now)
         overview = [{"area": area, "claims": [_claim(evidence, i, said) for i, said in facts]} for area, facts in OVERVIEW]
         run = _run(s, "macro_themes", now - timedelta(hours=2, minutes=5), minutes=3, output={
             "overview": overview, "upcoming": [], "themes": [], "ended": []})
@@ -477,6 +479,27 @@ CNTR.TO,Centre Rail,24,151.30,162.75,3906,CAD"""
         s.add(HoldingsImport(name=name, imported_at=now - timedelta(days=age), day=now.date() - timedelta(days=age), rows=rows))
     s.add_all([Note(ticker="NGTX", text="Bought because the wait for transformers keeps growing. Sell if two reports in a row show fewer orders.", written_at=now - timedelta(days=40)),
                Note(ticker=None, text="Keep at least three months of expenses outside the market.", written_at=now - timedelta(days=12))])
+
+
+def _world(s: Session, now: datetime) -> None:
+    """Invented figures for the world page, shaped like the real ones."""
+    rng, today = random.Random(9), now.date()
+
+    def figure(source, series, entity, start, end, value):
+        s.add(Observation(source=source, series=series, entity=entity, period_start=start, period_end=end, value=round(value, 2), first_seen_at=now))
+
+    for i, (code, _) in enumerate(ECONOMIES.values()):
+        for series, middle, wide in (("growth", 2.2, 1.6), ("inflation", 3.1, 1.4), ("unemployment", 5.6, 1.8), ("size", 28e12 / (i + 1) ** 1.2, 0)):
+            figure("world_bank", series, code, date(today.year - 1, 1, 1), date(today.year - 1, 12, 31), middle + rng.uniform(-wide, wide))
+    for back in range(400):
+        day = today - timedelta(days=20 + back)
+        figure("geopolitical_risk", "risk", "", day, day, max(20, 165 + 40 * math.sin(back / 50) + rng.gauss(0, 35)))
+    for country, part in (("USA", 84), ("Russia", 41), ("China", 33), ("Iran", 28), ("Ukraine", 25), ("Israel", 17), ("France", 5)):
+        figure("geopolitical_risk", "country_risk", country, today.replace(day=1) - timedelta(days=31), today.replace(day=1) - timedelta(days=31), part)
+    for (lane, _), usual, now_part in zip(LANES.items(), (48, 33, 104, 51, 212, 96, 74, 141, 165, 240), (1.32, 1.04, .97, 1.41, 1.02, .88, .79, 1.01, .99, 1)):
+        for back in range(8, 400):
+            figure("shipping_lanes", "ships", lane, today - timedelta(days=back), today - timedelta(days=back),
+                   round(usual * (now_part if back < 45 else 1) * rng.uniform(.88, 1.12)))
 
 
 def _watchlist(s: Session, days: list[date], now: datetime) -> None:
