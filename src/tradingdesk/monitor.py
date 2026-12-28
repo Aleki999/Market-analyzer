@@ -15,7 +15,7 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session, sessionmaker
 
 from .agents import AgentError, BudgetExceeded, Client
-from . import posts
+from . import posts, world_events
 from .breaking import NotReady, read, sift, tell
 from .budget import NEW_YORK
 from .collectors.base import AlreadyRunning, missing_keys, run_collector
@@ -94,12 +94,16 @@ def _watch(sessions, settings: Settings, env: Env, open_claude, send, until: dat
         try:
             # Always sifted, so that the rules and their counts go on while Claude can't be asked.
             left = sift(sessions, settings, clock())
-            if not left:
+            events = world_events.unread(sessions, settings, clock())
+            if not left and not events:
                 problem = problem if clock() < ask_again else None
             elif clock() >= ask_again:
                 problem = None
                 try:
                     client = client or open_claude()
+                    for event in events:
+                        reason = world_events.read_event(sessions, settings, client, event, clock=clock)
+                        say(f"a world event read by Claude{f', left out: {reason}' if reason else ''}")
                     done = read(sessions, settings, client, left, clock=clock)
                     say(f"{done.read} read by Claude, {len(set(done.events))} pieces of news"
                         + (f", {done.over_limit} over the day's limit" if done.over_limit else ""))
@@ -112,7 +116,7 @@ def _watch(sessions, settings: Settings, env: Env, open_claude, send, until: dat
                 if problem:
                     say(problem)
             posts.link(sessions, settings, clock())
-            told = tell(sessions, settings, send, clock()) + posts.tell(sessions, settings, send, clock())
+            told = world_events.tell(sessions, settings, send, clock()) + tell(sessions, settings, send, clock()) + posts.tell(sessions, settings, send, clock())
             if told:
                 say(f"{told} alerts sent")
         except NotReady as e:

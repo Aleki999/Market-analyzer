@@ -1,7 +1,11 @@
 """The app's page of breaking news, on sample data."""
 
+from datetime import timedelta
+
 from test_app import NOW, filled, open_app  # noqa: F401
 
+from deskapp import queries as q
+from tradingdesk.budget import NEW_YORK
 from tradingdesk.evidence import add_evidence
 from tradingdesk.tables import XPost
 
@@ -31,3 +35,17 @@ def test_the_feed_says_who_was_right_and_what_cant_be_measured(filled, settings)
     page = open_app(filled, settings).get("/news/x").text
     for text in ("Who was right?", "@coin_harbor", "GLD", "can&#39;t be measured", "Alert sent", "Names nothing we could link"):
         assert text in page or text.replace("&#39;", "'") in page, text
+
+
+def test_a_world_event_is_shown_with_its_companies_as_a_judgment(filled, settings):  # noqa: F811
+    page = open_app(filled, settings).get("/news/breaking").text
+    for text in ("World events", "A storm surge closed Port Calder", "judgment", "Its barges load in Port Calder", "/company/LGHT", "64 news sites", "Harbor Notes"):
+        assert text in page, text
+
+
+def test_a_price_from_before_an_event_is_noticed(filled):  # noqa: F811
+    today = NOW.astimezone(NEW_YORK).date()
+    with filled() as s:
+        event = q.world_events(s, NOW)[0].at.astimezone(NEW_YORK).date()
+        assert q.news_since(s, "LGHT", today - timedelta(days=4), NOW) == event and q.news_since(s, "WTTL", today - timedelta(days=4), NOW) is None
+        assert q.news_since(s, "LGHT", today + timedelta(days=1), NOW) is None

@@ -9,10 +9,12 @@ from datetime import UTC, datetime, timedelta
 import feedparser
 from sqlalchemy.dialects.postgresql import insert
 
-from ..breaking import Names, stocks, title_pattern
+from .. import world_events
+from ..breaking import Names, stocks, title_pattern, without_site
 from ..budget import NEW_YORK
+from ..evidence import add_evidence
 from ..http import Http, SourceError
-from ..tables import TradingHalt
+from ..tables import TradingHalt, WorldEvent
 from .base import Context, collector
 from .sec import _http, _latest, _save_filing, _tickers
 from .world_news import FILES, _articles, file_times, story
@@ -48,7 +50,10 @@ def sec_breaking(ctx: Context) -> None:
 
 @collector("headlines")
 def headlines(ctx: Context) -> None:
-    """Stories from GDELT's list whose title names a listed company and has one of the monitor's words."""
+    """Stories from GDELT's list whose title names a listed company and has one of the monitor's words.
+
+    The same files show which subject is suddenly everywhere, for `world_events`.
+    """
     config = ctx.settings.monitor
     with ctx.sessions() as session:
         names = Names(session, ctx.settings, stocks(session, ctx.settings, ctx.now))
@@ -56,7 +61,7 @@ def headlines(ctx: Context) -> None:
     end = ctx.now - ARRIVES
     start = max(datetime.fromisoformat(ctx.state["read_to"]) if "read_to" in ctx.state else end - REACH, end - REACH)
     late = [t for text in ctx.state.get("late", ()) if (t := datetime.fromisoformat(text)) > end - STILL_COMING]
-    missing, found = [], {}
+    missing, found, tally = [], {}, world_events.Tally(ctx.state.get("world", {}), ctx.settings)
     for moment in [*late, *file_times(start, end)]:
         try:
             body = http.get(f"{FILES}/{moment:%Y%m%d%H%M}00.gal.json.gz").content
@@ -66,7 +71,8 @@ def headlines(ctx: Context) -> None:
             missing.append(moment.isoformat())  # not every minute has a file
             continue
         for article in _articles(body):
-            title, url = article.get("title") or "", str(article.get("url", ""))
+            tally.add(article, moment)
+            title, url = without_site(article.get("title") or ""), str(article.get("url", ""))
             if article.get("lang") != "en" or not url.startswith("http") or not words.search(title):
                 continue
             published = datetime.fromisoformat(article["date"])
@@ -78,12 +84,48 @@ def headlines(ctx: Context) -> None:
                 seen["sites"].add(article.get("domain"))
     ctx.state.update(read_to=end.isoformat(), late=missing)
     keep = max(1, round(config.headlines_per_hour * max(0.25, (end - start) / timedelta(hours=1))))
+    for subject, sites, reports in tally.events(end):
+        if not names.find(subject):  # a company's own news goes the usual way
+            save_event(ctx, subject, sites, reports)
+    ctx.state["world"] = tally.state(end)
     ranked = sorted(found.values(), key=lambda f: (-len(f["sites"]), f["at"], f["article"]["url"]))
     for item in ranked[:keep]:
         article = item["article"]
         ctx.save_evidence(kind="news", external_id=article["url"], url=article["url"], author=article.get("domain"),
                           title=article["title"], text=article.get("desc") or "", tickers=item["tickers"],
                           published_at=item["at"], public_at=item["at"])
+
+
+def save_event(ctx: Context, subject: str, sites: int, reports: list[world_events.Report]) -> None:
+    with ctx.sessions() as session:
+        if not reports or not world_events.wanted(session, ctx.settings, subject, ctx.now):
+            return
+    ids = [ctx.save_evidence(source="world_events", kind="news", external_id=r.url, url=r.url, author=r.site, title=r.title, text=r.about,
+                             published_at=r.at, public_at=r.at) for r in reports]
+    with ctx.sessions.begin() as session:
+        session.add(WorldEvent(subject=subject, sites=sites, evidence_ids=list(dict.fromkeys(ids)), found_at=ctx.now))
+
+
+def look_up_event(sessions, settings, env, subject: str, at: datetime, make_http=Http) -> int | None:
+    """Store what the hour before `at` said about a subject the owner names, and return the event's id."""
+    http, tally, end = make_http(min_interval=0.2), world_events.Tally({}, settings), at - ARRIVES
+    for moment in file_times(end - world_events.WINDOW, end):
+        try:
+            for article in _articles(http.get(f"{FILES}/{moment:%Y%m%d%H%M}00.gal.json.gz").content):
+                tally.add(article, moment)
+        except SourceError as e:
+            if "status 404" not in str(e):
+                raise
+    sites, reports = tally.about(subject, end)
+    if not reports:
+        return None
+    with sessions.begin() as session:
+        ids = [add_evidence(session, source="world_events", kind="news", external_id=r.url, url=r.url, author=r.site, title=r.title, text=r.about,
+                            published_at=r.at, first_seen_at=min(r.seen, at), backfilled=True)[0] for r in reports]
+        event = WorldEvent(subject=subject, sites=sites, evidence_ids=list(dict.fromkeys(ids)), found_at=at)
+        session.add(event)
+        session.flush()
+        return event.id
 
 
 @collector("trading_halts")

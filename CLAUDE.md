@@ -84,7 +84,10 @@ Models: claude-haiku-5-5 for triage, claude-opus-5-6 for all other agents. Check
 - `canadian_filings` rows are triaged only for the app's Canadian side. Every reader of `triage` for the research leaves out `FOR_THE_APP`, and they never reach the breaking-news monitor.
 - `breaking.py` judges breaking news, `monitor.py` is its loop, `aftermath.py` works out what the stocks did later. They must never place, propose or size a trade, and no other agent may read `breaking_events`.
 - Breaking news is confirmed by an official source or by two outlets in their own words. Posts on X never confirm anything, and never reach the `breaking` agent, because it writes claims.
-- `headlines` and `x_breaking` are collected for the monitor alone, so `FOR_THE_MONITOR` in `triage.py` keeps them out of triage and so out of the signals.
+- `world_events.py` notices events that name no company, from how many sites write about one subject (`Tally`, kept in the state of `headlines`). Its links to companies are Claude's inference without a quote, so every place that shows them must say so. Only `ask` may read `world_events`, and nothing may trade on them.
+- `prompts/world_event.md` must not name industries or companies as examples, since that would give away the answer of a replay. `tests/test_world_events.py` uses invented places for the same reason.
+- Cut the site's name off a title with `without_site` before looking for companies in it, or "Cedar News" becomes News Corp.
+- `headlines`, `world_events` and `x_breaking` are collected for the monitor alone, so `FOR_THE_MONITOR` in `triage.py` keeps them out of triage and so out of the signals.
 - The monitor drops as much as it can by rule in `why_not`, since each item it passes on uses the owner's Claude plan. Every item gets a row in `breaking_reads`, with the reason if it was dropped.
 - `x_breaking` asks for posts instead of using X's stream, so that its cost has a hard limit. Keep it that way.
 - `posts.py` works out by plain rules what a post of the X feed is about, for the app and its alerts only. `x_posts` must never hold a post's text, and the owner's own list is the only place account names may come from. No agent and no signal may read it.

@@ -27,7 +27,7 @@ TOO_BROAD = {*get_args(EventType), "economy", "market", "markets", "stock_market
              "business", "technology", "guidance", "revenue", "sales", "regulation", "litigation", "lawsuit", "dividend",
              "dividends", "mergers_and_acquisitions", "acquisition", "acquisitions"}
 # Collected only for the breaking-news monitor. Tagging them too would cost more of the plan and tilt the signals.
-FOR_THE_MONITOR = ("headlines", "x_breaking")
+FOR_THE_MONITOR = ("headlines", "world_events", "x_breaking")
 # Tagged for the app's Canadian side only. The research is about US listings, so whoever reads tags for it leaves these out.
 FOR_THE_APP = ("canadian_filings",)
 GIVE_UP_AFTER = 2  # bad replies about one item on its own

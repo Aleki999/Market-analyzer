@@ -28,11 +28,13 @@ def refused(company: dict | None, ticker: str, today: date) -> str | None:
     return None
 
 
-def warnings(call: str, company: dict, goals: dict, today: date) -> list[str]:
-    """What the owner has to know before acting, worked out by code."""
+def warnings(call: str, company: dict, goals: dict, today: date, news: date | None = None) -> list[str]:
+    """What the owner has to know before acting, worked out by code. `news` is the day of news that the price can't contain yet."""
     found, ticker = [], company["ticker"]
     if call == "buy" and ticker in goals.get("never_buy", []):
         found.append("Your goals say never to buy it.")
+    if news:
+        found.append(f"Its last price here is from before the news of {news:%B} {news.day}, so the price may have moved a lot already. Check it before you act.")
     if day := company.get("next_results_estimate"):
         if today <= date.fromisoformat(day) <= today + SOON:
             found.append(f"Results are expected around {date.fromisoformat(day):%B} {date.fromisoformat(day).day}, by our estimate. The price can jump then.")

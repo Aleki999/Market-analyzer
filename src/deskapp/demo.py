@@ -31,7 +31,7 @@ from tradingdesk.risk import price_tick
 from tradingdesk.tables import (
     AgentRun, Asset, Bar, BreakingEvent, BreakingRead, CalendarEvent, CollectorState, TradingHalt, XPost, Candidate, ChainLink, CollectorRun, CompanyRelation, DailyRun,
     CompanyCode, CompanyEvent, DailyStep, DealFiling, Dividend, HoldingsImport, Note, Observation, Order, OwnerGoals, PriceAlert, Proposal, Question, RiskDecision, Signal, Strategy, StrategyPractice, StrategyRun, Theme, ThemeChain, ThemeUpdate, Thesis, Triage,
-    Verdict, Watched,
+    Verdict, Watched, WorldEvent,
 )
 
 from . import holdings, queries
@@ -720,6 +720,14 @@ def _breaking(s: Session, days: list[date], now: datetime) -> None:
         s.add(BreakingEvent(ticker=ticker, direction=direction, event_type=kind, importance=importance, headline=headline, evidence_ids=ids, made_at=at,
                             claims=[{"statement": headline, "evidence_id": ids[0], "quote": quote}], confirmed_at=at if by else None, confirmed_by=by,
                             told_at=at if by and importance == 3 else None))
+    at, ids = now - timedelta(hours=3), []
+    for n, (outlet, title) in enumerate((("Harbor Notes", "Storm surge closes the port of Port Calder"), ("Coastal Wire", "Ships turn back as floods shut Port Calder"))):
+        ids.append(add_evidence(s, source="world_events", kind="news", author=outlet, url=f"https://example.com/world/{n}", title=title, text="The port is closed until further notice.",
+                                published_at=at - timedelta(minutes=20), first_seen_at=at)[0])
+    s.add(WorldEvent(subject="Calder", sites=64, evidence_ids=ids, found_at=at, run_id=_run(s, "world_event", at).id, read_at=at, importance=3, confirmed_at=at, confirmed_by="outlets", told_at=at,
+                     headline="A storm surge closed Port Calder, a large container port.", claims=[{"statement": "The port is closed", "evidence_id": ids[0], "quote": "The port is closed until further notice"}],
+                     effects=[{"ticker": "LGHT", "company": "Lighterage", "direction": "bearish", "why": "Its barges load in Port Calder and can't work while it is closed.", "tie": "direct"},
+                              {"ticker": "SNKR", "company": "Sunday Snacks", "direction": "unclear", "why": "It imports through the port but may have enough in stock.", "tie": "indirect"}]))
     s.add(TradingHalt(symbol="CELL", reason="LUDP", halted_at=now - timedelta(minutes=58), first_seen_at=now - timedelta(minutes=57)))
     for i, (account, market, about, direction, ago) in enumerate(X_POSTS):
         at = now - timedelta(minutes=12 + 35 * i) if not ago else new_york(days[-ago - 1], 11, 5)

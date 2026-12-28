@@ -82,7 +82,8 @@ class Context:
             return {"first_seen_at": public_at, "backfilled": True}
         return {"first_seen_at": datetime.now(UTC), "backfilled": False}
 
-    def save_evidence(self, *, public_at: datetime, source: str | None = None, **fields) -> None:
+    def save_evidence(self, *, public_at: datetime, source: str | None = None, **fields) -> int:
+        """Returns the item's id, also if it was stored before."""
         self.received += 1
         fields = {"source": source or self.name, **self.seen(public_at), **fields}
         for key in ("title", "text"):
@@ -97,6 +98,7 @@ class Context:
         self.added += new
         if compared and new:
             self._recent[row_id] = item
+        return row_id
 
     def _recent_items(self, session: Session, moment: datetime) -> dict[int, str]:
         if self._recent is None:

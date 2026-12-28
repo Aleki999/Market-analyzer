@@ -72,7 +72,7 @@ SOURCES = {
     "canadian_economy": "Canada's economy", "world_news": "World headlines", "sec_market": "Accounts of all companies", "official_feeds": "Official announcements", "sec_breaking": "New company filings, every minute", "headlines": "Headlines about companies",
     "trading_halts": "Trading halts", "x_breaking": "Chosen X accounts", "hacker_news": "Technology stories"}
 
-AGENTS = {"triage": "News sorter", "breaking": "Breaking-news reader", "macro_research": "Theme researcher", "macro_themes": "Theme writer",
+AGENTS = {"triage": "News sorter", "breaking": "Breaking-news reader", "world_event": "World-event reader", "macro_research": "Theme researcher", "macro_themes": "Theme writer",
           "chain_research": "Company chain researcher", "chain_links": "Company chain writer", "company_map": "Supplier and customer reader",
           "company_research": "Company researcher", "thesis": "Forecast writer", "skeptic": "Forecast reviewer",
           "portfolio_manager": "Portfolio manager", "ask": "Answers to your questions"}

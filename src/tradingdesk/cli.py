@@ -17,11 +17,13 @@ from sqlalchemy.orm import sessionmaker
 from . import schedule
 from .agents import AgentError, BudgetExceeded, Client, run_agent
 from .alerts import alert_on_changes, send_alert
+from .breaking import NotReady
 from .budget import NEW_YORK, spent_today_usd
 from .calendar import horizon_end, is_trading_day
 from .chains import ChainError, check_chain, map_chains, rank_candidates
 from .collectors import COLLECTORS
 from .collectors.base import AlreadyRunning, run_collector
+from .collectors.breaking import look_up_event
 from .companies import read_reports
 from .config import ROOT, Env, load_settings
 from .daily import LIMIT, STEPS, DailyError, daily, is_paused, set_paused
@@ -36,10 +38,11 @@ from .plan import PlanClaude, PlanUnavailable
 from .records import SmokeReport
 from .research import ResearchError, research, review_again
 from .signals import SignalError, compute
-from .tables import AccountDay, AgentRun, DailyRun, DailyStep, Evidence, Order
+from .tables import AccountDay, AgentRun, DailyRun, DailyStep, Evidence, Order, WorldEvent
 from .trading import TradeError, trade
 from .triage import TriageError, export_labels, score_labels, triage
 from .watching import tell_reached
+from .world_events import read_event
 
 app = typer.Typer(no_args_is_help=True, add_completion=False, pretty_exceptions_show_locals=False)
 
@@ -641,6 +644,34 @@ def run_monitor(minutes: Annotated[float, typer.Option(min=0, help="How long to 
     except MonitorBusy:
         if minutes == 0:
             typer.echo("The monitor is already running in the background.")
+
+
+@app.command("event")
+def run_event(subject: Annotated[str, typer.Argument(help="One word from the headlines, such as a country")],
+              at: Annotated[str | None, typer.Option(help="Look at the hour before this time, with its UTC offset, e.g. 2026-12-28T04:00-05:00")] = None):
+    """Have Claude say which companies a world event could help or hurt, without waiting for the monitor to notice it."""
+    moment, sessions, settings = parse_as_of(at), open_database(), load_settings()
+    try:
+        event = look_up_event(sessions, settings, Env(), subject, moment)
+        if event is None:
+            typer.echo(f"No reports with {subject!r} and one of the words under monitor.world in the hour before {moment.astimezone(NEW_YORK):%b %d, %H:%M} New York time.")
+            raise typer.Exit(1)
+        read_event(sessions, settings, open_claude(), event, clock=lambda: moment)
+    except (SourceError, NotReady) as e:
+        typer.echo(str(e), err=True)
+        raise typer.Exit(1) from e
+    except BudgetExceeded as e:
+        typer.echo(str(e), err=True)
+        raise typer.Exit(LIMIT) from e
+    except AgentError as e:
+        typer.echo(str(e), err=True)
+        raise typer.Exit(1) from e
+    with sessions() as session:
+        found = session.get_one(WorldEvent, event)
+        typer.echo(found.headline or f"Left out: {found.dropped}")
+        for e in found.effects:
+            typer.echo(f"  {e['direction']:8} {e['ticker']:6} {e['why']}")
+        typer.echo("The companies are Claude's judgment and not from the news. Nothing was traded.")
 
 
 @app.command("schedule")

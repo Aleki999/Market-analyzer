@@ -9,7 +9,7 @@ import statistics
 import unicodedata
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Sequence
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from types import SimpleNamespace as Item
 from urllib.parse import quote, urlsplit
 
@@ -38,7 +38,7 @@ from tradingdesk.risk import Account, Decision, Idea, decide_buy
 from tradingdesk.signals import MARKET, crowding, share_counts
 from tradingdesk.tables import (
     AccountDay, AgentRun, Asset, Bar, BreakingEvent, BrokerReading, ChainLink, CollectorRun, CompanyCode, CompanyEvent, CompanyRelation, DailyRun, DailyStep, DealFiling, Dividend, Evidence, Fill, Note, Observation,
-    Order, PriceAlert, Proposal, Question, RiskDecision, Strategy, StrategyPractice, StrategyRun, Theme, ThemeChain, ThemeUpdate, Thesis, Triage, Verdict, Watched, XPost,
+    Order, PriceAlert, Proposal, Question, RiskDecision, Strategy, StrategyPractice, StrategyRun, Theme, ThemeChain, ThemeUpdate, Thesis, Triage, Verdict, Watched, WorldEvent, XPost,
 )
 from tradingdesk.trading import account_now, market_now
 from tradingdesk.watching import held_rows, reached, restated, watched
@@ -1532,6 +1532,30 @@ def breaking_events(session: Session, now: datetime, *, since: datetime, confirm
     return found
 
 
+def world_events(session: Session, now: datetime, *, days: int = 7, limit: int = 5) -> list[Item]:
+    """World events of the past days, with the companies Claude linked to them and what those did afterwards."""
+    rows = session.scalars(select(WorldEvent).where(WorldEvent.headline.is_not(None), WorldEvent.found_at > now - timedelta(days=days), WorldEvent.found_at <= now)
+                           .order_by(WorldEvent.found_at.desc(), WorldEvent.id.desc()).limit(limit)).all()
+    reports = {e.id: e for e in session.scalars(select(Evidence).where(Evidence.id.in_({i for r in rows for i in r.evidence_ids})))}
+    called = names(session, {e["ticker"] for r in rows for e in r.effects})
+    effects = [Item(id=(r.id, e["ticker"]), event=r.id, name=called[e["ticker"]], made_at=r.found_at, confirmed_at=r.confirmed_at, **{k: e[k] for k in ("ticker", "direction", "why", "tie")})
+               for r in rows for e in r.effects]
+    after = moves(session, effects, now)
+    for e in effects:
+        e.move = after.get(e.id)
+    return [Item(headline=r.headline, at=known_at(Item(confirmed_at=r.confirmed_at, made_at=r.found_at)), sites=r.sites, sure=r.confirmed_at is not None, told=r.told_at is not None,
+                 effects=[e for e in effects if e.event == r.id],
+                 reports=[Item(outlet=outlet(e), url=web_link(e.url)) for i in r.evidence_ids if (e := reports.get(i))]) for r in rows]
+
+
+def news_since(session: Session, ticker: str, day: date, now: datetime) -> date | None:
+    """The day of the latest breaking news or world event about a stock that its price of `day` can't contain yet."""
+    close = datetime.combine(day, time(16), NEW_YORK)
+    found = [*session.scalars(select(BreakingEvent.confirmed_at).where(BreakingEvent.ticker == ticker, BreakingEvent.confirmed_at > close, BreakingEvent.confirmed_at <= now)),
+             *session.scalars(select(WorldEvent.confirmed_at).where(WorldEvent.effects.contains([{"ticker": ticker}]), WorldEvent.confirmed_at > close, WorldEvent.confirmed_at <= now))]
+    return max(found).astimezone(NEW_YORK).date() if found else None
+
+
 def breaking(session: Session, settings: Settings, now: datetime) -> Item:
     """The monitor's state, what it found, and what the stocks did afterwards."""
     everything = breaking_events(session, now, since=now - timedelta(days=TRACKED_DAYS))
@@ -1546,7 +1570,7 @@ def breaking(session: Session, settings: Settings, now: datetime) -> Item:
     at = sign and datetime.fromisoformat(sign["at"])
     return Item(on=settings.monitor.enabled, at=at, running=bool(at and now - at < SILENT_AFTER), problem=sign and sign["problem"], arrived=arrived, by_claude=by_claude,
                 dropped=dropped.most_common(), alerts=session.scalar(select(func.count()).where(BreakingEvent.told_at >= new_york_day(now))),
-                confirmed=[e for e in everything if e.by][:40], alone=[e for e in everything if not e.by][:15], record=record, after=AFTER, days=TRACKED_DAYS)
+                confirmed=[e for e in everything if e.by][:40], alone=[e for e in everything if not e.by][:15], world=world_events(session, now), record=record, after=AFTER, days=TRACKED_DAYS)
 
 
 def x_feed(session: Session, settings: Settings, now: datetime, *, market: str | None = None) -> Item:

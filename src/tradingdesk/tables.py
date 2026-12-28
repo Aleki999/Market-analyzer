@@ -697,6 +697,33 @@ class BreakingEvent(Base):
     told_at: Mapped[datetime | None]  # when the owner got a message
 
 
+class WorldEvent(Base):
+    """A subject that suddenly filled the news, and the companies Claude thinks it could help or hurt. Nothing trades on it."""
+
+    __tablename__ = "world_events"
+    __table_args__ = (
+        CheckConstraint(one_of("confirmed_by", "official", "outlets"), name="confirmed_by"),
+        CheckConstraint("(confirmed_at is null) = (confirmed_by is null)", name="confirmed"),
+        CheckConstraint("importance between 0 and 3", name="importance"),
+        Index(None, "found_at"),
+    )
+
+    subject: Mapped[str]
+    sites: Mapped[int]  # that wrote about it within an hour
+    evidence_ids: Mapped[list[int]]
+    found_at: Mapped[datetime]
+    run_id: Mapped[int | None] = mapped_column(ForeignKey("agent_runs.id"))
+    read_at: Mapped[datetime | None]
+    dropped: Mapped[str | None]  # why it isn't shown
+    importance: Mapped[int | None]
+    headline: Mapped[str | None]
+    claims: Mapped[list[dict]] = mapped_column(server_default=text("'[]'::jsonb"))
+    effects: Mapped[list[dict]] = mapped_column(server_default=text("'[]'::jsonb"))  # ticker, company, direction, why and tie
+    confirmed_at: Mapped[datetime | None]
+    confirmed_by: Mapped[str | None]
+    told_at: Mapped[datetime | None]
+
+
 class TradingHalt(Base):
     """A stock whose trading was stopped, as Nasdaq reports it for all US exchanges."""
 
