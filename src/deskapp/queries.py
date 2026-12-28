@@ -202,7 +202,7 @@ def goal_checks(session: Session, goals: Goals | None, shown: Item | None) -> li
         over = [p for p in shown.positions if 100 * p.value / shown.equity > goals.max_position_pct]
         top = max((100 * p.value / shown.equity for p in shown.positions), default=0)
         checks.append(Item(name=f"No position above {goals.max_position_pct:g}%", met=not over,
-                           now=f"{', '.join(p.name for p in over)} {'is' if len(over) == 1 else 'are'} above it" if over
+                           now=f"{' and '.join(p.name for p in over)} {'is' if len(over) == 1 else 'are'} above it" if over
                            else f"The largest is {top:.1f}%"))
     if goals.min_cash_pct is not None:
         part = 100 * shown.cash / shown.equity
