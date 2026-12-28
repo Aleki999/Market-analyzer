@@ -49,7 +49,9 @@ uv run desk-app               # opens http://127.0.0.1:8321 in your browser
 uv run desk-app --demo        # the same with invented sample data, in a separate database
 ```
 
-The app shows the daily overview, themes and their company chains, forecasts with their evidence, the simulated portfolio, markets, company pages and news. It has buttons to run, stop or pause the research and to pause simulated trading. It answers only on this computer, reads the database without being able to change it, and writes only when you press a button. A run started there goes on when you close the app. Stop the app with Ctrl+C.
+The app shows the daily overview, themes and their company chains, forecasts with their evidence, the simulated portfolio, markets, company pages and news. **Ask** answers questions from your own research and portfolio, on your Claude plan, and shows the source of each point. **Your goals** can make the safety limits stricter for practice trades. It has buttons to run, stop or pause the research and to pause simulated trading. It answers only on this computer, reads the database without being able to change it, and writes only when you press a button. A run started there goes on when you close the app. Stop the app with Ctrl+C.
+
+**Interactive Brokers:** the app can show your account, but has no code to trade in it. Trader Workstation or IB Gateway must run on the same computer with "Enable ActiveX and Socket Clients" ticked and "Read-Only API" left on. Then open Portfolio, Interactive Brokers, and press Read my account. The ports are under `broker` in `config/settings.yaml`.
 
 ## Collect data
 

@@ -548,3 +548,45 @@ class DailyStep(Base):
     finished_at: Mapped[datetime | None]
     retry_at: Mapped[datetime | None]
     output: Mapped[str] = mapped_column(server_default="")  # what the command printed
+
+
+class OwnerGoals(Base):
+    """What the owner wants from the portfolio. The latest row counts, and earlier ones are its history."""
+
+    __tablename__ = "owner_goals"
+
+    saved_at: Mapped[datetime]
+    goals: Mapped[dict]
+
+
+class Question(Base):
+    """A question the owner asked in the app, and Claude's answer after code checked it."""
+
+    __tablename__ = "questions"
+    __table_args__ = (
+        CheckConstraint(one_of("status", "working", "answered", "failed"), name="status"),
+    )
+
+    chat_id: Mapped[int | None] = mapped_column(ForeignKey("questions.id"), index=True)  # the chat's first question
+    asked_at: Mapped[datetime]
+    text: Mapped[str]
+    status: Mapped[str]
+    answer: Mapped[dict | None]
+    error: Mapped[str | None]
+    run_ids: Mapped[list[int]]
+    finished_at: Mapped[datetime | None]
+
+
+class BrokerReading(Base):
+    """The owner's real account as the broker showed it at one moment. Nothing trades on it."""
+
+    __tablename__ = "broker_readings"
+
+    broker: Mapped[str]
+    account: Mapped[str]  # only its last three characters
+    practice: Mapped[bool]
+    read_at: Mapped[datetime]
+    currency: Mapped[str]
+    equity: Mapped[float]
+    cash: Mapped[float]
+    positions: Mapped[list[dict]]

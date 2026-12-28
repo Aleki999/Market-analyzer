@@ -5,6 +5,7 @@
 <section class="hero">
   <p class="label">{{ c.ticker }}{% if c.fund %}, fund{% endif %}</p>
   <h1>{{ c.name }}</h1>
+  <p class="under"><a class="more" href="/ask?q={{ ("What should I know about " ~ c.name ~ " (" ~ c.ticker ~ ")?")|urlencode }}">Ask about it</a></p>
   {% if c.price %}
   <p class="big price">{{ c.price|money }}</p>
   <p class="under">{% for name, value in c.moves %}<span class="pair">{{ ui.move(value) }} <span class="quiet">{{ name }}</span></span>{% endfor %}</p>

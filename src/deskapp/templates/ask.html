@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% import "parts.html" as ui with context %}
+{% block title %}Ask{% endblock %}
+{% macro form(chat_id, label) %}
+<form class="askform" method="post" action="/ask">
+  <label for="text">{{ label }}</label>
+  <textarea id="text" name="text" rows="3" maxlength="{{ longest }}" required{% if demo %} disabled{% endif %}>{{ started }}</textarea>
+  {% if chat_id %}<input type="hidden" name="chat" value="{{ chat_id }}">{% endif %}
+  <div class="buttons"><button class="solid"{% if demo %} disabled{% endif %}>Ask</button><span class="quiet">{% if demo %}Questions are off with sample data.{% else %}Uses {{ "your Claude plan" if billing == "plan" else "paid API calls" }}. An answer can take a few minutes.{% endif %}</span></div>
+</form>
+{% endmacro %}
+{% block main %}
+{% if chat %}
+<a class="back" href="/ask">All questions</a>
+{% set waiting = chat[-1].status == "working" %}
+<div id="chat" class="chat"{% if waiting %} data-live{% endif %}>
+{% for item in chat %}
+<article{% if loop.last %} id="latest"{% endif %}>
+  {% if loop.first %}<h1>{{ item.text }}</h1>{% else %}<h2>{{ item.text }}</h2>{% endif %}
+  {% if item.status == "working" %}<p class="working" role="status">{{ "Looking through your research" if not item.looked_up else "Reading what it found" }}…</p>
+  {% elif item.status == "stopped" %}<p class="notice">This was cut off because the app was closed. Ask it again.</p>
+  {% elif item.status == "failed" %}<p class="notice">{{ item.error }}</p>
+  {% else %}
+  {% for p in item.points %}
+  <div class="point"><p>{{ p.text }}</p>
+    {% if p.unknown %}<p class="doubt">Not found in your data: {{ p.unknown|join(", ") }}</p>{% endif %}
+    {% if p.claims %}<details><summary>{{ p.claims|length }} source{{ "s" if p.claims|length > 1 }}</summary>{{ ui.claims(p.claims) }}</details>{% endif %}
+    {% if p.records %}<p class="from">From {% for name, href in p.records %}<a href="{{ href }}">{{ name }}</a>{{ ", " if not loop.last }}{% endfor %}</p>
+    {% elif not p.claims %}<p class="from">Claude's own view</p>{% endif %}
+  </div>
+  {% endfor %}
+  {% if item.left_out %}<p class="quiet">{{ item.left_out }} statement{{ "s were" if item.left_out > 1 else " was" }} left out because the source didn't confirm {{ "them" if item.left_out > 1 else "it" }}.</p>{% endif %}
+  {% endif %}
+</article>
+{% endfor %}
+</div>
+{% if busy %}<p class="notice">Another question is still being answered. Try again when it is done.</p>{% endif %}
+{{ form(chat[0].id, "Ask a follow-up") }}
+{% else %}
+<h1>Ask about your research</h1>
+<p class="lede">Claude answers from your themes, forecasts, news and portfolio, and shows where each point comes from. It can't trade or change anything.</p>
+{{ form(none, "Your question") }}
+<ul class="quick">{% for text in quick %}<li><form method="post" action="/ask"><input type="hidden" name="text" value="{{ text }}"><button{% if demo %} disabled{% endif %}>{{ text }}</button></form></li>{% endfor %}</ul>
+<section>
+  <h2>Earlier questions</h2>
+  {% if chats %}<ul class="list">{% for c in chats %}<li><a class="row" href="/ask/{{ c.id }}"><span class="grow"><b>{{ c.text|truncate(140) }}</b></span><span class="end quiet">{{ c.asked_at|ago }}</span></a></li>{% endfor %}</ul>
+  {% else %}<p class="empty">Nothing asked yet.</p>{% endif %}
+</section>
+{% endif %}
+{% endblock %}

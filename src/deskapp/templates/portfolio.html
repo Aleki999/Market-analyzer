@@ -40,6 +40,22 @@
 </section>
 {% endif %}
 
+<section>
+  <div class="head"><h2>Your goals</h2><a href="/goals">{{ "Change" if goals else "Set your goals" }}</a></div>
+  {% if checks %}<ul class="checks">{% for c in checks %}<li class="{{ "met" if c.met else "missed" }}"><b>{{ c.name }}</b><span>{{ "Met" if c.met else "Not met" }}. {{ c.now }}.</span></li>{% endfor %}</ul>
+  {% elif goals %}<p class="empty">{{ "None of your goals has a number to check against." if account else "They are checked once the account is open." }}</p>
+  {% else %}<p class="empty">Say how much you want in one company, how much in cash and what to avoid. The app then checks the portfolio against it.</p>{% endif %}
+</section>
+
+{% if risk %}
+<section>
+  <h2>Risk</h2>
+  <dl class="figures grid measures">{% for m in risk.measures %}<div><dt>{{ m.name }}</dt><dd>{{ m.shown }}{% if m.note %} <small>{{ m.note }}</small>{% endif %}</dd><dd class="about">{{ m.about }}</dd></div>{% endfor %}</dl>
+  {% for m in risk.missing %}<p class="quiet">{{ m }}</p>{% endfor %}
+  <p class="quiet">Worked out from past prices of what is held now. The future can be worse.</p>
+</section>
+{% endif %}
+
 <div class="split even">
 <section>
   <h2>Safety limits</h2>
@@ -64,4 +80,9 @@
 <td data-l="Result">{% if o.filled %}{{ "Bought" if o.buy else "Sold" }}{% if not o.buy %}, {{ o.reason }}{% endif %}{% else %}{{ {"open": "Waiting", "expired": "Price not reached", "cancelled": "Cancelled", "done": "Done"}[o.status] }}{% endif %}</td></tr>{% endfor %}
 </tbody></table></div></section>
 {% endfor %}
+
+<section class="control">
+  <div><h2>Interactive Brokers</h2><p>{% if brokers %}Your account was worth {{ brokers[0].currency }} {{ "{:,.2f}".format(brokers[0].equity) }} when it was read {{ brokers[0].read_at|ago }}.{% else %}Not connected. You can add your real account to look at it here. The app can't trade in it.{% endif %}</p></div>
+  <a class="button" href="/broker">{{ "Open" if brokers else "How to connect" }}</a>
+</section>
 {% endblock %}

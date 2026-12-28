@@ -26,6 +26,7 @@ from .companies import read_reports
 from .config import ROOT, Env, load_settings
 from .daily import LIMIT, STEPS, DailyError, daily, is_paused, set_paused
 from .evidence import add_evidence, withdraw_posts
+from .goals import current_goals, with_goals
 from .health import check_health, coverage, due, erase_old_posts
 from .http import SourceError
 from .macro import MacroError, macro, outlets
@@ -428,6 +429,8 @@ def run_settle():
     """Fill simulated orders and stops with the prices that have arrived. Makes no Claude call."""
     settings, sessions = load_settings(), open_database()
     try:
+        with sessions() as session:
+            settings = with_goals(settings, current_goals(session))
         with only_one(sessions):
             settled = settle(sessions, settings, datetime.now(UTC))
     except (PaperError, ValueError) as e:

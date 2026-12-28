@@ -12,6 +12,7 @@ from .budget import NEW_YORK
 from .calendar import last_trading_day, order_day
 from .chains import live_themes, measure
 from .config import Settings
+from .goals import current_goals, with_goals
 from .paper import (
     Position, Settled, sale, cash, day_loss, held_days, only_one, open_halts, positions, settle, split_ratio,
 )
@@ -43,6 +44,8 @@ def trade(sessions: sessionmaker[Session], settings: Settings, client: Client, m
     if mode != "paper":
         raise TradeError(f"TRADING_MODE is {mode}, but no broker is connected. Only paper trading works so far")
     now = as_of or datetime.now(UTC)
+    with sessions() as session:
+        settings = with_goals(settings, current_goals(session))
     with only_one(sessions):
         result = TradeResult(order_day(settings, now), settle(sessions, settings, now))
         with sessions() as session:
@@ -115,7 +118,8 @@ def _shown(session: Session, settings: Settings, held: list[Position], ideas, la
             "forecast": forecast(session.get_one(Thesis, p.entry.thesis_id), None)} for p in held],
         "new_forecasts": [forecast(t, v) for t, v in ideas if t.id not in {p.entry.thesis_id for p in held}],
         "themes": [{k: getattr(t, k) for k in ("theme_id", "name", "summary", "stage", "direction", "change")}
-                   for t in live_themes(session, now)]}
+                   for t in live_themes(session, now)],
+        "owner_goals": (goals := current_goals(session)) and goals.model_dump(exclude_defaults=True)}
 
 
 def _check(report: ProposalReport, about: dict[int, str]) -> None:
@@ -176,6 +180,8 @@ def _sell(session: Session, proposal: Proposal, held: list[Position], now: datet
 
 def _buy(session: Session, settings: Settings, proposal: Proposal, held: list[Position], now: datetime):
     thesis = session.get_one(Thesis, proposal.thesis_id)
+    if (goals := current_goals(session)) and thesis.ticker in goals.never_buy:
+        return None, ["your goals say never to buy it"], {}
     verdict = session.scalars(select(Verdict).where(Verdict.thesis_id == thesis.id)
                               .order_by(Verdict.id.desc()).limit(1)).first()
     account = account_now(session, settings, held, proposal.day)

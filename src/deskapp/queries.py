@@ -3,6 +3,8 @@
 Every function takes an open session and returns plain values for the templates.
 """
 
+import math
+import statistics
 from collections import defaultdict
 from collections.abc import Iterable, Sequence
 from datetime import UTC, date, datetime, timedelta
@@ -13,18 +15,21 @@ from sqlalchemy import func, or_, select, text
 from sqlalchemy.orm import Session, aliased
 
 from tradingdesk.budget import NEW_YORK
-from tradingdesk.calendar import horizon_end
+from tradingdesk.calendar import horizon_end, order_day
 from tradingdesk.chains import last_chain, live_themes
 from tradingdesk.collectors.base import new_york
 from tradingdesk.config import Settings
 from tradingdesk.daily import STEPS, is_paused
+from tradingdesk.goals import Goals, current_goals, with_goals
 from tradingdesk.macro import coming_up, official_figures
 from tradingdesk.paper import day_loss, open_halts, positions
+from tradingdesk.risk import Account, Decision, Idea, decide_buy
 from tradingdesk.signals import MARKET, crowding, shares_outstanding
 from tradingdesk.tables import (
-    AccountDay, AgentRun, Asset, Bar, ChainLink, CompanyRelation, DailyRun, DailyStep, Evidence, Fill, Observation,
-    Order, Proposal, RiskDecision, Theme, ThemeUpdate, Thesis, Triage, Verdict,
+    AccountDay, AgentRun, Asset, Bar, BrokerReading, ChainLink, CompanyRelation, DailyRun, DailyStep, Evidence, Fill, Observation,
+    Order, Proposal, Question, RiskDecision, Theme, ThemeUpdate, Thesis, Triage, Verdict,
 )
+from tradingdesk.trading import account_now, market_now
 
 AREAS = {"industry_trends": "Industries", "technology_and_events": "Technology and events",
          "regulation_spending_courts": "Rules, spending and courts", "trade_and_foreign_affairs": "Trade and foreign affairs",
@@ -57,7 +62,7 @@ def sourced(session: Session, claims: Iterable[dict]) -> list[Item]:
     shown = []
     for c in claims:
         e = found.get(c["evidence_id"])
-        shown.append(Item(statement=c["statement"], quote=c["quote"], url=web_link(e and e.url), outlet=outlet(e) if e else "",
+        shown.append(Item(evidence_id=c["evidence_id"], statement=c["statement"], quote=c["quote"], url=web_link(e and e.url), outlet=outlet(e) if e else "",
                           title=e.title if e else "", at=e and (e.published_at or e.first_seen_at)))
     return shown
 
@@ -131,7 +136,7 @@ def halts(session: Session) -> list[str]:
 
 def limits(session: Session, settings: Settings, shown: Item) -> list[Item]:
     """How much of each limit the positions use."""
-    rules, by_theme = settings.limits, defaultdict(float)
+    rules, by_theme = with_goals(settings, current_goals(session)).limits, defaultdict(float)
     for p in shown.positions:
         by_theme[p.theme_id] += p.value
     used = [Item(name="Invested in total", used=100 * shown.invested / shown.equity, most=rules.max_invested_pct, stops=False)]
@@ -144,6 +149,142 @@ def limits(session: Session, settings: Settings, shown: Item) -> list[Item]:
     peak = max(v for _, v in shown.points)
     used.append(Item(name="Below its highest value", used=100 * (1 - shown.equity / peak), most=rules.kill_switch_drawdown_pct, stops=True))
     return used
+
+
+def risk(session: Session, shown: Item, now: datetime) -> Item:
+    """How the positions held now would have moved over the past year, and the account's own record.
+
+    A measure is left out, with the reason, if a position has too few prices for it.
+    """
+    measures, missing = [], []
+    peak, deepest = 0.0, 0.0
+    for _, value in shown.points:
+        peak = max(peak, value)
+        deepest = max(deepest, 1 - value / peak)
+    prices = history(session, [MARKET, *(p.ticker for p in shown.positions)], now.date() - timedelta(days=366), now)
+    market = dict(prices.get(MARKET, []))
+    if shown.opened in market and shown.day in market and shown.day > shown.opened:
+        ahead = shown.gain_pct - (market[shown.day] / market[shown.opened] - 1)
+        measures.append(Item(name="Against the S&P 500", shown=f"{100 * ahead:+.1f}%".replace("-", "−"),
+                             note="ahead" if ahead >= 0 else "behind", about="Your gain minus the index's since the start"))
+    measures.append(Item(name="Deepest fall", shown=f"{100 * deepest:.1f}%", note="so far", about="From the highest value to the lowest after it"))
+    if shown.positions:
+        days = sorted(market)
+        series = {p.ticker: dict(prices.get(p.ticker, [])) for p in shown.positions}
+        full = [(a, b) for a, b in zip(days, days[1:]) if all(a in c and b in c for c in series.values())]
+        if len(full) < 60:
+            short = min(series, key=lambda t: len(series[t]))
+            missing.append(f"The positions share only {len(full)} days of prices, and 60 are needed. {short} has the fewest.")
+        else:
+            weights = {p.ticker: p.value / shown.equity for p in shown.positions}  # cash doesn't move
+            own = [sum(w * (series[t][b] / series[t][a] - 1) for t, w in weights.items()) for a, b in full]
+            index = [market[b] / market[a] - 1 for a, b in full]
+            spread = statistics.pvariance(index)
+            bad = -sorted(own)[int(.05 * len(own))]
+            measures += [
+                Item(name="A bad day", shown=f"{100 * max(bad, 0):.1f}%", note=f"about ${max(bad, 0) * shown.equity:,.0f}",
+                     about="Today's positions lost at least this much on 1 day in 20"),
+                Item(name="Yearly swings", shown=f"{100 * statistics.pstdev(own) * math.sqrt(252):.0f}%", note=(
+                    f"the S&P 500 has {100 * math.sqrt(spread * 252):.0f}%"), about="How far the value typically moves in a year")]
+            if spread:
+                beta = statistics.covariance(own, index) * (len(own) - 1) / len(own) / spread
+                measures.append(Item(name="Moves with the market", shown=f"{beta:.2f}", note="beta",
+                                     about=f"If the S&P 500 falls 10%, expect about {abs(10 * beta):.0f}% {'down' if beta >= 0 else 'up'}"))
+    return Item(measures=measures, missing=missing)
+
+
+def goal_checks(session: Session, goals: Goals | None, shown: Item | None) -> list[Item]:
+    """Whether the practice account keeps to each goal that can be measured."""
+    if goals is None or shown is None:
+        return []
+    checks = []
+    if goals.max_position_pct is not None:
+        over = [p for p in shown.positions if 100 * p.value / shown.equity > goals.max_position_pct]
+        top = max((100 * p.value / shown.equity for p in shown.positions), default=0)
+        checks.append(Item(name=f"No position above {goals.max_position_pct:g}%", met=not over,
+                           now=f"{', '.join(p.name for p in over)} {'is' if len(over) == 1 else 'are'} above it" if over
+                           else f"The largest is {top:.1f}%"))
+    if goals.min_cash_pct is not None:
+        part = 100 * shown.cash / shown.equity
+        checks.append(Item(name=f"At least {goals.min_cash_pct:g}% in cash", met=part >= goals.min_cash_pct, now=f"{part:.1f}% is in cash"))
+    if goals.max_drawdown_pct is not None:
+        fall = 100 * (1 - shown.equity / max(v for _, v in shown.points))
+        checks.append(Item(name=f"Never more than {goals.max_drawdown_pct:g}% below its highest value", met=fall < goals.max_drawdown_pct,
+                           now=f"{fall:.1f}% below it now"))
+    if goals.never_buy:
+        held = [p.name for p in shown.positions if p.ticker in goals.never_buy]
+        checks.append(Item(name=f"Never own {', '.join(goals.never_buy)}", met=not held,
+                           now=f"{', '.join(held)} is held" if held else "None is held"))
+    return checks
+
+
+def size(session: Session, settings: Settings, thesis: Thesis, review: Verdict | None, now: datetime) -> Item | None:
+    """What the limits would make of buying a bullish forecast now. It uses the trading job's own rules and orders nothing."""
+    if thesis.stance != "bullish":
+        return None
+    goals = current_goals(session)
+    settings = with_goals(settings, goals)
+    days = session.scalars(select(AccountDay.day).order_by(AccountDay.day.desc()).limit(1)).first()
+    if days:
+        account = account_now(session, settings, positions(session, days, now), order_day(settings, now))
+    else:
+        start = settings.account.paper_equity_usd
+        account = Account(equity=start, cash=start, holdings=[], new_today=0, halts=open_halts(session))
+    if goals and thesis.ticker in goals.never_buy:
+        d = Decision(["your goals say never to buy it"])
+    else:
+        d = decide_buy(Idea(thesis.ticker, thesis.theme_id, thesis.stance, thesis.trade_type, review and review.verdict,
+                            review and review.adjusted_probability), account, market_now(session, settings, thesis.ticker, now),
+                       settings.limits, settings.trading)
+    cost = d.quantity * d.limit_price
+    return Item(refusals=d.refusals, quantity=d.quantity, price=d.limit_price, stop=d.stop_price, decided_by=d.decided_by,
+                cost=cost, part=cost / account.equity if account.equity > 0 else None, at_risk=d.quantity * (d.limit_price - d.stop_price))
+
+
+def broker(session: Session) -> list[BrokerReading]:
+    """The latest reading of each account."""
+    latest = select(func.max(BrokerReading.id)).group_by(BrokerReading.broker, BrokerReading.account)
+    return list(session.scalars(select(BrokerReading).where(BrokerReading.id.in_(latest)).order_by(BrokerReading.id)))
+
+
+# --- questions
+
+
+def chats(session: Session, limit: int = 20) -> list[Question]:
+    """The first question of each chat, newest first."""
+    return list(session.scalars(select(Question).where(Question.chat_id.is_(None)).order_by(Question.id.desc()).limit(limit)))
+
+
+RECORDS = {"account": ("Practice account", "/portfolio"), "risk": ("Risk", "/portfolio"), "limits": ("Safety limits", "/portfolio"),
+           "goals": ("Your goals", "/goals"), "goal_checks": ("Your goals", "/goals"), "themes": ("Themes", "/themes"),
+           "forecasts": ("Forecasts", "/forecasts"), "broker": ("Interactive Brokers", "/broker"), "economy": ("The economy", "/markets")}
+
+
+def chat(session: Session, chat_id: int, active: int | None) -> list[Item] | None:
+    """Every question of a chat with its answer. One that is unfinished without being worked on was cut off."""
+    rows = session.scalars(select(Question).where(or_(Question.id == chat_id, Question.chat_id == chat_id)).order_by(Question.id)).all()
+    if not rows or rows[0].chat_id is not None:
+        return None
+    return [Item(id=r.id, text=r.text, asked_at=r.asked_at, error=r.error,
+                 status="stopped" if r.status == "working" and r.id != active else r.status, looked_up=len(r.run_ids),
+                 left_out=r.answer["left_out"] if r.answer else 0, points=[
+                     Item(text=p["text"], unknown=p["unknown_numbers"], claims=sourced(session, p["claims"]),
+                          records=list(dict.fromkeys(filter(None, (_record(session, n) for n in p["records"])))))
+                     for p in (r.answer["points"] if r.answer else [])]) for r in rows]
+
+
+def _record(session: Session, name: str) -> tuple[str, str] | None:
+    """The name of a record for people, and the page that shows it."""
+    if name in RECORDS:
+        return RECORDS[name]
+    kind, _, what = name.partition(": ")
+    if kind == "company" and (match := search(session, what, limit=1)):
+        return match[0].name, f"/company/{match[0].ticker}"
+    if kind == "theme" and what.isdecimal() and (row := session.get(Theme, int(what))):
+        return row.name, f"/themes/{row.id}"
+    if kind == "forecast" and what.isdecimal() and (row := session.get(Thesis, int(what))):
+        return f"Forecast for {row.ticker}", f"/forecasts/{row.id}"
+    return ("News", "/news") if kind == "news" else None
 
 
 def orders(session: Session, *, waiting: bool, limit: int = 20) -> list[Item]:

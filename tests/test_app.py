@@ -23,7 +23,7 @@ from tradingdesk.tables import Bar, DailyRun, DailyStep, Observation, Theme
 
 NOW = datetime.now(UTC)
 TODAY = NOW.astimezone(NEW_YORK).date()
-SCREENS = ["/", "/themes", "/forecasts", "/portfolio", "/markets", "/news", "/news?kind=filing&only=important",
+SCREENS = ["/", "/themes", "/forecasts", "/portfolio", "/ask", "/goals", "/broker", "/markets", "/news", "/news?kind=filing&only=important",
            "/research", "/search?q=grid"]
 HERE = {"origin": "http://127.0.0.1"}
 WAIT = (sys.executable, "-c", "import time; time.sleep(60)")

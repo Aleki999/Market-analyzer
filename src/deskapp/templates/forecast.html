@@ -14,6 +14,7 @@
   <div class="so"><b>{{ ui.so_far(f) }}</b><span>{% if f.lead is not none %}Its own price move minus that of {{ f.versus }}{% else %}Needs prices from after the forecast{% endif %}</span></div>
 </div>
 {% endif %}
+<p><a class="more" href="/ask?q={{ ("Does the case for " ~ f.name ~ " (" ~ f.ticker ~ ") still hold?")|urlencode }}">Ask if it still holds</a></p>
 <div class="split">
 <div>
 <section><h2>The case</h2><p class="case">{{ f.summary }}</p></section>
@@ -21,6 +22,11 @@
 <section><h2>The evidence</h2>{{ ui.claims(f.claims) }}</section>
 </div>
 <div class="rail">
+{% if size %}<section><h2>What your limits allow</h2>
+{% if size.refusals %}<p>The limits would refuse to buy it now:</p><ul class="plain">{% for r in size.refusals %}<li>{{ (r|plain)[0]|upper }}{{ (r|plain)[1:] }}</li>{% endfor %}</ul>
+{% else %}<dl class="figures"><div><dt>At most</dt><dd>{{ size.quantity }} shares<small>{{ size.cost|money(False) }}, {{ "%.1f"|format(100 * size.part) }}% of the practice account</small></dd></div>
+<div><dt>Highest price to pay</dt><dd>{{ size.price|money }}</dd></div><div><dt>Sell if it falls below</dt><dd>{{ size.stop|money }}<small>a loss of about {{ size.at_risk|money(False) }}</small></dd></div></dl>
+<p class="quiet">Set by the limit on {{ size.decided_by }}. This page orders nothing.</p>{% endif %}</section>{% endif %}
 {% if f.review %}<section><h2>What the second opinion found</h2><ul class="plain">{% for r in f.review.reasons %}<li>{{ r }}</li>{% endfor %}</ul>
 {% if f.review.failed_claims %}<h3>Claims that did not hold up</h3><ul class="plain">{% for c in f.review.failed_claims %}<li>{{ c }}</li>{% endfor %}</ul>{% endif %}
 {% if f.review_claims %}{{ ui.claims(f.review_claims) }}{% endif %}</section>{% endif %}

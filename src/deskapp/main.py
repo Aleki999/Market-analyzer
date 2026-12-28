@@ -7,11 +7,12 @@ from collections.abc import Callable
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Annotated
-from urllib.parse import urlsplit
+from urllib.parse import parse_qsl, urlsplit
 
 import typer
 import uvicorn
 from jinja2 import Environment, PackageLoader, StrictUndefined
+from pydantic import ValidationError
 from sqlalchemy import create_engine
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import OperationalError, ProgrammingError
@@ -30,10 +31,14 @@ from tradingdesk import schedule
 from tradingdesk.budget import NEW_YORK, spent_today_usd
 from tradingdesk.config import Env, Settings, load_settings
 from tradingdesk.daily import set_paused
+from tradingdesk.goals import Goals, current_goals
 from tradingdesk.health import check_health
 from tradingdesk.paper import only_one, pull_kill_switch, reset_kill_switch
+from tradingdesk.tables import OwnerGoals, Question, Thesis
 
+from . import broker
 from . import queries as q
+from .ask import LONGEST_QUESTION, Asker, open_client
 from .charts import line_chart, spark
 from .demo import open_demo
 from .runner import Runner
@@ -52,7 +57,10 @@ SOURCES = {
 AGENTS = {"triage": "News sorter", "macro_research": "Theme researcher", "macro_themes": "Theme writer",
           "chain_research": "Company chain researcher", "chain_links": "Company chain writer", "company_map": "Supplier and customer reader",
           "company_research": "Company researcher", "thesis": "Forecast writer", "skeptic": "Forecast reviewer",
-          "portfolio_manager": "Portfolio manager"}
+          "portfolio_manager": "Portfolio manager", "ask": "Answers to your questions"}
+QUICK = ["What are my main risks?", "Does my portfolio fit my goals?", "What changed today that affects what I hold?",
+         "Which forecast looks weakest, and why?"]
+LARGEST_FORM = 20_000  # bytes
 
 
 # --- how values are written
@@ -137,12 +145,13 @@ class Desk:
     """The screens and buttons, on one database."""
 
     def __init__(self, sessions: sessionmaker[Session], settings: Settings, env: Env, *, demo: bool = False,
-                 runner: Runner | None = None):
+                 runner: Runner | None = None, asker: Asker | None = None):
         # Screens read in transactions that Postgres itself keeps from writing.
         self.write = sessions
         self.read = sessionmaker(sessions.kw["bind"].execution_options(postgresql_readonly=True))
         self.settings, self.env, self.demo = settings, env, demo
         self.runner = runner or Runner()
+        self.asker = asker or Asker(sessions, settings, lambda: open_client(env))
         self.templates = templates()
 
     def page(self, name: str, request: Request, status: int = 200, **values) -> Response:
@@ -168,13 +177,17 @@ class Desk:
         return self.page("forecasts.html", request, forecasts=q.forecasts(s, now))
 
     def forecast(self, request: Request, s: Session, now: datetime) -> Response:
-        return self.page("forecast.html", request, f=found(q.forecast(s, request.path_params["id"], self.settings, now)))
+        f = found(q.forecast(s, request.path_params["id"], self.settings, now))
+        size = None if f.newer or f.ends < now.date() else q.size(s, self.settings, s.get_one(Thesis, f.id), f.review, now)
+        return self.page("forecast.html", request, f=f, size=size)
 
     def portfolio(self, request: Request, s: Session, now: datetime) -> Response:
         account = q.account(s, now)
         return self.page("portfolio.html", request, account=account, halts=q.halts(s), loss=q.pause_after_loss(s, self.settings),
                          limits=q.limits(s, self.settings, account) if account else [], waiting=q.orders(s, waiting=True),
-                         done=q.orders(s, waiting=False), decisions=q.decisions(s))
+                         done=q.orders(s, waiting=False), decisions=q.decisions(s), brokers=q.broker(s),
+                         risk=q.risk(s, account, now) if account else None, goals=current_goals(s),
+                         checks=q.goal_checks(s, current_goals(s), account))
 
     def markets(self, request: Request, s: Session, now: datetime) -> Response:
         up, down = q.movers(s, now)
@@ -210,7 +223,70 @@ class Desk:
             return RedirectResponse(request.url_for("company", ticker=results[0].ticker), 303)
         return self.page("search.html", request, words=words, results=results)
 
+    def ask(self, request: Request, s: Session, now: datetime) -> Response:
+        return self.page("ask.html", request, chats=q.chats(s), quick=QUICK, chat=None, longest=LONGEST_QUESTION, busy=False,
+                         started=request.query_params.get("q", "")[:LONGEST_QUESTION], billing=self.env.claude_billing)
+
+    def chat(self, request: Request, s: Session, now: datetime) -> Response:
+        active = self.asker.current
+        questions = found(q.chat(s, request.path_params["id"], active))
+        return self.page("ask.html", request, chats=[], quick=[], chat=questions, longest=LONGEST_QUESTION, started="",
+                         busy=request.query_params.get("busy") == "1", billing=self.env.claude_billing)
+
+    def goals(self, request: Request, s: Session, now: datetime) -> Response:
+        return self.page("goals.html", request, g=current_goals(s) or Goals(), problems={}, typed={}, limits=self.settings.limits,
+                         saved=request.query_params.get("saved") == "1")
+
+    def broker(self, request: Request, s: Session, now: datetime) -> Response:
+        return self.page("broker.html", request, readings=q.broker(s), problem=None, ports=self.settings.broker.ports)
+
     # Buttons
+
+    def ask_question(self, request: Request) -> Response:
+        if self.demo:
+            raise HTTPException(409, "Questions are off with sample data. Start the app without --demo to ask about your own.")
+        form = request.state.form
+        text, chat = form.get("text", "").strip(), form.get("chat", "")
+        if not text or len(text) > LONGEST_QUESTION:
+            raise HTTPException(400, f"Write a question of at most {LONGEST_QUESTION} characters.")
+        chat_id = int(chat) if chat.isdecimal() and len(chat) < 18 else None
+        with self.read() as s:
+            first = s.get(Question, chat_id) if chat_id else None
+            if chat_id and (first is None or first.chat_id is not None):
+                raise HTTPException(404)
+        started = self.asker.ask(text, chat_id)
+        if started is None:  # one question at a time
+            if chat_id is None:
+                raise HTTPException(409, "Another question is still being answered. Try again when it is done.")
+            return RedirectResponse(f"/ask/{chat_id}?busy=1", 303)
+        return RedirectResponse(f"/ask/{started}#latest", 303)
+
+    def save_goals(self, request: Request) -> Response:
+        form = {k: v.strip() for k, v in request.state.form.items() if k in Goals.model_fields}
+        lists = ("prefer", "avoid", "never_buy")
+        values = {k: [w.strip() for w in v.split(",") if w.strip()] if k in lists else v for k, v in form.items() if v}
+        try:
+            goals = Goals.model_validate(values)
+        except ValidationError as e:
+            problems = {str(p["loc"][0]): "This is too long." if "long" in p["type"] else "This number isn't possible here."
+                        for p in e.errors()}
+            return self.page("goals.html", request, 400, g=Goals(), problems=problems, typed=form, limits=self.settings.limits, saved=False)
+        with self.write.begin() as s:
+            if goals != current_goals(s):
+                s.add(OwnerGoals(saved_at=datetime.now(UTC), goals=goals.model_dump(mode="json")))
+        return RedirectResponse("/goals?saved=1", 303)
+
+    def read_broker(self, request: Request) -> Response:
+        if self.demo:
+            raise HTTPException(409, "Your account isn't read with sample data. Start the app without --demo.")
+        try:
+            readings = broker.read(self.settings.broker)
+        except broker.BrokerError as e:
+            with self.read() as s:
+                return self.page("broker.html", request, 502, readings=q.broker(s), problem=str(e), ports=self.settings.broker.ports)
+        with self.write.begin() as s:
+            s.add_all(readings)
+        return RedirectResponse("/broker", 303)
 
     def run_research(self, request: Request) -> Response:
         if self.demo:
@@ -253,6 +329,11 @@ class Desk:
             async def handle(request: Request) -> Response:
                 if not same_site(request):
                     raise HTTPException(403, "This button only works from the app itself.")
+                body = b""
+                async for part in request.stream():
+                    if len(body := body + part) > LARGEST_FORM:
+                        raise HTTPException(413, "That is too much text.")
+                request.state.form = dict(parse_qsl(body.decode(errors="replace")))
                 return await run_in_threadpool(press, request)
             return Route(path, handle, methods=["POST"])
 
@@ -263,6 +344,9 @@ class Desk:
                 screen("/portfolio", self.portfolio), screen("/markets", self.markets),
                 screen("/company/{ticker}", self.company), screen("/news", self.news), screen("/research", self.research),
                 screen("/search", self.search), screen("/search.json", self.search),
+                screen("/ask", self.ask), screen("/ask/{id:int}", self.chat), button("/ask", self.ask_question),
+                screen("/goals", self.goals), button("/goals", self.save_goals),
+                screen("/broker", self.broker), button("/broker", self.read_broker),
                 button("/research/run", self.run_research), button("/research/pause", self.pause_research),
                 button("/research/resume", self.resume_research),
                 button("/trading/pause", self.pause_trading), button("/trading/resume", self.resume_trading),

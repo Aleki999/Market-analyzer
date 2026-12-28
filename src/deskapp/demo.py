@@ -25,7 +25,7 @@ from tradingdesk.paper import settle
 from tradingdesk.risk import price_tick
 from tradingdesk.tables import (
     AgentRun, Asset, Bar, CalendarEvent, Candidate, ChainLink, CollectorRun, CompanyRelation, DailyRun,
-    DailyStep, Observation, Order, Proposal, RiskDecision, Theme, ThemeChain, ThemeUpdate, Thesis, Triage, Verdict,
+    DailyStep, Observation, Order, OwnerGoals, Proposal, Question, RiskDecision, Theme, ThemeChain, ThemeUpdate, Thesis, Triage, Verdict,
 )
 
 DAYS = 100  # weekdays of prices
@@ -225,6 +225,7 @@ def fill(sessions: sessionmaker[Session], settings: Settings, now: datetime) -> 
         _collectors(s, settings, now)
         _daily(s, now)
         theses = _forecasts(s, days, themes, links, evidence, now)
+        _question(s, theses, evidence, now)
     _trades(sessions, settings, days, theses, now)
 
 
@@ -349,6 +350,23 @@ def _collectors(s: Session, settings: Settings, now: datetime) -> None:
             at = now - timedelta(minutes=1 + i % 5)
             s.add(CollectorRun(collector=name, since=at - timedelta(days=1), started_at=at, finished_at=at,
                                status="succeeded", received=40 + 7 * i, added=12 + 5 * i))
+
+
+def _question(s: Session, theses: dict[str, Thesis], evidence: list[int], now: datetime) -> None:
+    s.add(OwnerGoals(saved_at=now - timedelta(days=20), goals={
+        "max_position_pct": 5, "min_cash_pct": 50, "max_drawdown_pct": 8, "never_buy": ["LGHT"], "risk": "balanced",
+        "years": 5, "prefer": ["Industrials", "Utilities"], "avoid": ["Tobacco"]}))
+    at = now - timedelta(hours=1)
+    run = _run(s, "ask", at)
+    points = [
+        ("Your biggest risk is that everything you own depends on spending on pipes and power lines. If that spending slows, "
+         "all of it can fall together.", ["account", "themes"], []),
+        ("The shortage of transformers still looks real, which supports Northgrid.", [f"forecast: {theses['NGTX'].id}"], [_claim(evidence, 0)]),
+        ("Copper is worth watching for Havelock, because its contracts pass on higher costs with a delay.",
+         [f"forecast: {theses['HVLC'].id}"], []),
+        ("I would worry more about how alike the companies are than about any one of them.", [], [])]
+    s.add(Question(asked_at=at, text="What are my main risks?", status="answered", run_ids=[run.id], finished_at=at, answer={
+        "left_out": 0, "points": [{"text": t, "records": r, "claims": c, "unknown_numbers": []} for t, r, c in points]}))
 
 
 def _daily(s: Session, now: datetime) -> None:
