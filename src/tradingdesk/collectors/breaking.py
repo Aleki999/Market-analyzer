@@ -3,7 +3,6 @@
 They can run every minute because each look is small. What they find is judged in `breaking.py`.
 """
 
-import re
 import time
 from datetime import UTC, datetime, timedelta
 
@@ -24,6 +23,8 @@ ARRIVES = timedelta(minutes=3)      # GDELT's files come about two minutes after
 STILL_COMING = timedelta(minutes=20)  # a file that is missing may only be late
 REACH = timedelta(hours=2)
 TICKERS_KEPT = 6 * 3600  # seconds
+USER_COST = 2  # looking up an account costs as much as two posts
+LIMIT_REACHED = "today's limit of paid posts is reached"
 _kept: dict[str, tuple[float, dict]] = {}
 
 
@@ -115,21 +116,35 @@ def trading_halts(ctx: Context) -> None:
 def x_breaking(ctx: Context) -> None:
     """New posts of the accounts under `monitor.x_accounts`, within a hard daily cap on posts paid for.
 
-    X's live stream bills whatever it delivers, so its cost can't be limited beforehand. This asks every few minutes
+    X's live stream bills whatever it delivers, so its cost can't be limited beforehand. This asks every minute
     instead, and each question names the most posts it accepts, so the cap can't be passed.
     Docs: https://docs.x.com/x-api/posts/search-recent-posts
     """
     config = ctx.settings.monitor
-    if not config.x_accounts:
+    accounts = [a for group in config.x_accounts.values() for a in group]
+    if not accounts:
         ctx.warning = "no accounts under monitor.x_accounts in config/settings.yaml"
-        return
-    size = min(100, config.x_daily_post_cap - ctx.billed_today())
-    if size < SMALLEST_PAGE:
-        ctx.warning = "today's limit of paid posts is reached"
         return
     http = ctx.make_http(min_interval=1, attempts=1,  # a retry could be charged twice
                          headers={"Authorization": f"Bearer {ctx.env.x_bearer_token.get_secret_value()}"})
-    params = {"query": f"({' OR '.join(f'from:{a}' for a in config.x_accounts)}) -is:retweet -is:reply", "max_results": size,
+    known = ctx.state.get("accounts", {})
+    if new := [a for a in accounts if a.lower() not in {k.lower() for k in (*known.values(), *ctx.state.get("unknown", ()))}]:
+        if _left_today(ctx) < USER_COST * len(new):
+            ctx.warning = LIMIT_REACHED
+            return
+        _look_up(ctx, http, new)
+        return  # what it found is kept even if the next question fails. The posts come with the next look
+    if unknown := [a for a in ctx.state.get("unknown", ()) if a in accounts]:
+        ctx.warning = f"X doesn't know these accounts: {', '.join(unknown)}"
+    size = min(100, _left_today(ctx))
+    if size < SMALLEST_PAGE:
+        ctx.warning = LIMIT_REACHED
+        return
+    wanted = {a.lower() for a in accounts}
+    asked = [a for a in known.values() if a.lower() in wanted]
+    if not asked:
+        return
+    params = {"query": f"({' OR '.join(f'from:{a}' for a in asked)}) -is:retweet -is:reply", "max_results": size,
               "post.fields": "id,text,created_at,author_id"}
     newest = datetime.fromisoformat(ctx.state["newest"]) if "newest" in ctx.state else ctx.now - timedelta(minutes=30)
     # One second later, so that the last post isn't paid for again.
@@ -143,13 +158,23 @@ def x_breaking(ctx: Context) -> None:
     ctx.bill(len(posts) - size)
     if not posts and page.get("errors"):
         raise SourceError(f"X: {page['errors'][0].get('title')}")
-    with ctx.sessions() as session:
-        names = Names(session, ctx.settings, stocks(session, ctx.settings, ctx.now))
     for post in posts:
         created = datetime.fromisoformat(post["created_at"])
-        cashtags = [t for t in re.findall(r"\$([A-Z][A-Z.]{0,5})\b", post["text"]) if t in names.stocks]
         ctx.save_evidence(kind="social", external_id=post["id"], url=f"https://x.com/i/status/{post['id']}",
                           author=ctx.pseudonym(post["author_id"]), title="", text=without_handles(post["text"]),
-                          tickers=list(dict.fromkeys([*cashtags, *names.find(post["text"])]))[:5], published_at=created, public_at=created)
+                          tickers=[], published_at=created, public_at=created)  # `posts.py` works out what it is about
     if posts:
         ctx.state["newest"] = max(p["created_at"] for p in posts)
+
+
+def _left_today(ctx: Context) -> int:
+    return ctx.settings.monitor.x_daily_post_cap - ctx.billed_today()
+
+
+def _look_up(ctx: Context, http: Http, accounts: list[str]) -> None:
+    """Keep which account stands behind which pseudonym, for the accounts the owner chose and no others."""
+    ctx.bill(USER_COST * len(accounts))
+    users = http.json("https://api.x.com/2/users/by", params={"usernames": ",".join(accounts)}).get("data", [])
+    found = {ctx.pseudonym(u["id"]): u["username"] for u in users}
+    missing = [a for a in accounts if a.lower() not in {name.lower() for name in found.values()}]
+    ctx.state.update(accounts=ctx.state.get("accounts", {}) | found, unknown=[*ctx.state.get("unknown", ()), *missing])

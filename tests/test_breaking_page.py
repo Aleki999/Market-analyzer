@@ -3,7 +3,7 @@
 from test_app import NOW, filled, open_app  # noqa: F401
 
 from tradingdesk.evidence import add_evidence
-from tradingdesk.tables import BreakingRead
+from tradingdesk.tables import XPost
 
 
 def test_the_page_shows_news_sources_and_what_happened(filled, settings):  # noqa: F811
@@ -18,6 +18,16 @@ def test_an_x_post_is_linked_but_never_quoted(sessions, settings):
     with sessions.begin() as s:
         item, _ = add_evidence(s, source="x_breaking", kind="social", external_id="5", url="https://x.com/i/status/5", title="", text="secret words",
                                published_at=NOW, first_seen_at=NOW)
-        s.add(BreakingRead(evidence_id=item, read_at=NOW, dropped="a post on X, which is only shown", companies=[{"ticker": "ACME", "direction": "unclear"}]))
-    page = open_app(sessions, settings).get("/news/breaking").text
-    assert "https://x.com/i/status/5" in page and "ACME" in page and "secret words" not in page and "hasn't run yet" in page
+        s.add(XPost(evidence_id=item, account="somebody", market="futures", direction="unclear", posted_at=NOW, seen_at=NOW,
+                    links=[{"market": "futures", "symbol": "CL", "name": "Oil futures", "follows": "USO"}]))
+    app = open_app(sessions, settings)
+    page = app.get("/news/x").text
+    assert "https://x.com/i/status/5" in page and "@somebody" in page and "/company/USO" in page and "secret words" not in page
+    assert "The X feed is off" in page and "X_BEARER_TOKEN" in page
+    assert "@somebody" in app.get("/news/x?market=futures").text and "@somebody" not in app.get("/news/x?market=crypto").text
+
+
+def test_the_feed_says_who_was_right_and_what_cant_be_measured(filled, settings):  # noqa: F811
+    page = open_app(filled, settings).get("/news/x").text
+    for text in ("Who was right?", "@coin_harbor", "GLD", "can&#39;t be measured", "Alert sent", "Names nothing we could link"):
+        assert text in page or text.replace("&#39;", "'") in page, text

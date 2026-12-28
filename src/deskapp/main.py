@@ -37,6 +37,7 @@ from tradingdesk.daily import set_paused
 from tradingdesk.goals import Goals, current_goals
 from tradingdesk.health import check_health
 from tradingdesk.paper import only_one, pull_kill_switch, reset_kill_switch
+from tradingdesk.posts import MARKET_NAMES, SOURCE
 from tradingdesk.tables import (
     Asset, HoldingsImport, Note, OwnerGoals, PriceAlert, Question, Strategy, StrategyPractice, StrategyRun, Thesis, Watched,
 )
@@ -430,6 +431,15 @@ class Desk:
         return self.page("breaking.html", request, b=q.breaking(s, self.settings, now), limit=self.settings.monitor.alerts_per_day,
                          phone=bool(self.env.telegram_bot_token and self.env.telegram_chat_id))
 
+    def x_feed(self, request: Request, s: Session, now: datetime) -> Response:
+        market = request.query_params.get("market")
+        market = market if market in MARKET_NAMES else None
+        monitor = self.settings.monitor
+        missing = [name for name, there in (("key", self.env.x_bearer_token), ("accounts", any(monitor.x_accounts.values())),
+                                            ("switch", monitor.enabled and self.settings.collectors[SOURCE].enabled)) if not there]
+        return self.page("xfeed.html", request, f=q.x_feed(s, self.settings, now, market=market), market=market, MARKET_NAMES=MARKET_NAMES, missing=missing,
+                         limit=monitor.x_alerts_per_day, alerts=[MARKET_NAMES[m] for m in monitor.x_alert_markets])
+
     def research(self, request: Request, s: Session, now: datetime) -> Response:
         return self.page("research.html", request, health=check_health(self.read, self.settings, self.env), runs=q.runs(s),
                          daily=q.daily(s, now, starting=self.runner.working()), mine=self.runner.working(),
@@ -789,7 +799,7 @@ class Desk:
                 screen("/company/{ticker}/options", self.options), button("/company/{ticker}/options", self.look_up_options),
                 screen("/watchlist", self.watchlist), button("/watchlist", self.watch), button("/alerts", self.add_alert),
                 button("/alerts/remove", self.remove_alert), screen("/screener", self.screener),
-                screen("/news", self.news), screen("/news/breaking", self.breaking), screen("/research", self.research),
+                screen("/news", self.news), screen("/news/breaking", self.breaking), screen("/news/x", self.x_feed), screen("/research", self.research),
                 screen("/search", self.search), screen("/search.json", self.search),
                 screen("/ask", self.ask), screen("/ask/{id:int}", self.chat), button("/ask", self.ask_question),
                 screen("/goals", self.goals), button("/goals", self.save_goals),

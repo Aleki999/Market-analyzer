@@ -27,7 +27,7 @@ from tradingdesk.evidence import add_evidence
 from tradingdesk.paper import settle
 from tradingdesk.risk import price_tick
 from tradingdesk.tables import (
-    AgentRun, Asset, Bar, BreakingEvent, BreakingRead, CalendarEvent, CollectorState, TradingHalt, Candidate, ChainLink, CollectorRun, CompanyRelation, DailyRun,
+    AgentRun, Asset, Bar, BreakingEvent, BreakingRead, CalendarEvent, CollectorState, TradingHalt, XPost, Candidate, ChainLink, CollectorRun, CompanyRelation, DailyRun,
     CompanyCode, CompanyEvent, DailyStep, DealFiling, Dividend, HoldingsImport, Note, Observation, Order, OwnerGoals, PriceAlert, Proposal, Question, RiskDecision, Signal, Strategy, StrategyPractice, StrategyRun, Theme, ThemeChain, ThemeUpdate, Thesis, Triage,
     Verdict, Watched,
 )
@@ -143,6 +143,15 @@ BREAKING = [
     ("MDWL", None, "The regulator approved a second use of Meadowell's tablet.", "approved the tablet for a second use", 12, "bullish", "regulator", 3),
     ("LGHT", ("Harbor Notes", "Shipping Daily"), "A court ordered Lighterage to pay $120 million over an oil spill.", "ordered to pay $120 million", 19, "bearish", "legal", 2),
     ("BRSS", None, "Brasswell's chief executive is leaving at once.", "resigned with immediate effect", 27, "bearish", "leadership", 2)]
+
+GOLD, NORTHGRID = ("futures", "GC", "Gold futures", "GLD"), ("NGTX", "Northgrid Transformers", "NGTX")
+X_POSTS = [
+    ("coin_harbor", "crypto", [("crypto", "BTC", "Bitcoin", "BTC")], "bullish", 0), ("pit_notes", "futures", [GOLD], "bearish", 0),
+    ("tape_reader", "stocks", [("stocks", *NORTHGRID)], "bullish", 0), ("strike_desk", "options", [("options", "CELL", "Cellwright", "CELL")], "bearish", 0),
+    ("coin_harbor", "crypto", [("crypto", "PEBBL", "PEBBL", None)], "unclear", 0), ("tape_reader", "stocks", [], "unclear", 0),
+    ("pit_notes", "futures", [GOLD], "bullish", 4), ("coin_harbor", "crypto", [("crypto", "ETH", "Ethereum", "ETH")], "bullish", 7),
+    ("tape_reader", "stocks", [("stocks", "MDWL", "Meadowell", "MDWL")], "bullish", 11), ("strike_desk", "options", [("options", *NORTHGRID)], "bullish", 16),
+    ("coin_harbor", "crypto", [("crypto", "SOL", "Solana", "SOL")], "bearish", 25)]
 
 THEMES = [
     dict(name="Data centers are outgrowing the power grid", stage="building", direction="bullish", confidence=.78,
@@ -535,6 +544,7 @@ def _other(s: Session, days: list[date], now: datetime) -> None:
             if before:
                 price /= 1 + follows * (stocks[start] / stocks[before] - 1) + rng.gauss(.0002, .006)
     known = {t: name for t, name in s.query(Asset.symbol, Asset.name)}
+    s.add_all(Asset(symbol=fund, name=f"{name} fund", kind="ETF", exchange="XNYS", first_seen_at=now) for fund, (name, _) in FUNDS_HELD.items() if fund not in known)
 
     def party(cik, name, ticker=None, about=False, shell=False):
         return {"cik": cik, "name": known.get(ticker, name), "ticker": ticker, "about": about, "shell": shell}
@@ -571,6 +581,12 @@ def _breaking(s: Session, days: list[date], now: datetime) -> None:
                             claims=[{"statement": headline, "evidence_id": ids[0], "quote": quote}], confirmed_at=at if by else None, confirmed_by=by,
                             told_at=at if by and importance == 3 else None))
     s.add(TradingHalt(symbol="CELL", reason="LUDP", halted_at=now - timedelta(minutes=58), first_seen_at=now - timedelta(minutes=57)))
+    for i, (account, market, about, direction, ago) in enumerate(X_POSTS):
+        at = now - timedelta(minutes=12 + 35 * i) if not ago else new_york(days[-ago - 1], 11, 5)
+        evidence, _ = add_evidence(s, source="x_breaking", kind="social", external_id=f"demo-{i}", url=f"https://example.com/post/{i}", title="",
+                                   text="A made-up post.", published_at=at, first_seen_at=at)
+        s.add(XPost(evidence_id=evidence, account=account, market=market, direction=direction, posted_at=at, seen_at=at, told_at=at if about else None,
+                    links=[dict(zip(("market", "symbol", "name", "follows"), x)) for x in about]))
     s.add(CollectorState(collector="_monitor", state={"at": now.isoformat(), "problem": None}))
 
 

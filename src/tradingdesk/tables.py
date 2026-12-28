@@ -11,6 +11,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
+from .config import MARKETS
 from .records import BreakingType, Industry, Sentiment
 
 EVIDENCE_KINDS = ("news", "filing", "macro", "social", "web", "test")
@@ -705,6 +706,26 @@ class TradingHalt(Base):
     reason: Mapped[str]  # Nasdaq's code
     halted_at: Mapped[datetime]
     first_seen_at: Mapped[datetime]
+
+
+class XPost(Base):
+    """What a post in the X feed is about, by plain rules. Holds none of its text. Nothing trades on it."""
+
+    __tablename__ = "x_posts"
+    __table_args__ = (
+        CheckConstraint(one_of("market", *MARKETS), name="market"),
+        CheckConstraint(one_of("direction", "bullish", "bearish", "unclear"), name="direction"),
+        UniqueConstraint("evidence_id"), Index(None, "posted_at"),
+    )
+
+    evidence_id: Mapped[int] = mapped_column(ForeignKey("evidence.id"))
+    account: Mapped[str]  # its name on X, as the owner listed it
+    market: Mapped[str]   # the group it was in
+    links: Mapped[list[dict]]  # market, symbol, name and the symbol whose prices it follows
+    direction: Mapped[str]
+    posted_at: Mapped[datetime]
+    seen_at: Mapped[datetime]
+    told_at: Mapped[datetime | None]
 
 
 class CompanyCode(Base):

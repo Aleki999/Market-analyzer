@@ -145,7 +145,25 @@ The monitor looks at fast sources all day and sends an alert when something impo
 
 The limits, words and kinds of filing are under `monitor` in `config/settings.yaml`. Everything needs `SEC_USER_AGENT` and `MASSIVE_API_KEY`. Nothing runs while the Mac sleeps. `keep_awake: true` stops it from falling asleep by itself, which drains the battery if it isn't plugged in.
 
-**X is off.** To use it, describe this use in X's developer portal, set a spending limit there, and add `X_BEARER_TOKEN` to `.env`. Then list accounts under `monitor.x_accounts` and turn on `x_breaking` under `collectors`. It asks for new posts every 5 minutes instead of using X's live stream, because a stream bills whatever it delivers. `monitor.x_daily_post_cap` can't be passed: 200 posts are $1 a day at $0.005 a post. Posts are listed in the app with a link, but never count as a confirmation and are never shown to Claude.
+**The X feed** is under News, X feed in the app. It follows the accounts you pick, in four groups: crypto, futures, stocks and options. Plain rules link each post to the coins, futures, stocks or options it names, and you get an alert with a link to the post. Posts never count as a confirmation, are never shown to Claude, and their text is never shown in the app, because X limits how it may be shown elsewhere.
+
+It is off until you do this:
+
+1. Open a developer account at X, describe this use, and set a spending limit there.
+2. Add `X_BEARER_TOKEN` to `.env`.
+3. List accounts by market under `monitor.x_accounts`, at most 20 in all.
+4. Set `x_breaking` to `enabled: true` under `collectors`.
+
+It asks for new posts every minute, day and night, instead of using X's live stream, because a stream bills whatever it delivers. `monitor.x_daily_post_cap` can't be passed: 200 posts are $1 a day at $0.005 a post. `x_alerts_per_day` and `x_alert_markets` limit the alerts.
+
+The feed also shows which accounts were right, 1, 5 and 20 days later. Not every market can be measured equally well:
+
+| Market | Measured by |
+|---|---|
+| Stocks | The stock against the S&P 500 |
+| Crypto | The coin's own price, for the ten coins of `massive_crypto` |
+| Futures | A fund that follows the same price, such as USO for oil |
+| Options | The stock only, since there are no past prices of option contracts |
 
 **Trading halts are off** until Nasdaq's full terms for its feed have been read. With them, an alert would say when trading in the stock was stopped.
 

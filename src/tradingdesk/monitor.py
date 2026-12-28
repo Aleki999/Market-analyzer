@@ -15,6 +15,7 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session, sessionmaker
 
 from .agents import AgentError, BudgetExceeded, Client
+from . import posts
 from .breaking import NotReady, read, sift, tell
 from .budget import NEW_YORK
 from .collectors.base import AlreadyRunning, missing_keys, run_collector
@@ -25,6 +26,7 @@ from .tables import CollectorState
 PAUSE = 10  # seconds between rounds
 BUSY_HOURS = range(6, 22)  # New York time. The SEC takes filings then
 AFTER_A_FAILURE = timedelta(minutes=5)
+ALL_DAY = ("x_breaking",)  # coins trade day and night, and X bills posts, not looks
 STATE = "_monitor"
 SILENT_AFTER = timedelta(minutes=20)  # without a sign of life for this long it isn't running
 
@@ -40,7 +42,7 @@ def sources(settings: Settings, env: Env) -> list[str]:
 def pace(settings: Settings, name: str, now: datetime) -> timedelta:
     local = now.astimezone(NEW_YORK)
     busy = local.weekday() < 5 and local.hour in BUSY_HOURS
-    return timedelta(seconds=settings.monitor.seconds[name] if busy else max(settings.monitor.quiet_seconds, settings.monitor.seconds[name]))
+    return timedelta(seconds=settings.monitor.seconds[name] if busy or name in ALL_DAY else max(settings.monitor.quiet_seconds, settings.monitor.seconds[name]))
 
 
 def last_sign(session: Session) -> dict | None:
@@ -109,7 +111,8 @@ def _watch(sessions, settings: Settings, env: Env, open_claude, send, until: dat
                     problem, ask_again = "Claude can't be used yet: run `desk smoke` to see why", clock() + AFTER_A_FAILURE
                 if problem:
                     say(problem)
-            told = tell(sessions, settings, send, clock())
+            posts.link(sessions, settings, clock())
+            told = tell(sessions, settings, send, clock()) + posts.tell(sessions, settings, send, clock())
             if told:
                 say(f"{told} alerts sent")
         except NotReady as e:

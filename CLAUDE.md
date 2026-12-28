@@ -82,4 +82,6 @@ Models: claude-haiku-5-5 for triage, claude-opus-5-6 for all other agents. Check
 - `headlines` and `x_breaking` are collected for the monitor alone, so `FOR_THE_MONITOR` in `triage.py` keeps them out of triage and so out of the signals.
 - The monitor drops as much as it can by rule in `why_not`, since each item it passes on uses the owner's Claude plan. Every item gets a row in `breaking_reads`, with the reason if it was dropped.
 - `x_breaking` asks for posts instead of using X's stream, so that its cost has a hard limit. Keep it that way.
+- `posts.py` works out by plain rules what a post of the X feed is about, for the app and its alerts only. `x_posts` must never hold a post's text, and the owner's own list is the only place account names may come from. No agent and no signal may read it.
+- One code can mean several things ($CL is oil to a futures trader and Colgate to others), so `links` reads a post by its account's group. Futures count by a fund and options by their stock, and the app has to say so.
 - The track record starts at the first price after the news was known, never at the last one before it. It is worked out from `bars` each time and not stored.

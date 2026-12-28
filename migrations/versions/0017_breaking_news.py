@@ -56,8 +56,28 @@ def upgrade():
     )
     op.create_index(op.f('ix_breaking_reads_read_at'), 'breaking_reads', ['read_at'], unique=False)
 
+    op.create_table('x_posts',
+    sa.Column('evidence_id', sa.BigInteger(), nullable=False),
+    sa.Column('account', sa.Text(), nullable=False),
+    sa.Column('market', sa.Text(), nullable=False),
+    sa.Column('links', postgresql.JSONB(astext_type=sa.Text()), nullable=False),
+    sa.Column('direction', sa.Text(), nullable=False),
+    sa.Column('posted_at', sa.DateTime(timezone=True), nullable=False),
+    sa.Column('seen_at', sa.DateTime(timezone=True), nullable=False),
+    sa.Column('told_at', sa.DateTime(timezone=True), nullable=True),
+    sa.Column('id', sa.BigInteger(), sa.Identity(always=False), nullable=False),
+    sa.CheckConstraint("direction in ('bullish', 'bearish', 'unclear')", name=op.f('ck_x_posts_direction')),
+    sa.CheckConstraint("market in ('crypto', 'futures', 'stocks', 'options')", name=op.f('ck_x_posts_market')),
+    sa.ForeignKeyConstraint(['evidence_id'], ['evidence.id'], name=op.f('fk_x_posts_evidence_id')),
+    sa.PrimaryKeyConstraint('id', name=op.f('pk_x_posts')),
+    sa.UniqueConstraint('evidence_id', name=op.f('uq_x_posts_evidence_id'))
+    )
+    op.create_index(op.f('ix_x_posts_posted_at'), 'x_posts', ['posted_at'], unique=False)
+
 
 def downgrade():
+    op.drop_index(op.f('ix_x_posts_posted_at'), table_name='x_posts')
+    op.drop_table('x_posts')
     op.drop_index(op.f('ix_breaking_reads_read_at'), table_name='breaking_reads')
     op.drop_table('breaking_reads')
     op.drop_table('trading_halts')

@@ -124,8 +124,8 @@ monitor:
   enabled: true
   keep_awake: false         # true keeps a Mac from falling asleep by itself, all day
   # Seconds between looks at each source on weekdays from 6:00 to 22:00 New York time, when the SEC takes
-  # filings. At other times every source waits quiet_seconds.
-  seconds: {sec_breaking: 60, trading_halts: 60, official_feeds: 180, government: 600, headlines: 300, x_breaking: 300}
+  # filings. At other times every source but x_breaking waits quiet_seconds.
+  seconds: {sec_breaking: 60, trading_halts: 60, official_feeds: 180, government: 600, headlines: 300, x_breaking: 60}
   quiet_seconds: 900
   max_age_hours: 6          # older news is no longer breaking
   # Plain rules drop most items before Claude reads any. These words must be in the title of a news story,
@@ -153,8 +153,12 @@ monitor:
   text_chars: 3500
   same_event_hours: 24      # reports about one company in one direction within this time belong together
   alerts_per_day: 15
-  x_accounts: []            # accounts to watch for breaking news, without the @
+  # X accounts for the X feed, without the @, at most 20 in all. The group says how to read a post: $CL is oil
+  # under futures and Colgate under stocks. Accounts under options are read as talking about options.
+  x_accounts: {crypto: [], futures: [], stocks: [], options: []}
   x_daily_post_cap: 200     # $0.005 a post, so $1 a day at most, on top of x_daily_post_cap
+  x_alert_markets: [crypto, futures, stocks, options]  # posts about these send an alert
+  x_alerts_per_day: 40
 
 x_daily_post_cap: 500       # $0.005 a post, so $2.50 a day at most
 social_text_days: 7         # then the text is erased; counts and ids stay

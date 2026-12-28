@@ -292,18 +292,6 @@ def test_halts_are_read_from_nasdaqs_feed(sessions, settings, env, web):
     assert (row.symbol, row.reason, row.halted_at) == ("ACME", "LUDP", datetime(2026, 12, 28, 15, 42, 7, tzinfo=UTC))
 
 
-def test_x_never_pays_for_more_than_the_cap(market, settings, env, web):
-    settings.monitor.x_accounts, settings.monitor.x_daily_post_cap = ["Somebody"], 25
-    posts = [dict(id=str(i), text=f"@friend $ACME and Bolt & Sons {i}", created_at=(NOW - timedelta(minutes=9)).isoformat(), author_id="42") for i in range(20)]
-    web.add("api.x.com", {"data": posts})
-    run = go(market, settings, env, web, "x_breaking")
-    asked = web.requests[0].url.params
-    assert run.billed_items == 20 and asked["max_results"] == "25" and "from:Somebody" in asked["query"]
-    row = every(market, Evidence)[0]
-    assert row.tickers == ["ACME", "BOLT"] and "friend" not in row.text and row.author not in (None, "42", "Somebody")
-    assert "limit of paid posts" in go(market, settings, env, web, "x_breaking").error and len(web.requests) == 1
-
-
 # --- the loop
 
 

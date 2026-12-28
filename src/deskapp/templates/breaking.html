@@ -19,7 +19,6 @@
 </tbody></table></div>
 <p class="quiet">The average gain over the S&amp;P 500 from following the news of the past {{ b.days }} days, after costs, from the first opening or closing price after it was known. Right means the stock beat the market after good news or lagged it after bad news. Fewer than 20 cases say little.</p>
 {% else %}<p class="empty">This fills up by itself, from the day after the first piece of news.</p>{% endif %}</section>
-{% if b.posts %}<section><h2>Posts by the X accounts you chose</h2><ul class="list">{% for p in b.posts %}<li><div class="row"><span class="grow">{% for t in p.tickers %}<a class="chip" href="/company/{{ t|urlencode }}">{{ t }}</a> {% else %}No company named{% endfor %}<small>{{ p.at|ago }}</small></span>{% if p.url %}<a href="{{ p.url }}" target="_blank" rel="noopener noreferrer">Open on X</a>{% endif %}</div></li>{% endfor %}</ul></section>{% endif %}
 <section><h2>How it works</h2>
 <p class="quiet">Rules drop most items. Claude reads the rest and says what each means for the stock. Alerts go {{ "to Telegram" if phone else "to this computer's notifications" }}, at most {{ limit }} a day, for confirmed news that could move a stock by several percent, and for smaller news about companies you follow or own. Nothing is bought or sold.</p>
 {% if b.dropped %}<details><summary>What the rules dropped today</summary><ul class="meters">{% for why, n in b.dropped %}<li><span>{{ why|capitalize }}</span><b class="num">{{ "{:,}".format(n) }}</b></li>{% endfor %}</ul></details>{% endif %}</section>

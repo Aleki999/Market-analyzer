@@ -85,7 +85,7 @@
 {% endmacro %}
 
 {% macro news_tabs(here) %}
-<nav class="ranges tabs" aria-label="News">{% for href, name in [("/news", "All news"), ("/news/breaking", "Breaking news")] %}<a href="{{ href }}"{% if href == here %} aria-current="page"{% endif %}>{{ name }}</a>{% endfor %}</nav>
+<nav class="ranges tabs" aria-label="News">{% for href, name in [("/news", "All news"), ("/news/breaking", "Breaking news"), ("/news/x", "X feed")] %}<a href="{{ href }}"{% if href == here %} aria-current="page"{% endif %}>{{ name }}</a>{% endfor %}</nav>
 {% endmacro %}
 
 {# Breaking news. It names what the news means, since "unclear" has no color. #}

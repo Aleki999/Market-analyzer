@@ -63,14 +63,21 @@ class Names:
     """Finds listed companies in a title by their names. It can be wrong, so Claude and `TickerCheck` judge again."""
 
     def __init__(self, session: Session, settings: Settings, wanted: set[str]):
-        self.stocks, self._tickers, self._common = wanted, {}, set(settings.monitor.common_names)
-        for symbol, name in session.execute(select(Asset.symbol, Asset.name).where(Asset.symbol.in_(wanted))):
+        self.stocks, self._tickers, self._common, self._called = wanted, {}, set(settings.monitor.common_names), {}
+        for symbol, name in session.execute(select(Asset.symbol, Asset.name).where(Asset.symbol.in_(wanted | set(settings.benchmarks)))):
+            self._called[symbol] = name or symbol
+            if symbol not in wanted:
+                continue
             for known in (name, *settings.known_as.get(symbol, ())):
                 key = company_key(known or "")
                 if len(key) > 3 and not key.isdigit():
                     self._tickers.setdefault(key, symbol)
 
-    def find(self, title: str) -> list[str]:
+    def name(self, symbol: str) -> str:
+        return self._called.get(symbol, symbol)
+
+    def find(self, title: str, *, common: bool = True) -> list[str]:
+        """`common=False` leaves out names that are also ordinary words, whatever the capitals."""
         words = re.findall(r"[\w&.\-]+", re.sub(r"['\u2019]s\b", "", title))
         long = [w for w in words if len(w) > 3]
         every_word = sum(w[0].isupper() for w in long) > 0.7 * len(long)  # so a capital letter says nothing
@@ -80,7 +87,7 @@ class Names:
                 part = words[i:i + size]
                 if part[0][0].isupper() or part[0][0].isdigit():  # a name, where "target" is not Target
                     key = company_key(" ".join(part))
-                    if (symbol := self._tickers.get(key)) and not (every_word and key in self._common):
+                    if (symbol := self._tickers.get(key)) and not (key in self._common and (every_word or not common)):
                         found.append(symbol)
                         i += size - 1
                         break
@@ -165,8 +172,7 @@ def sift(sessions: sessionmaker[Session], settings: Settings, now: datetime) -> 
         left = []
         for item in items:
             if reason := why_not(item, settings, now, wanted, names, words, settled):
-                about = [{"ticker": t, "direction": "unclear"} for t in item.tickers] if item.kind == "social" else []
-                _mark(session, [item.id], now, dropped=reason, companies=about)
+                _mark(session, [item.id], now, dropped=reason)
             else:
                 left.append(item.id)
         return left

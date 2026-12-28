@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% import "parts.html" as ui with context %}
+{% block title %}X feed{% endblock %}
+{% block main %}
+<h1>News</h1>
+{{ ui.news_tabs("/news/x") }}
+{% if missing %}<div class="notice"><p>The X feed is off. To turn it on:</p><ul>
+{% if "key" in missing %}<li>Open a developer account at X, set a spending limit there, and put its key in <code>.env</code> as <code>X_BEARER_TOKEN</code>.</li>{% endif %}
+{% if "accounts" in missing %}<li>List the accounts to follow under <code>x_accounts</code> in <code>config/settings.yaml</code>, by market.</li>{% endif %}
+{% if "switch" in missing %}<li>Set <code>x_breaking</code> to <code>enabled: true</code> in the same file.</li>{% endif %}</ul></div>
+{% elif f.problem %}<p class="notice">{{ f.problem }}</p>{% endif %}
+<nav class="ranges" aria-label="Market"><a href="/news/x"{% if not market %} aria-current="page"{% endif %}>All</a>{% for key, name in MARKET_NAMES.items() %}<a href="/news/x?market={{ key }}"{% if key == market %} aria-current="page"{% endif %}>{{ name }}</a>{% endfor %}</nav>
+<div class="split"><div>
+<section><h2>Latest posts</h2>
+{% if f.posts %}<ul class="news">{% for p in f.posts %}
+<li><div>{{ ui.tone_tag(p.direction) if p.direction != "unclear" }}<span class="title">@{{ p.account }}{% if p.links %} on {% for x in p.links %}{{ x.name }}{% if x.market == "options" %} options{% endif %}{{ ", " if not loop.last }}{% endfor %}{% endif %}</span>
+<p>{{ p.group }} account, {{ p.at|ago }}.{% if not p.links %} Names nothing we could link.{% endif %}{% if p.url %} <a href="{{ p.url }}" target="_blank" rel="noopener noreferrer">Open on X</a>{% endif %}{% if p.told %} <b>Alert sent</b>{% endif %}</p>
+{% for x in p.links %}{% if x.move and x.move.after %}<p>{% if p.links|length > 1 or x.market in ("futures", "options") %}{{ x.follows }}: {% endif %}{% for n, (own, market_move) in x.move.after.items() %}{{ "After" if loop.first else "after" }} {{ n }} {{ "day" if n == 1 else "days" }} {{ ui.move(own) }}{% if market_move is not none %}, the market {{ market_move|percent }}{% endif %}{{ "; " if not loop.last }}{% endfor %}</p>{% endif %}{% endfor %}</div>
+<div class="chips">{% for x in p.links %}{% if x.page %}<a class="chip" href="{{ x.page }}">{{ x.symbol }}</a>{% else %}<span class="chip">{{ x.symbol }}</span>{% endif %}{% endfor %}</div></li>{% endfor %}</ul>
+{% else %}<p class="empty">No posts {% if market %}about {{ MARKET_NAMES[market]|lower }} {% endif %}in the past {{ f.feed_days }} days.</p>{% endif %}</section>
+</div><div class="rail">
+<section><h2>Who was right?</h2>
+{% if f.record %}<div class="scroll"><table><thead><tr><th>Posts</th>{% for n in f.after %}<th class="n">{{ n }} {{ "day" if n == 1 else "days" }}</th>{% endfor %}</tr></thead><tbody>
+{% for g in f.record %}<tr><td>{{ g.name }}</td>{% for n in f.after %}<td class="n">{% if n in g.scores %}{% set x = g.scores[n] %}{{ ui.move(x.lead) }}<small>{{ (x.right * x.count)|round|int }} of {{ x.count }} right</small>{% else %}–{% endif %}</td>{% endfor %}</tr>{% endfor %}
+</tbody></table></div>
+<p class="quiet">The average gain from following posts of the past {{ f.days }} days, after costs, from the first daily price after the post arrived. Only posts whose words clearly sound bullish or bearish about one thing count. Fewer than 20 cases say little.</p>
+{% else %}<p class="empty">This fills up by itself, once posts have a daily price after them.</p>{% endif %}
+<details><summary>How each market is measured</summary><ul class="list">
+<li><b>Stocks</b><p class="quiet">Against the S&amp;P 500, over trading days.</p></li>
+<li><b>Crypto</b><p class="quiet">The coin's own move, over calendar days. Only the ten coins we have prices for.</p></li>
+<li><b>Futures</b><p class="quiet">Through a fund that follows the same price, such as USO for oil. The contract itself can differ.</p></li>
+<li><b>Options</b><p class="quiet">Through the stock only. We have no past prices of option contracts, so what the option made or lost can't be measured.</p></li></ul></details></section>
+<section><h2>Accounts you follow</h2>
+{% if f.accounts %}<ul class="list">{% for name, accounts in f.accounts.items() %}<li><b>{{ name }}</b><p class="quiet">{% for a in accounts %}@{{ a }}{{ ", " if not loop.last }}{% endfor %}</p></li>{% endfor %}</ul>
+<p class="quiet">{{ f.paid }} of at most {{ f.cap }} paid posts read today.</p>{% else %}<p class="empty">None yet.</p>{% endif %}</section>
+<section><h2>How it works</h2><p class="quiet">The app looks for new posts every minute and works out by plain rules what they are about, so it can misread one. Alerts go out for {{ alerts|join(", ")|lower }}, at most {{ limit }} a day. A post is one person's word. It never counts as confirmed news, and nothing is bought or sold. The text stays on X, whose rules limit showing it elsewhere.</p></section>
+</div></div>
+{% endblock %}
