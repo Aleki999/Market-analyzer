@@ -249,7 +249,7 @@ def run_macro(as_of: AsOf = None):
         for c in claims:
             typer.echo(f'{indent}- {c.statement}\n{indent}  [{c.evidence_id}] "{c.quote}" {links[c.evidence_id]}')
 
-    typer.echo("OFFICIAL FIGURES" + ("" if result.figures else ": none collected"))
+    typer.echo("OFFICIAL FIGURES (FRED)" + ("" if result.figures else ": none collected"))
     for f in result.figures:
         year = f", {f['percent_change_on_year']:+}% on the year" if "percent_change_on_year" in f else ""
         typer.echo(f"  {f['name']}: {f['value']:g} {f['unit']} for {f['date']}"

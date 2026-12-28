@@ -13,7 +13,6 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from .agents import Client
 from .budget import NEW_YORK
-from .collectors.economy import FIGURES
 from .config import Settings
 from .evidence import normalize
 from .records import MacroReport
@@ -26,6 +25,16 @@ SAME_NAME = 90
 FRESH = timedelta(hours=24)
 # Signal names worth showing, and how many of the highest of each.
 SHOWN = {"mention_z": 15, "acceleration": 10, "source_spread": 15, "lead_gap": 15, "volume_ratio": 10}
+# How to read the FRED series: a level in percent, or an index whose growth over a year matters.
+FIGURES = {
+    "DFF": ("Federal funds rate", "percent"), "DFEDTARU": ("Fed target, upper limit", "percent"),
+    "DGS2": ("2-year Treasury yield", "percent"), "DGS10": ("10-year Treasury yield", "percent"),
+    "T10Y2Y": ("10-year minus 2-year yield", "percentage points"),
+    "CPIAUCSL": ("Consumer prices", "index"), "CPILFESL": ("Core consumer prices", "index"),
+    "PCEPI": ("PCE prices", "index"), "PCEPILFE": ("Core PCE prices", "index"),
+    "PAYEMS": ("Payrolls", "thousands"), "UNRATE": ("Unemployment rate", "percent"),
+    "BAMLC0A0CM": ("Investment-grade spread", "percentage points"),
+    "BAMLH0A0HYM2": ("High-yield spread", "percentage points"), "DTWEXBGS": ("Broad dollar index", "index")}
 
 
 class MacroError(RuntimeError):
@@ -59,7 +68,7 @@ def macro(sessions: sessionmaker[Session], settings: Settings, client: Client, *
         since = min(now - FRESH, max(since or now - FRESH, now - timedelta(days=4)))
         ids = top_evidence(session, settings, since, now)
         calendar = coming_up(session, settings, now)
-        figures = official_figures(session, now)
+        figures = official_figures(session, settings, now)
         inputs = {"previous_overview_covers_until": since.isoformat(), "signals": signal_table(session, now),
                   "calendar": calendar, "official_figures": figures,
                   "earlier_themes": [t | {"last_seen_at": t["last_seen_at"].isoformat()} for t in earlier]}
@@ -114,16 +123,18 @@ def signal_table(session: Session, now: datetime) -> dict:
     return table
 
 
-def official_figures(session: Session, now: datetime) -> list[dict]:
-    """The latest value of each economic figure as known at `now`, the one before, and a year's growth."""
+def official_figures(session: Session, settings: Settings, now: datetime) -> list[dict]:
+    """The latest value of each FRED series as known at `now`, the one before, and a year's growth."""
     figures = []
-    for series, (source, name, unit) in FIGURES.items():
+    for series in settings.fred_series:
         known = {day: float(value) for day, value in session.execute(
             select(Observation.period_end, Observation.value).where(
-                Observation.source == source, Observation.series == series, Observation.first_seen_at <= now)
-            .order_by(Observation.first_seen_at, Observation.id))}  # the last revision wins
+                Observation.source == "fred", Observation.series == series, Observation.first_seen_at <= now,
+                Observation.period_end > now.date() - timedelta(days=500))
+            .order_by(Observation.period_end, Observation.version))}  # the last revision wins
         if not known:
             continue
+        name, unit = FIGURES.get(series, (series, "as published"))
         day, *before = sorted(known, reverse=True)
         figure = {"series": series, "name": name, "unit": unit, "date": day.isoformat(), "value": known[day]}
         if before:

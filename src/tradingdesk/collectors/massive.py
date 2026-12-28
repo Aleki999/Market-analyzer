@@ -87,27 +87,6 @@ def prices(ctx: Context) -> None:
                            vwap=b.get("vw"), public_at=new_york(day, 20, 15)) for b in found)
 
 
-@collector("massive_history", "massive_api_key")
-def history(ctx: Context) -> None:
-    """Two years of daily closes, adjusted for splits, of the few funds under `history_symbols`.
-
-    They are kept apart from `bars`, whose SPY rows say which days hold the whole market.
-    Docs: https://massive.com/docs/rest/stocks/aggregates/custom-bars
-    """
-    http, today, empty = _http(ctx), ctx.now.astimezone(NEW_YORK).date(), []
-    for symbol in ctx.settings.history_symbols:
-        page = http.json(f"{BASE}/v2/aggs/ticker/{symbol}/range/1/day/{today - timedelta(days=725)}/{today}",
-                         params={"adjusted": "true", "sort": "asc", "limit": 50000})
-        days = [(datetime.fromtimestamp(b["t"] / 1000, NEW_YORK).date(), b["c"]) for b in page.get("results") or []]
-        days = [(day, close) for day, close in days if new_york(day, 20, 15) <= ctx.now]
-        if not days:
-            empty.append(symbol)
-        ctx.save_figures(dict(series=f"close_{symbol.lower()}", period_start=day, period_end=day, value=close,
-                              public_at=new_york(day, 20, 15)) for day, close in days)
-    if empty:
-        raise SourceError(f"no prices for {', '.join(empty)}")
-
-
 @collector("massive_splits", "massive_api_key")
 def splits(ctx: Context) -> None:
     """New shares per old share, from the split date. Announced splits can lie in the future."""

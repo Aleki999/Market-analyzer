@@ -1,9 +1,7 @@
 """Collectors against stand-in replies shaped like each source's documentation."""
 
 import gzip
-import io
 import json
-import zipfile
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 
@@ -34,7 +32,7 @@ def ago(**delta) -> str:
 def env():
     secret = SecretStr("k3y")
     return Env(_env_file=None, database_url="unused", massive_api_key=secret,
-               sec_user_agent="Test test@example.test", bea_api_key=secret,
+               sec_user_agent="Test test@example.test", fred_api_key=secret,
                x_bearer_token=secret, telegram_bot_token=secret,
                telegram_chat_id="1")
 
@@ -297,98 +295,16 @@ def test_sec_facts_are_public_the_day_after_filing(sessions, settings, env, web)
     assert row.first_seen_at == datetime(2026, 10, 30, 4, tzinfo=UTC)
 
 
-def release(name, series):
-    """A Federal Reserve release: zipped XML with every series it holds."""
-    body = "".join(f'<k:Series SERIES_NAME="{n}">' + "".join(
-        f'<k:Obs OBS_STATUS="{status}" OBS_VALUE="{value}" TIME_PERIOD="{day}" />' for day, value, status in obs)
-        + "</k:Series>" for n, obs in series.items())
-    buffer = io.BytesIO()
-    with zipfile.ZipFile(buffer, "w") as z:
-        z.writestr(f"{name}_data.xml", f'<k:Data xmlns:k="urn:k">{body}</k:Data>')
-    return httpx.Response(200, content=buffer.getvalue())
-
-
-def add_fed(web, two="4.85"):
-    web.add("FRB_h15_xml.zip", release("H15", {
-        "RIFSPFF_N.B": [("2019-12-18", "1.55", "A"), ("2026-12-18", "4.14", "A")],
-        "RIFLGFCY02_N.B": [("2026-12-18", two, "A"), ("2026-12-25", "-9999", "ND")],
-        "RIFLGFCY10_N.B": [("2026-12-18", "5.02", "A")], "OTHER": [("2026-12-18", "1", "A")]}))
-    web.add("FRB_h10_xml.zip", release("H10", {"JRXWTFB_N.B": [("2026-12-18", "125.88", "A")]}))
-    web.add("openmarket.htm", "<h4>2026</h4><table><tbody><tr><td>December 10</td><td>25</td><td>0</td>"
-            "<td>4.00-4.25</td></tr></tbody></table><h4>2015</h4><table><tbody><tr><td>December 17</td>"
-            "<td>25</td><td>0</td><td>0.25-0.50</td></tr></tbody></table>")
-    web.add("ebp_csv.csv", "date,gz_spread,ebp,est_prob\n1973-01-01,1.13,0,0\n2026-11-01,1.0847,0,0\n")
-
-
-def figures(sessions):
-    return [(r.series, r.period_end.isoformat(), float(r.value)) for r in rows(sessions, Observation)]
-
-
-def test_fed_dates_market_rates_by_release_and_keeps_corrections(sessions, settings, env, web):
-    add_fed(web)
-    collect(sessions, settings, env, web, "fed")
-    assert sorted(figures(sessions)) == [
-        ("credit_spread", "2026-11-01", 1.08), ("dollar_index", "2026-12-18", 125.88),
-        ("fed_funds_rate", "2026-12-18", 4.14), ("fed_target_upper", "2026-12-10", 4.25),
-        ("treasury_10y", "2026-12-18", 5.02), ("treasury_2y", "2026-12-18", 4.85),
-        ("yield_curve", "2026-12-18", 0.17)]
-    seen = {r.series: r.first_seen_at for r in rows(sessions, Observation)}
-    assert seen["treasury_10y"] == datetime(2026, 12, 23, 5, tzinfo=UTC)  # Friday's rate, out on Monday
-    assert seen["credit_spread"] >= NOW  # recalculated every month, so not known before today
-    assert collect(sessions, settings, env, web, "fed").added == 0
-    add_fed(web, two="4.80")
-    assert collect(sessions, settings, env, web, "fed", since=NOW - timedelta(days=30)).added == 2
-    fixed = rows(sessions, Observation)[-1]
-    assert not fixed.backfilled and fixed.first_seen_at >= NOW
-
-
-def test_fed_fails_when_a_series_is_gone(sessions, settings, env, web):
-    add_fed(web)
-    web.add("ebp_csv.csv", "date,gz_spread\n")
-    run = run_collector(sessions, settings, env, "fed", make_http=web)
-    assert run.status == "failed" and "credit_spread" in run.error and rows(sessions, Observation) == []
-
-
-def bls_reply(jobs):
-    month = lambda value, period="M11": {"year": "2026", "period": period, "value": value, "footnotes": [{}]}
-    return {"status": "REQUEST_SUCCEEDED", "message": [], "Results": {"series": [
-        {"seriesID": "CUSR0000SA0", "data": [month("330.1"), month("-", "M10"), month("329", "M13")]},
-        {"seriesID": "CUSR0000SA0L1E", "data": [month("336")]},
-        {"seriesID": "CES0000000001", "data": [month(jobs)]}, {"seriesID": "LNS14000000", "data": [month("4.4")]}]}}
-
-
-def test_bls_keeps_revisions_even_back_to_an_old_figure(sessions, settings, env, web):
-    web.add("api.bls.gov", [bls_reply("159000"), bls_reply("158900"), bls_reply("159000")])
-    assert collect(sessions, settings, env, web, "bls").added == 4
-    for _ in range(2):
-        assert collect(sessions, settings, env, web, "bls").added == 1
-    jobs = [r for r in rows(sessions, Observation) if r.series == "payrolls"]
-    assert [int(r.value) for r in jobs] == [159000, 158900, 159000]
-    assert jobs[0].first_seen_at >= NOW and not jobs[0].backfilled
-    web.add("api.bls.gov", {"status": "REQUEST_NOT_PROCESSED", "message": ["daily threshold"], "Results": {}})
-    assert "daily threshold" in run_collector(sessions, settings, env, "bls", make_http=web).error
-
-
-def test_bea_reads_prices_and_reports_a_refusal(sessions, settings, env, web):
-    web.add("apps.bea.gov", {"BEAAPI": {"Results": {"Data": [
-        {"SeriesCode": code, "TimePeriod": "2026M11", "DataValue": value}
-        for code, value in (("DPCERG", "1,129.4"), ("DPCCRG", "128.9"), ("DGDSRG", "110"))]}}})
-    collect(sessions, settings, env, web, "bea")
-    assert figures(sessions) == [("pce_prices", "2026-11-01", 1129.4), ("core_pce_prices", "2026-11-01", 128.9)]
-    web.add("apps.bea.gov", {"BEAAPI": {"Results": {"Error": {
-        "APIErrorCode": "1", "APIErrorDescription": "Invalid API UserID"}}}})
-    assert "Invalid API UserID" in run_collector(sessions, settings, env, "bea", make_http=web).error
-
-
-def test_history_keeps_finished_days_apart_from_bars(sessions, settings, env, web):
-    settings.history_symbols = ["SPY"]
-    stamp = lambda day: int(datetime(2026, 12, day, 5, tzinfo=UTC).timestamp() * 1000)
-    web.add("/ticker/SPY/range", {"results": [{"t": stamp(17), "c": 680.5}, {"t": stamp(18), "c": 677}]})
-    collect(sessions, settings, env, web, "massive_history")
-    assert figures(sessions) == [("close_spy", "2026-12-17", 680.5), ("close_spy", "2026-12-18", 677)]
-    assert rows(sessions, Bar) == [] and collect(sessions, settings, env, web, "massive_history").added == 0
-    web.add("/ticker/SPY/range", {"resultsCount": 0})
-    assert "SPY" in run_collector(sessions, settings, env, "massive_history", make_http=web).error
+def test_fred_keeps_every_revision(sessions, settings, env, web):
+    settings.fred_series = ["PAYEMS"]
+    web.add("stlouisfed", {"count": 3, "observations": [
+        {"date": "2026-10-01", "realtime_start": "2026-11-06", "realtime_end": "2026-12-03", "value": "100"},
+        {"date": "2026-10-01", "realtime_start": "2026-12-04", "realtime_end": "9999-12-31", "value": "90"},
+        {"date": "2026-11-01", "realtime_start": "2026-12-04", "realtime_end": "9999-12-31", "value": "."}]})
+    collect(sessions, settings, env, web, "fred")
+    first, revised = rows(sessions, Observation)
+    assert (first.value, revised.value) == (Decimal(100), Decimal(90))
+    assert first.first_seen_at < datetime(2026, 11, 8, tzinfo=UTC) < revised.first_seen_at
 
 
 def rss(link, title):
@@ -610,7 +526,7 @@ def record(sessions, name, hours_ago, status="succeeded", added=1):
 
 
 def test_health_flags_silence_and_missing_keys(sessions, settings, env):
-    env.bea_api_key = None
+    env.fred_api_key = None
     record(sessions, "massive_news", 0.01)
     record(sessions, "gdelt", 30)                    # runs every 12 hours
     record(sessions, "sec_filings", 200)             # last time anything was new
@@ -620,16 +536,16 @@ def test_health_flags_silence_and_missing_keys(sessions, settings, env):
     assert report["massive_news"].state == "ok"
     assert "no recent success" in report["gdelt"].detail
     assert "nothing new" in report["sec_filings"].detail
-    assert (report["bea"].state, report["bea"].detail) == ("not set", "needs BEA_API_KEY")
+    assert (report["fred"].state, report["fred"].detail) == ("not set", "needs FRED_API_KEY")
     assert report["x"].state == "not set"
 
 
 def test_due_respects_each_interval(sessions, settings, env):
     record(sessions, "massive_news", 1.2)
     record(sessions, "gdelt", 0.2)
-    record(sessions, "fed", 1, status="failed")  # retried after a tenth of its 6 hours
+    record(sessions, "fred", 1, status="failed")  # retried after a tenth of its 6 hours
     ready = health.due(sessions, settings, env)
-    assert "massive_news" in ready and "fed" in ready and "gdelt" not in ready and "x" not in ready
+    assert "massive_news" in ready and "fred" in ready and "gdelt" not in ready and "x" not in ready
 
 
 def test_alerts_are_sent_once_per_change(sessions, settings, env, web):
@@ -675,30 +591,31 @@ def test_coverage_uses_spy_bars_as_the_trading_calendar(sessions):
     assert table["bars 1Day"] == {date(2026, 12, 24): 1, date(2026, 12, 28): 1}
 
 
-def calendar_of(*events):
-    return "BEGIN:VCALENDAR\r\n" + "".join(
-        f"BEGIN:VEVENT\r\n{start}\r\nSUMMARY:{title}\r\nEND:VEVENT\r\n" for start, title in events) + "END:VCALENDAR"
-
-
-def test_release_calendars_mark_moved_dates(sessions, settings, env, web):
+def test_release_calendar_skips_daily_series_and_marks_moved_dates(sessions, settings, env, web):
+    settings.fred_series = ["CPIAUCSL", "CPILFESL", "DGS10"]
     soon, later = (NOW.date() + timedelta(days=d) for d in (5, 9))
-    web.add("bls.ics", [calendar_of(
-        (f"DTSTART;TZID=US-Eastern:{day:%Y%m%d}T083000", "Consumer Price\r\n  Index for November"),
-        (f"DTSTART;VALUE=DATE:{day:%Y%m%d}", "Real Earnings")) for day in (soon, later)])
-    collect(sessions, settings, env, web, "bls_calendar")
-    run = collect(sessions, settings, env, web, "bls_calendar")
+    web.add("series/release", {"releases": [{"id": 10, "name": "Consumer Price Index"}]})
+    web.add("series_id=DGS10", {"releases": [{"id": 18, "name": "H.15"}]})
+    web.add("release_id=18", {"release_dates": [
+        {"release_id": 18, "date": str(NOW.date() + timedelta(days=d))} for d in range(20, 0, -1)]})
+    web.add("release_id=10", [{"release_dates": [{"release_id": 10, "date": str(d)} for d in dates]}
+                              for dates in ((soon, "2026-01-13"), (later, "2026-01-13"))])
+    collect(sessions, settings, env, web, "fred_calendar")
+    collect(sessions, settings, env, web, "fred_calendar")
     assert [(e.name, e.day, e.withdrawn_at is None) for e in rows(sessions, CalendarEvent)] == [
         ("Consumer Price Index", soon, False), ("Consumer Price Index", later, True)]
-    assert run.error == "no future dates yet for Employment Situation"
 
 
-def test_a_release_in_utc_falls_on_the_new_york_day(sessions, settings, env, web):
-    day = NOW.date() + timedelta(days=9)
-    web.add("schedule/ics", calendar_of((f"DTSTART:{day:%Y%m%d}T013000Z", "Personal Income and Outlays\\, May")))
-    collect(sessions, settings, env, web, "bea_calendar")
-    assert [e.day for e in rows(sessions, CalendarEvent)] == [day - timedelta(days=1)]
-    web.add("schedule/ics", calendar_of())
-    assert run_collector(sessions, settings, env, "bea_calendar", make_http=web).status == "failed"
+def test_a_daily_release_is_no_event_when_the_listed_year_ends_soon(sessions, settings, env, web):
+    settings.fred_series = ["DFEDTARU", "CPIAUCSL"]
+    web.add("series_id=DFEDTARU", {"releases": [{"id": 101, "name": "FOMC Press Release"}]})
+    web.add("series_id=CPIAUCSL", {"releases": [{"id": 20, "name": "Consumer Price Index"}]})
+    web.add("release_id=101", {"release_dates": [
+        {"release_id": 101, "date": str(NOW.date() + timedelta(days=d))} for d in range(4, -40, -1)]})
+    web.add("release_id=20", {"release_dates": [{"release_id": 20, "date": str(NOW.date() - timedelta(days=9))}]})
+    run = collect(sessions, settings, env, web, "fred_calendar")
+    assert rows(sessions, CalendarEvent) == []
+    assert "Consumer Price Index" in run.error and "FOMC" not in run.error
 
 
 def test_fomc_calendar_reads_the_decision_day(sessions, settings, env, web):

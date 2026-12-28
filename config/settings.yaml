@@ -66,13 +66,9 @@ collectors:
   sec_filings: {interval_minutes: 10, quiet_hours: 100, lookback_days: 1}
   sec_annual: {interval_minutes: 1440, lookback_days: 1}
   sec_facts: {interval_minutes: 1440, lookback_days: 1}
-  bls_calendar: {interval_minutes: 1440, lookback_days: 1}
-  bea_calendar: {interval_minutes: 1440, lookback_days: 1}
+  fred_calendar: {interval_minutes: 720, lookback_days: 1}
   fomc_calendar: {interval_minutes: 1440, lookback_days: 1}
-  fed: {interval_minutes: 360, quiet_hours: 144, lookback_days: 1}
-  # Monthly figures. BLS allows 25 requests a day without a key.
-  bls: {interval_minutes: 180, quiet_hours: 1100, lookback_days: 1}
-  bea: {interval_minutes: 360, quiet_hours: 1100, lookback_days: 1}
+  fred: {interval_minutes: 360, quiet_hours: 120, lookback_days: 1}
   government: {interval_minutes: 30, quiet_hours: 120, lookback_days: 7}
   gdelt: {interval_minutes: 720, quiet_hours: 48, lookback_days: 90}
   bluesky: {interval_minutes: 10, quiet_hours: 24, lookback_days: 1}
@@ -81,7 +77,6 @@ collectors:
   hacker_news: {interval_minutes: 180, quiet_hours: 48, lookback_days: 3}
   massive_news: {interval_minutes: 60, quiet_hours: 80, lookback_days: 7}
   massive_tickers: {interval_minutes: 1440, lookback_days: 1}
-  massive_history: {interval_minutes: 720, quiet_hours: 120, lookback_days: 1}
   massive_splits: {interval_minutes: 720, lookback_days: 180}
   massive_shares: {interval_minutes: 1440, lookback_days: 1}
   massive_short_interest: {interval_minutes: 720, quiet_hours: 600, lookback_days: 120}
@@ -174,10 +169,11 @@ market_holidays: [2026-11-26, 2026-12-25,
 
 benchmarks: [SPY, QQQ, IWM, XLB, XLC, XLE, XLF, XLI, XLK, XLP, XLRE, XLU, XLV, XLY]
 
-figures_from: 2021-01-01   # how far back economic figures are kept
-# Funds whose daily closes are kept for two years, for measures of market fear. SPY holds the S&P 500,
-# HYG risky company bonds, and IEF 7 to 10-year Treasury bonds.
-history_symbols: [SPY, HYG, IEF]
+fred_series: [DFF, DFEDTARU, DGS2, DGS10, T10Y2Y, CPIAUCSL, CPILFESL, PCEPI, PCEPILFE,
+              PAYEMS, UNRATE, BAMLC0A0CM, BAMLH0A0HYM2, DTWEXBGS]
+# Fixed, because FRED clips older vintages to this date. It allows 2,000 vintages per request,
+# about eight years of a daily series.
+fred_vintages_from: 2023-01-01
 
 agents:
   triage: {model: claude-haiku-5-5, effort: low, max_tokens: 8000}

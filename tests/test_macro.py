@@ -210,22 +210,19 @@ def test_calendar_is_as_it_was_known(sessions, settings, add):
 
 def test_official_figures_are_the_ones_known_then(sessions, settings, add):
     add(T0 - timedelta(hours=1))
+    settings.fred_series = ["CPIAUCSL", "DGS10", "UNRATE"]
     with sessions.begin() as s:
         for series, day, value, version, seen in (
-                ("consumer_prices", date(2025, 11, 1), 300, "a", -300),
-                ("consumer_prices", date(2026, 10, 1), 308, "a", -30),
-                ("consumer_prices", date(2026, 11, 1), 312, "a", -3),
-                ("consumer_prices", date(2026, 11, 1), 309, "b", -1),
-                ("consumer_prices", date(2026, 11, 1), 330, "c", 1),
-                ("treasury_10y", date(2026, 12, 11), 5.04, "a", -1)):
-            s.add(Observation(source="bls" if series == "consumer_prices" else "fed", series=series,
-                              period_start=day, period_end=day, value=value,
+                ("CPIAUCSL", date(2025, 11, 1), 300, "a", -300), ("CPIAUCSL", date(2026, 10, 1), 308, "a", -30),
+                ("CPIAUCSL", date(2026, 11, 1), 312, "a", -3), ("CPIAUCSL", date(2026, 11, 1), 309, "b", -1),
+                ("CPIAUCSL", date(2026, 11, 1), 330, "c", 1), ("DGS10", date(2026, 12, 11), 5.04, "a", -1)):
+            s.add(Observation(source="fred", series=series, period_start=day, period_end=day, value=value,
                               version=version, first_seen_at=T0 + timedelta(days=seen)))
     client = Claude(report())
-    treasury, prices = macro(sessions, settings, client, as_of=T0).figures
+    prices, treasury = macro(sessions, settings, client, as_of=T0).figures
     assert (prices["value"], prices["previous"], prices["percent_change_on_year"]) == (309, 308, 3.0)
     assert treasury["value"] == 5.04 and "previous" not in treasury
-    assert client.shown()["inputs"]["official_figures"] == [treasury, prices]
+    assert client.shown()["inputs"]["official_figures"] == [prices, treasury]
 
 
 def test_articles_from_one_site_are_one_source():
