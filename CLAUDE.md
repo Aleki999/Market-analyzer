@@ -58,3 +58,7 @@ Models: claude-haiku-5-5 for triage, claude-opus-5-6 for all other agents. Check
 - `ask.py` answers the owner's questions through `run_agent`, for at most `ask.rounds` calls. Code gives it named `records` and checks quotes and numbers. Give it percentages ready-made, never let it do arithmetic, and give it nothing that can write.
 - `owner_goals` rows are history, and the latest counts. Apply them with `with_goals`, which can only make a limit stricter.
 - `broker.py` only reads the owner's Interactive Brokers account. Nothing in the app may send an order, and `broker_readings` never feed the paper account.
+- `watched` is the owner's own list. It adds companies to `sec_facts` and `massive_shares` only. Keep it out of `chain_tickers` and the signals, so that it neither steers the research nor uses the plan.
+- Whether a price alert was reached is worked out by `reached` in `watching.py`, for the app and the message alike. Only `told_at` is stored.
+- `financials.py`, `stockchart.py` and `screener.py` are plain functions without a database. A figure that is missing, stale or meaningless is null there, and the screener counts it as unknown instead of guessing.
+- `sec_market` rows are dated by when we saw them, because the SEC's frames don't say when a figure was filed. Never use them in a replay of the time before.

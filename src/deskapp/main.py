@@ -7,13 +7,14 @@ from collections.abc import Callable
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Annotated
-from urllib.parse import parse_qsl, urlsplit
+from urllib.parse import parse_qsl, quote, urlencode, urlsplit
 
 import typer
 import uvicorn
 from jinja2 import Environment, PackageLoader, StrictUndefined
 from pydantic import ValidationError
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, delete
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import OperationalError, ProgrammingError
 from sqlalchemy.orm import Session, sessionmaker
@@ -34,14 +35,16 @@ from tradingdesk.daily import set_paused
 from tradingdesk.goals import Goals, current_goals
 from tradingdesk.health import check_health
 from tradingdesk.paper import only_one, pull_kill_switch, reset_kill_switch
-from tradingdesk.tables import OwnerGoals, Question, Thesis
+from tradingdesk.tables import Asset, OwnerGoals, PriceAlert, Question, Thesis, Watched
+from tradingdesk.watching import watched
 
-from . import broker
+from . import broker, screener
 from . import queries as q
 from .ask import LONGEST_QUESTION, Asker, open_client
 from .charts import line_chart, spark
 from .demo import open_demo
 from .runner import Runner
+from .stockchart import EXTRAS, stock_chart
 
 HERE = Path(__file__).parent
 log = logging.getLogger("deskapp")
@@ -52,7 +55,7 @@ SOURCES = {
     "sec_filings": "Company filings", "sec_annual": "Annual reports", "sec_facts": "Company accounts",
     "fred": "Economic figures", "fred_calendar": "Economic calendar", "fomc_calendar": "Fed meeting dates",
     "government": "Government releases", "gdelt": "World news counts", "bluesky": "Bluesky posts", "x": "X posts",
-    "world_news": "World headlines", "official_feeds": "Official announcements", "hacker_news": "Technology stories"}
+    "world_news": "World headlines", "sec_market": "Accounts of all companies", "official_feeds": "Official announcements", "hacker_news": "Technology stories"}
 
 AGENTS = {"triage": "News sorter", "macro_research": "Theme researcher", "macro_themes": "Theme writer",
           "chain_research": "Company chain researcher", "chain_links": "Company chain writer", "company_map": "Supplier and customer reader",
@@ -61,6 +64,7 @@ AGENTS = {"triage": "News sorter", "macro_research": "Theme researcher", "macro_
 QUICK = ["What are my main risks?", "Does my portfolio fit my goals?", "What changed today that affects what I hold?",
          "Which forecast looks weakest, and why?"]
 LARGEST_FORM = 20_000  # bytes
+MOST_WATCHED = 200  # each needs its accounts and share count collected
 
 
 # --- how values are written
@@ -153,6 +157,7 @@ class Desk:
         self.runner = runner or Runner()
         self.asker = asker or Asker(sessions, settings, lambda: open_client(env))
         self.templates = templates()
+        self.stocks = screener.Kept()
 
     def page(self, name: str, request: Request, status: int = 200, **values) -> Response:
         shared = dict(path=request.url.path, demo=self.demo, mode=self.env.trading_mode, now=datetime.now(UTC))
@@ -165,7 +170,8 @@ class Desk:
                          opens_with=self.settings.account.paper_equity_usd, overview=q.overview(s, now),
                          themes=q.themes(s, now), calendar=q.calendar(s, self.settings, now),
                          figures=q.figures(s, self.settings, now), forecasts=q.forecasts(s, now, limit=4),
-                         daily=q.daily(s, now, starting=self.runner.working()), trades_on=self.settings.daily.trade)
+                         daily=q.daily(s, now, starting=self.runner.working()), watching=q.watchlist(s, now),
+                         trades_on=self.settings.daily.trade)
 
     def themes(self, request: Request, s: Session, now: datetime) -> Response:
         return self.page("themes.html", request, themes=q.themes(s, now))
@@ -199,7 +205,44 @@ class Desk:
         period = request.query_params.get("range", "3m")
         period = period if period in q.RANGES else "3m"
         shown = found(q.company(s, request.path_params["ticker"].upper(), period, now))
-        return self.page("company.html", request, c=shown, period=period, ranges=q.RANGES)
+        candles, extras = request.query_params.get("style") == "candles", request.query_params.get("show", "").split(",")
+        extras = [k for k in EXTRAS if k in extras]
+
+        def look(**change) -> str:
+            """This page's address with one choice changed."""
+            now_shown = {"range": period, "style": "candles" if candles else "", "show": ",".join(extras)} | change
+            return "?" + urlencode({k: v for k, v in now_shown.items() if v}, safe=",")
+
+        return self.page("company.html", request, c=shown, period=period, ranges=q.RANGES, candles=candles, extras=extras,
+                         EXTRAS=EXTRAS, look=look, stock=stock_chart(shown.days, shown.since, candles, extras))
+
+    def financials(self, request: Request, s: Session, now: datetime) -> Response:
+        yearly = request.query_params.get("by") == "year"
+        return self.page("financials.html", request, yearly=yearly,
+                         c=found(q.accounts(s, request.path_params["ticker"].upper(), now, yearly=yearly)))
+
+    def watchlist(self, request: Request, s: Session, now: datetime) -> Response:
+        return self.page("watchlist.html", request, watching=q.watchlist(s, now), alerts=q.alerts(s, now), day_shown=q.latest_day(s, now))
+
+    def screener(self, request: Request, s: Session, now: datetime) -> Response:
+        form = dict(request.query_params)
+        numbers, wrong = screener.read(form)
+        sort = form.get("sort", "value")
+        sort = sort if sort in dict(screener.COLUMNS) else "value"
+        rising, at = form.get("way") == "up", form.get("page", "1")
+        at = max(1, int(at)) if at.isdecimal() and len(at) < 5 else 1
+        stocks = self.stocks.get(q.market_stamp(s, now), lambda: q.all_stocks(s, now))
+        results, unknown = screener.screen(stocks, numbers, sort, rising) if numbers and not wrong else ([], 0)
+        typed = {f.key: form[f.key].strip()[:20] for f in screener.FILTERS if form.get(f.key, "").strip()}
+
+        def link(**change) -> str:
+            return "?" + urlencode({k: v for k, v in (typed | {"sort": sort, "way": "up" if rising else ""} | change).items() if v})
+
+        presets = [(name, "?" + urlencode(values), all(form.get(k) == v for k, v in values.items())) for name, values in screener.PRESETS]
+        return self.page("screener.html", request, filters=screener.FILTERS, typed=typed, wrong=wrong, presets=presets, link=link,
+                         results=results[screener.PAGE * (at - 1):screener.PAGE * at], count=len(results), unknown=unknown, total=len(stocks),
+                         reporting=sum(x.sales is not None or x.profit is not None for x in stocks), columns=screener.COLUMNS, sort=sort,
+                         rising=rising, at=at, pages=-(-len(results) // screener.PAGE), day_shown=q.latest_day(s, now))
 
     def news(self, request: Request, s: Session, now: datetime) -> Response:
         kind, important = request.query_params.get("kind"), request.query_params.get("only") == "important"
@@ -288,6 +331,59 @@ class Desk:
             s.add_all(readings)
         return RedirectResponse("/broker", 303)
 
+    def watch(self, request: Request) -> Response:
+        form, now = request.state.form, datetime.now(UTC)
+        typed = form.get("ticker", "").strip()[:60]
+        with self.write.begin() as s:
+            ticker = self._listed(s, typed)
+            if form.get("remove"):
+                s.execute(delete(Watched).where(Watched.ticker == ticker))
+            elif ticker not in (known := watched(s)):
+                if len(known) >= MOST_WATCHED:
+                    raise HTTPException(409, f"The watchlist is full. It holds {MOST_WATCHED} companies.")
+                s.execute(insert(Watched).values(ticker=ticker, added_at=now).on_conflict_do_nothing())
+        return self._back(form, ticker)
+
+    def add_alert(self, request: Request) -> Response:
+        form, now = request.state.form, datetime.now(UTC)
+        try:
+            price = float(form.get("price", "").strip().removeprefix("$").replace(",", ""))
+        except ValueError:
+            price = 0
+        if not 0 < price < 1e7:  # also refuses "nan"
+            raise HTTPException(400, "Write the price as a number, such as 45.50.")
+        with self.write.begin() as s:
+            ticker = self._listed(s, form.get("ticker", "").strip()[:60])
+            last = q.last_close(s, ticker, now)
+            if last is None:
+                raise HTTPException(409, f"There is no recent price of {ticker} to compare with.")
+            if round(price, 4) == round(last, 4):
+                raise HTTPException(400, f"{ticker} already costs that much.")
+            s.add(PriceAlert(ticker=ticker, rises=price > last, price=price, set_at=now))
+        return self._back(form, ticker)
+
+    def remove_alert(self, request: Request) -> Response:
+        form = request.state.form
+        number = form.get("id", "")
+        with self.write.begin() as s:
+            alert = found(s.get(PriceAlert, int(number)) if number.isdecimal() and len(number) < 18 else None)
+            ticker = alert.ticker
+            s.delete(alert)
+        return self._back(form, ticker)
+
+    @staticmethod
+    def _listed(s: Session, typed: str) -> str:
+        """The ticker of what the owner typed, which can also be a name that only one company has."""
+        if s.query(Asset.id).filter(Asset.symbol == typed.upper()).first():
+            return typed.upper()
+        if len(match := q.search(s, typed, limit=2)) == 1:
+            return match[0].ticker
+        raise HTTPException(400, f"“{typed}” isn't one US stock or fund. Try its ticker, such as AAPL.")
+
+    @staticmethod
+    def _back(form: dict[str, str], ticker: str) -> Response:
+        return RedirectResponse("/watchlist" if form.get("to") == "watchlist" else f"/company/{quote(ticker)}", 303)
+
     def run_research(self, request: Request) -> Response:
         if self.demo:
             raise HTTPException(409, "Sample data can't be researched. Start the app without --demo to run the real research.")
@@ -342,7 +438,10 @@ class Desk:
                 screen("/", self.home), screen("/themes", self.themes), screen("/themes/{id:int}", self.theme),
                 screen("/forecasts", self.forecasts), screen("/forecasts/{id:int}", self.forecast),
                 screen("/portfolio", self.portfolio), screen("/markets", self.markets),
-                screen("/company/{ticker}", self.company), screen("/news", self.news), screen("/research", self.research),
+                screen("/company/{ticker}", self.company), screen("/company/{ticker}/financials", self.financials),
+                screen("/watchlist", self.watchlist), button("/watchlist", self.watch), button("/alerts", self.add_alert),
+                button("/alerts/remove", self.remove_alert), screen("/screener", self.screener),
+                screen("/news", self.news), screen("/research", self.research),
                 screen("/search", self.search), screen("/search.json", self.search),
                 screen("/ask", self.ask), screen("/ask/{id:int}", self.chat), button("/ask", self.ask_question),
                 screen("/goals", self.goals), button("/goals", self.save_goals),

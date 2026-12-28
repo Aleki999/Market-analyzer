@@ -77,6 +77,7 @@ collectors:
   hacker_news: {interval_minutes: 180, quiet_hours: 48, lookback_days: 3}
   massive_news: {interval_minutes: 60, quiet_hours: 80, lookback_days: 7}
   massive_tickers: {interval_minutes: 1440, lookback_days: 1}
+  sec_market: {interval_minutes: 2880, lookback_days: 1}  # after the list of stocks, which it needs
   massive_splits: {interval_minutes: 720, lookback_days: 180}
   massive_shares: {interval_minutes: 1440, lookback_days: 1}
   massive_short_interest: {interval_minutes: 720, quiet_hours: 600, lookback_days: 120}

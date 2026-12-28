@@ -25,10 +25,12 @@ from tradingdesk.paper import settle
 from tradingdesk.risk import price_tick
 from tradingdesk.tables import (
     AgentRun, Asset, Bar, CalendarEvent, Candidate, ChainLink, CollectorRun, CompanyRelation, DailyRun,
-    DailyStep, Observation, Order, OwnerGoals, Proposal, Question, RiskDecision, Theme, ThemeChain, ThemeUpdate, Thesis, Triage, Verdict,
+    DailyStep, Observation, Order, OwnerGoals, PriceAlert, Proposal, Question, RiskDecision, Theme, ThemeChain, ThemeUpdate, Thesis, Triage, Verdict,
+    Watched,
 )
 
-DAYS = 100  # weekdays of prices
+DAYS = 100  # trading days of prices that the sample story uses
+EARLIER = 170  # more before them, for the long averages
 ACCOUNT_DAYS = 34  # trading days since the practice account opened
 
 FUNDS = {"SPY": ("S&P 500 fund", 684, .0004), "QQQ": ("Nasdaq 100 fund", 622, .0006), "IWM": ("Small companies fund", 251, .0001),
@@ -48,6 +50,12 @@ COMPANIES = {
     "MDWL": ("Meadowell Pharma", 203.4, .0012, .016, 420), "LGHT": ("Lighterage Lines", 33.6, -.0034, .023, 76),
     "PNTN": ("Pontoon Containers", 21.2, -.0018, .022, 98), "SKYF": ("Skyferry Drones", 9.4, .0052, .038, 84),
     "RURL": ("Ruralink Pharmacies", 18.8, .0008, .019, 67), "CELL": ("Cellwright Batteries", 14.6, .0011, .029, 150)}
+
+# Ticker: yearly sales in millions, their growth a year, the share kept as profit.
+ACCOUNTS = {"NGTX": (3400, .31, .14), "ALDS": (5200, .08, .07), "KSTL": (610, .12, .1), "HVLC": (4100, .19, .11), "PRWS": (890, .05, .04),
+            "CLRP": (2100, .14, .12), "BRSS": (780, .22, .13), "TRNX": (6900, .03, .09), "ORAX": (2700, .17, .16), "SNKR": (9800, -.04, .1),
+            "MDWL": (21000, .27, .24), "LGHT": (3900, -.13, .05), "PNTN": (1500, -.06, .12), "SKYF": (95, .74, -.41), "RURL": (2300, .02, .01),
+            "CELL": (410, .36, -.08)}
 
 # What the sample news says: ticker or none, outlet, title, sentence that is quoted, age in days.
 NEWS = [
@@ -207,12 +215,14 @@ def open_demo(url: URL, settings: Settings, now: datetime | None = None) -> sess
 
 def fill(sessions: sessionmaker[Session], settings: Settings, now: datetime) -> None:
     rng = random.Random(11)
-    days = _price_days(settings, now)
+    earlier, days = (all_days := _price_days(settings, now))[:EARLIER], all_days[EARLIER:]
     with sessions.begin() as s:
-        _prices(s, rng, days)
+        _prices(s, rng, earlier, days)
         run = _run(s, "macro_research", now - timedelta(hours=2, minutes=9), minutes=4)
         evidence = [_news(s, i, now) for i in range(len(NEWS))]
         _figures(s, now)
+        _accounts(s, now)
+        _watchlist(s, days, now)
         overview = [{"area": area, "claims": [_claim(evidence, i, said) for i, said in facts]} for area, facts in OVERVIEW]
         run = _run(s, "macro_themes", now - timedelta(hours=2, minutes=5), minutes=3, output={
             "overview": overview, "upcoming": [], "themes": [], "ended": []})
@@ -232,18 +242,19 @@ def fill(sessions: sessionmaker[Session], settings: Settings, now: datetime) -> 
 def _price_days(settings: Settings, now: datetime) -> list[date]:
     """The last trading days whose prices would have arrived by now."""
     found, day = [], now.astimezone(NEW_YORK).date()
-    while len(found) < DAYS:
+    while len(found) < DAYS + EARLIER:
         if day.weekday() < 5 and day not in settings.market_holidays and new_york(day, 20, 15) <= now:
             found.append(day)
         day -= timedelta(days=1)
     return found[::-1]
 
 
-def _prices(s: Session, rng: random.Random, days: list[date]) -> None:
-    seen = datetime.combine(days[0], datetime.min.time(), UTC)
+def _prices(s: Session, rng: random.Random, earlier: list[date], days: list[date]) -> None:
+    seen = datetime.combine(earlier[0], datetime.min.time(), UTC)
     market = [rng.gauss(0, .007) for _ in days]
     drift_away = sum(market) / len(market)
     market = [m - drift_away for m in market]  # so that the index ends near where it began
+    before_story = random.Random(7)  # its own, so that the story stays the same
     for symbol, (name, price, drift, swing, shares) in {
             **{k: (n, p, d, .004, 900) for k, (n, p, d) in FUNDS.items()}, **COMPANIES}.items():
         fund = symbol in FUNDS
@@ -251,6 +262,15 @@ def _prices(s: Session, rng: random.Random, days: list[date]) -> None:
         if not fund:
             s.add(Observation(source="demo", series="shares_outstanding", entity=symbol, period_start=days[-9],
                               period_end=days[-9], value=shares * 1_000_000, first_seen_at=seen))
+        later = price
+        for day in reversed(earlier):  # backwards from where the story starts
+            opened = later / (1 + drift / 2 + before_story.gauss(0, max(swing, .006)))
+            volume = (60e6 if fund else shares * 9_000) * before_story.uniform(.7, 1.5)
+            wide = later * swing * .35
+            s.add(Bar(symbol=symbol, timeframe="1Day", feed="US", start=new_york(day), open=round(opened, 2),
+                      high=round(max(opened, later) + wide, 2), low=round(min(opened, later) - wide, 2), close=round(later, 2),
+                      volume=round(volume), first_seen_at=new_york(day, 20, 15)))
+            later = opened
         for day, shared in zip(days, market):
             before, price = price, price * (1 + drift + shared + rng.gauss(0, 0 if symbol == "SPY" else swing))
             opened = before + (price - before) * rng.uniform(0, .5)
@@ -291,6 +311,41 @@ def _figures(s: Session, now: datetime) -> None:
     today = now.astimezone(NEW_YORK).date()
     for ahead, name in ((2, "Pending home sales"), (4, "Weekly jobless claims"), (9, "Jobs report"), (12, "Consumer prices")):
         s.add(CalendarEvent(source="sample", name=name, day=today + timedelta(days=ahead), first_seen_at=now - timedelta(days=9)))
+
+
+def _accounts(s: Session, now: datetime) -> None:
+    """Three years of reports as companies file them: quarters, then the whole year, and cash flows since January."""
+    today, rng = now.date(), random.Random(5)
+    for ticker, (sales, growth, margin) in ACCOUNTS.items():
+        for year in range(today.year - 3, today.year + 1):
+            so_far = dict.fromkeys(("Revenues", "GrossProfit", "OperatingIncomeLoss", "NetIncomeLoss", "NetCashProvidedByUsedInOperatingActivities",
+                                    "PaymentsToAcquirePropertyPlantAndEquipment"), 0)
+            for quarter, end in enumerate((date(year, 3, 31), date(year, 6, 30), date(year, 9, 30), date(year, 12, 31)), 1):
+                if end + timedelta(days=45) > today:
+                    break
+                sold = sales * 1e6 / 4 * (1 + growth) ** ((end - today).days / 365) * rng.uniform(.96, 1.04)
+                profit = sold * margin * rng.uniform(.85, 1.15)
+                for name, amount in zip(so_far, (sold, sold * (abs(margin) + .22), profit * 1.35, profit, profit * 1.2 + sold * .03, sold * .05)):
+                    so_far[name] += round(amount, -3)
+                    whole = name.startswith(("NetCash", "Payments")) or quarter == 4
+                    start = date(year, 1, 1) if whole else date(year, 3 * quarter - 2, 1)
+                    _reported(s, ticker, name, start, end, so_far[name] if whole else round(amount, -3))
+                for name, amount in (("CashAndCashEquivalentsAtCarryingValue", sales * .12), ("LongTermDebt", sales * .3),
+                                     ("StockholdersEquity", sales * (.5 + .1 * (year - today.year))), ("InventoryNet", sales * .14)):
+                    _reported(s, ticker, name, end, end, round(amount * 1e6 * rng.uniform(.95, 1.05), -3))
+
+
+def _reported(s: Session, ticker: str, name: str, start: date, end: date, value: float) -> None:
+    s.add(Observation(source="demo", series=f"{name}:USD", entity=ticker, period_start=start, period_end=end, value=value,
+                      first_seen_at=datetime.combine(end + timedelta(days=40), datetime.min.time(), UTC)))
+
+
+def _watchlist(s: Session, days: list[date], now: datetime) -> None:
+    set_at = new_york(days[-15], 20)
+    s.add_all(Watched(ticker=t, added_at=set_at + timedelta(minutes=i)) for i, t in enumerate(("NGTX", "MDWL", "CELL", "XLU")))
+    for ticker, rises, times in (("NGTX", True, 1.04), ("CELL", False, .7), ("MDWL", True, 1.5)):
+        close = s.query(Bar.close).filter(Bar.symbol == ticker, Bar.start == new_york(days[-15])).scalar()
+        s.add(PriceAlert(ticker=ticker, rises=rises, price=round(close * times, 2), set_at=set_at, told_at=now if ticker == "NGTX" else None))
 
 
 def _themes(s: Session, run: AgentRun, evidence: list[int], now: datetime) -> list[Theme]:

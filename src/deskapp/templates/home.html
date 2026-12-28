@@ -62,6 +62,10 @@
   </ul>
   {% else %}<p class="empty">No forecasts yet.</p>{% endif %}
 </section>
+{% if watching %}<section>
+  <div class="head"><h2>Watchlist</h2><a href="/watchlist">All {{ watching|length }}</a></div>
+  <ul class="list">{% for w in watching[:5] %}<li><a class="row" href="/company/{{ w.ticker|urlencode }}"><span class="grow"><b>{{ w.name }}</b>{% for a in w.alerts if a.hit %}{% if loop.first %}<small>Alert: {{ "rose" if a.rises else "fell" }} to {{ a.price|money }} on {{ a.hit.day|day }}</small>{% endif %}{% endfor %}</span><span class="end num">{{ w.price|money }}<small>{{ ui.move(w.day) }}</small></span></a></li>{% endfor %}</ul>
+</section>{% endif %}
 <section>
   <h2>Coming up</h2>
   {% if calendar %}

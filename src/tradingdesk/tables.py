@@ -559,6 +559,29 @@ class OwnerGoals(Base):
     goals: Mapped[dict]
 
 
+class Watched(Base):
+    """A company or fund the owner follows in the app. Its accounts are collected, but the daily research isn't told."""
+
+    __tablename__ = "watched"
+    __table_args__ = (UniqueConstraint("ticker"),)
+
+    ticker: Mapped[str]
+    added_at: Mapped[datetime]
+
+
+class PriceAlert(Base):
+    """A price the owner wants to hear about. `watching.reached` works out whether it was reached."""
+
+    __tablename__ = "price_alerts"
+    __table_args__ = (CheckConstraint("price > 0", name="price"), Index(None, "ticker"))
+
+    ticker: Mapped[str]
+    rises: Mapped[bool]  # true if the price has to rise to it, false if it has to fall
+    price: Mapped[float]  # in the shares of the day it was set. Later splits restate it
+    set_at: Mapped[datetime]
+    told_at: Mapped[datetime | None]  # when the owner got a message
+
+
 class Question(Base):
     """A question the owner asked in the app, and Claude's answer after code checked it."""
 

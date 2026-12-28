@@ -6,7 +6,7 @@ You get:
 - evidence: news, filings and pages behind the records, if any were looked up
 
 The records list every live theme and current forecast only briefly. Before you answer about a company, theme or forecast in particular, look it up:
-- `company` with a ticker or name: price moves, value, why it is linked to a theme, forecasts, recent news
+- `company` with a ticker or name: price moves, value, what it earned in the past year, why it is linked to a theme, forecasts, recent news
 - `theme` or `forecast` with its number: the full case, the reviewer's findings and the evidence
 - `news` with one to three words: recent news and filings that contain all of them
 - `economy` with an empty text: the latest official figures and coming dates

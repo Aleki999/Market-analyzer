@@ -7,19 +7,23 @@
     const plot = figure.querySelector(".plot"), cursor = figure.querySelector(".cursor");
     const [dot, label] = [cursor.querySelector("i"), cursor.querySelector("b")];
     const points = JSON.parse(figure.querySelector("script").textContent);
+    const slots = "slots" in figure.dataset;  // each day has a slot of its own, and the text is ready-made
+    const main = figure.querySelector(".panel.main") ?? plot;
     let at = points.length - 1;
     const show = (index) => {
       at = Math.max(0, Math.min(points.length - 1, index));
-      const [day, value, top] = points[at], x = 100 * at / (points.length - 1);
+      const [day, value, top] = points[at];
+      const x = slots ? 100 * (at + .5) / points.length : 100 * at / (points.length - 1);
       cursor.hidden = false;
       cursor.style.left = `${x}%`;
-      dot.style.top = `${top}%`;
+      dot.style.top = `${top * main.offsetHeight / 100}px`;
       label.textContent = `${figure.dataset.money === "1" ? money.format(value) : value}, ${dayName.format(new Date(day))}`;
       label.className = x > 70 ? "left" : x < 15 ? "right" : "";
     };
     plot.addEventListener("pointermove", (e) => {
       const box = plot.getBoundingClientRect();
-      show(Math.round((e.clientX - box.left) / box.width * (points.length - 1)));
+      const share = (e.clientX - box.left) / box.width;
+      show(slots ? Math.floor(share * points.length) : Math.round(share * (points.length - 1)));
     });
     plot.addEventListener("pointerleave", () => { cursor.hidden = true; });
     plot.tabIndex = 0;

@@ -5,14 +5,17 @@ Fair access: at most 10 requests a second, with a user agent that names a contac
 """
 
 import re
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
 import feedparser
+from sqlalchemy import select
 
 from ..budget import NEW_YORK
 from ..http import Http, SourceError
 from ..companies import chain_tickers
 from ..triage import followed_tickers
+from ..watching import watched
+from ..tables import Asset
 from .base import Context, collector, html_to_text, new_york
 
 FORMS = ("8-K", "10-Q", "10-K", "S-1")
@@ -136,7 +139,7 @@ def annual_reports(ctx: Context) -> None:
 def facts(ctx: Context) -> None:
     with ctx.sessions() as session:
         followed = list(dict.fromkeys([*chain_tickers(session, ctx.settings, ctx.now),
-                                       *followed_tickers(session, ctx.settings, ctx.now)]))
+                                       *followed_tickers(session, ctx.settings, ctx.now), *watched(session)]))
     if not followed:
         return
     http = _http(ctx)
@@ -156,3 +159,60 @@ def facts(ctx: Context) -> None:
             for concept in CONCEPTS if concept in reported
             for unit, entries in reported[concept]["units"].items()
             for f in entries)
+
+
+# What the app's screener compares: series, how the SEC names it, and whether it covers a period or one moment.
+MARKET_FACTS = (("us-gaap", "Revenues", "USD", True),
+                ("us-gaap", "RevenueFromContractWithCustomerExcludingAssessedTax", "USD", True),
+                ("us-gaap", "NetIncomeLoss", "USD", True), ("us-gaap", "StockholdersEquity", "USD", False),
+                ("dei", "EntityCommonStockSharesOutstanding", "shares", False))
+FEWEST_COMPANIES = 1000  # a finished period with fewer has not arrived in full
+
+
+@collector("sec_market", "sec_user_agent")
+def market(ctx: Context) -> None:
+    """A few figures of every company that reports to the SEC, one request per figure and period.
+
+    The SEC leaves out when each figure was filed, so a row is dated by when we saw it.
+    """
+    today = ctx.now.astimezone(NEW_YORK).date()
+    # Comparing two years takes eight finished quarters, and the last one or two are still coming in.
+    # After the first run, only recent periods change.
+    quarters, years = (10, 3) if ctx.rebuilding else (3, 1)
+    recent = _quarters(today, quarters)
+    periods = [f"CY{y}Q{q}" for y, q in recent]
+    # A year that ended less than three months ago has few reports yet, but some.
+    annual = [f"CY{today.year - n}" for n in range(1, years + 2)]
+    with ctx.sessions() as session:
+        stocks = dict(session.execute(select(Asset.symbol, Asset.kind).where(Asset.kind.in_(("CS", "ADRC")))).all())
+    if not stocks:
+        raise SourceError("the list of stocks is not collected yet")
+    http = _http(ctx)
+    tickers = {cik: [t for name in names if (t := name.replace("-", ".")) in stocks] for cik, names in _tickers(http).items()}
+    late = []
+    for taxonomy, concept, unit, lasting in MARKET_FACTS:
+        full = 0
+        for period in [*periods, *annual] if lasting else [f"{p}I" for p in periods[:3]]:
+            try:
+                found = http.json(f"https://data.sec.gov/api/xbrl/frames/{taxonomy}/{concept}/{unit}/{period}.json")["data"]
+            except SourceError as e:
+                if "status 404" not in str(e):
+                    raise
+                found = []  # nobody has reported for this period yet
+            full += len(found) >= FEWEST_COMPANIES
+            ctx.save_observations(
+                dict(series=f"{concept}:{unit}", entity=ticker, version=f["accn"], value=f["val"],
+                     period_start=f.get("start", f["end"]), period_end=f["end"], public_at=ctx.now)
+                for f in found for ticker in tickers.get(f["cik"], ())
+                # One share traded in the US can stand for several of a foreign company, so its count would mislead.
+                if concept != "EntityCommonStockSharesOutstanding" or stocks[ticker] == "CS")
+        if not full:
+            late.append(concept)
+    if late:
+        raise SourceError(f"the SEC sent too few companies for {', '.join(late)}")
+
+
+def _quarters(today: date, count: int) -> list[tuple[int, int]]:
+    """The last calendar quarters that have ended, newest first."""
+    n = today.year * 4 + (today.month - 1) // 3
+    return [((n - back) // 4, (n - back) % 4 + 1) for back in range(1, count + 1)]

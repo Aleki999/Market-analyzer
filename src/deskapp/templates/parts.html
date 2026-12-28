@@ -79,6 +79,48 @@
 {%- else %}<span class="move {{ "up" if f.right else "down" }} plain">{{ "Right so far" if f.right else "Wrong so far" }}</span> <span class="quiet">{{ f.lead|percent }} against {{ f.benchmark }}, day {{ f.days }} of {{ f.horizon_days }}</span>{% endif -%}
 {% endmacro %}
 
+{% macro market_tabs(here) %}
+<nav class="ranges tabs" aria-label="Markets">{% for href, name in [("/markets", "Overview"), ("/watchlist", "Watchlist"), ("/screener", "Find stocks")] %}<a href="{{ href }}"{% if href == here %} aria-current="page"{% endif %}>{{ name }}</a>{% endfor %}</nav>
+{% endmacro %}
+
+{% macro company_tabs(ticker, here) %}
+<nav class="ranges tabs" aria-label="Company">{% for tail, name in [("", "Overview"), ("/financials", "Accounts")] %}<a href="/company/{{ ticker|urlencode }}{{ tail }}"{% if tail == here %} aria-current="page"{% endif %}>{{ name }}</a>{% endfor %}</nav>
+{% endmacro %}
+
+{% macro watch_button(ticker, watched, to="company") %}
+<form method="post" action="/watchlist"><input type="hidden" name="ticker" value="{{ ticker }}"><input type="hidden" name="to" value="{{ to }}">
+{% if watched %}<input type="hidden" name="remove" value="1">{% endif %}<button>{{ "Remove from watchlist" if watched else "Add to watchlist" }}</button></form>
+{% endmacro %}
+
+{% macro alert_list(items, to, named=False) %}
+<ul class="list alerts">{% for a in items %}
+<li><div class="row"><span class="grow"><b>{% if named %}<a href="/company/{{ a.ticker|urlencode }}">{{ a.name }}</a> {% endif %}{% if a.hit %}{{ "Rose" if a.rises else "Fell" }} to {{ a.price|money }} on {{ a.hit.day|day }}{% else %}{{ "Rises" if a.rises else "Falls" }} to {{ a.price|money }}{% endif %}</b>
+<small>{% if a.hit %}The {{ "highest" if a.rises else "lowest" }} price that day was {{ a.hit.price|money }}{% else %}Not reached since {{ a.set_at|day }}{% endif %}</small></span>
+<form method="post" action="/alerts/remove"><input type="hidden" name="id" value="{{ a.id }}"><input type="hidden" name="to" value="{{ to }}"><button class="small" aria-label="Remove the alert at {{ a.price|money }}{% if named %} for {{ a.name }}{% endif %}">Remove</button></form></div></li>{% endfor %}</ul>
+{% endmacro %}
+
+{% macro panel(p, kind) %}
+<div class="panel {{ kind }}"{% if kind != "main" %} role="img" aria-label="{{ p.label }}"{% endif %}>
+<svg viewBox="0 0 1000 300" preserveAspectRatio="none" aria-hidden="true">{% for name, path in p.shapes %}<path class="{{ name }}" d="{{ path }}"/>{% endfor %}</svg>
+{% for text, top in p.ticks %}<span class="tick" style="top:{{ top }}%"><em>{{ text }}</em></span>{% endfor %}
+{% if kind != "main" %}<span class="name">{{ p.label }}</span>{% endif %}
+</div>
+{% endmacro %}
+
+{% macro stock_chart(c, label) %}
+<figure class="chart stock" data-chart data-slots>
+  <div class="plot" aria-label="{{ label }}">
+    {{ panel(c.price, "main") }}{{ panel(c.volume, "low") }}{% for p in c.more %}{{ panel(p, "mid") }}{% endfor %}
+    <span class="cursor" hidden><i></i><b></b></span>
+  </div>
+  <figcaption><span>{{ c.rows[0].day|day }}</span>{% if c.weekly %}<span>Each candle is one week</span>{% endif %}<span>{{ c.rows[-1].day|day }}</span></figcaption>
+  <script type="application/json">{{ c.data|safe }}</script>
+  <details class="rows"><summary>Show as a table</summary><div class="scroll"><table class="ohlc"><thead><tr><th>Day</th><th class="n">Open</th><th class="n">High</th><th class="n">Low</th><th class="n">Close</th><th class="n">Shares</th></tr></thead><tbody>
+  {% for d in c.rows|reverse %}<tr><td>{{ d.day|day }}</td>{% for v in (d.open, d.high, d.low, d.close) %}<td class="n">{{ v|money }}</td>{% endfor %}<td class="n">{{ d.volume|compact }}</td></tr>{% endfor %}
+  </tbody></table></div></details>
+</figure>
+{% endmacro %}
+
 {% macro news_list(items) %}
 <ul class="news">
 {% for n in items %}

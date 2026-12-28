@@ -51,6 +51,13 @@ uv run desk-app --demo        # the same with invented sample data, in a separat
 
 The app shows the daily overview, themes and their company chains, forecasts with their evidence, the simulated portfolio, markets, company pages and news. **Ask** answers questions from your own research and portfolio, on your Claude plan, and shows the source of each point. **Your goals** can make the safety limits stricter for practice trades. It has buttons to run, stop or pause the research and to pause simulated trading. It answers only on this computer, reads the database without being able to change it, and writes only when you press a button. A run started there goes on when you close the app. Stop the app with Ctrl+C.
 
+**Markets** also holds your watchlist and a stock search:
+
+- **Watchlist and price alerts:** follow companies and get a message when a price is reached. Prices arrive once a day, so an alert is checked against each day's highest and lowest price. The message comes from the background job, but the app shows reached alerts without it. The app's watchlist only adds company accounts and share counts. The `watchlist` in `config/settings.yaml` is the one that steers the research.
+- **Charts:** candles, averages, Bollinger bands, RSI and MACD on every company page. The 200-day average needs 200 trading days of prices, and the first run fetches about 70. Load more once with `uv run desk collect massive_prices --since 2025-12-01T00:00-05:00`, which takes about an hour on the free plan.
+- **Accounts:** sales, profit, cash and debt by quarter or year, and what the price is worth against them.
+- **Find stocks:** filter all US stocks by value, price, trading, growth and profit. It needs `sec_market`.
+
 **Interactive Brokers:** the app can show your account, but has no code to trade in it. Trader Workstation or IB Gateway must run on the same computer with "Enable ActiveX and Socket Clients" ticked and "Read-Only API" left on. Then open Portfolio, Interactive Brokers, and press Read my account. The ports are under `broker` in `config/settings.yaml`.
 
 ## Collect data
@@ -58,6 +65,7 @@ The app shows the daily overview, themes and their company chains, forecasts wit
 | Collector | What it saves | What you need in `.env` |
 |---|---|---|
 | `massive_news`, `massive_prices`, `massive_splits`, `massive_tickers`, `massive_shares`, `massive_short_interest` | News, daily prices of all US stocks, splits, the list of tickers, short interest | `MASSIVE_API_KEY` ([free](https://massive.com/stocks), end-of-day, personal use) |
+| `sec_market` | Sales, profit, equity and share counts of every company that reports to the SEC, for the stock search | `SEC_USER_AGENT` |
 | `sec_filings`, `sec_annual`, `sec_facts` | New 8-K, 10-Q and other filings, then the latest annual report and the accounts of companies we follow | `SEC_USER_AGENT` (a name and contact address, which the SEC asks for) |
 | `fred` | Economic figures with every revision | `FRED_API_KEY` (free) |
 | `fred_calendar` | When those figures are next published | `FRED_API_KEY` |

@@ -194,6 +194,9 @@ def standing(s: Session, settings: Settings, now: datetime) -> dict:
         "themes": [{"id": t.id, "name": t.name, "stage": t.stage, "direction": t.direction, "summary": t.summary,
                     "changed": t.change, "companies": t.companies} for t in q.themes(s, now)],
         "forecasts": [brief(f) for f in q.forecasts(s, now, limit=40)]}
+    if watching := q.watchlist(s, now):
+        records["watchlist"] = [{"ticker": w.ticker, "company": w.name, "price_usd": w.price, "past_day_pct": pct(w.day),
+                                 "past_month_pct": pct(w.month)} for w in watching]
     if account is None:
         records["account"] = "practice trading has not started"
     else:
@@ -242,10 +245,21 @@ def _company(s: Session, settings: Settings, what: str, now: datetime):
     news = [n.id for n in c.news]
     return {"ticker": c.ticker, "company": c.name, "price_usd": c.price, "price_day": c.day and c.day.isoformat(),
             "moves_pct": {k: pct(v) for k, v in c.moves}, "lowest_close_usd": c.low, "highest_close_usd": c.high,
-            "company_value_usd": c.value and round(c.value), "shares_bet_against_pct": c.short,
+            "company_value_usd": c.value and round(c.value), "accounts_of_the_past_year": reported(c.ratios), "shares_bet_against_pct": c.short,
             "linked_to": [{"theme": r.theme, "because": r.mechanism, "direction": "gains" if r.bullish else "loses"} for r in c.reasons],
             "ties": [{"kind": t.kind, "company": t.name} for t in c.ties],
             "forecasts": [brief(f) | {"case": f.summary} for f in c.forecasts], "news_evidence_ids": news}, news
+
+
+def reported(r) -> dict | None:
+    """What the company's own reports say, with percentages ready-made."""
+    def rounded(value: float | None) -> float | None:
+        return value if value is None else round(value, 1)
+
+    return None if r.until is None else {
+        "year_until": r.until.isoformat(), "sales_usd": r.sales, "profit_usd": r.profit, "sales_growth_pct": pct(r.growth),
+        "profit_of_sales_pct": pct(r.margin), "price_to_profit": rounded(r.price_to_profit), "price_to_sales": rounded(r.price_to_sales),
+        "price_to_free_cash": rounded(r.price_to_cash), "debt_to_equity": rounded(r.debt_to_equity)}
 
 
 def _theme(s: Session, settings: Settings, what: str, now: datetime):

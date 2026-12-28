@@ -12,7 +12,7 @@ from datetime import date, datetime, timedelta
 from statistics import StatisticsError, correlation, mean, median, pstdev
 
 from sqlalchemy import select
-from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.dialects.postgresql import distinct_on, insert
 from sqlalchemy.orm import Session, sessionmaker
 
 from .budget import NEW_YORK
@@ -328,17 +328,22 @@ class Prices:
         return bars[self.calendar[-1]][1] / mean(past) if len(past) == 20 and mean(past) else None
 
 
+def share_counts(session: Session, as_of: datetime, symbols: Iterable[str] | None = None) -> dict[str, tuple[float, date, str]]:
+    """The latest count of each stock, its date and source. Massive's comes first, because the SEC's lags by up
+    to a quarter and leaves out some share classes and foreign companies."""
+    counts = {}
+    for series, source in (("EntityCommonStockSharesOutstanding:shares", "SEC"), ("shares_outstanding", "Massive")):
+        query = select(Observation.entity, Observation.value, Observation.period_end).ext(distinct_on(Observation.entity)).where(
+            Observation.series == series, Observation.first_seen_at <= as_of)
+        if symbols is not None:
+            query = query.where(Observation.entity.in_(symbols))
+        counts |= {r.entity: (float(r.value), r.period_end, source) for r in session.execute(
+            query.order_by(Observation.entity, Observation.period_end.desc(), Observation.first_seen_at.desc())) if r.value > 0}
+    return counts
+
+
 def shares_outstanding(session: Session, symbol: str, as_of: datetime) -> tuple[float, date, str] | None:
-    """The latest count, its date and source. Massive's comes first, because the SEC's lags by up to a
-    quarter and leaves out some share classes and foreign companies."""
-    for series, source in (("shares_outstanding", "Massive"),
-                           ("EntityCommonStockSharesOutstanding:shares", "SEC")):
-        found = session.execute(select(Observation.value, Observation.period_end).where(
-            Observation.series == series, Observation.entity == symbol, Observation.first_seen_at <= as_of)
-            .order_by(Observation.period_end.desc(), Observation.first_seen_at.desc()).limit(1)).first()
-        if found and found.value > 0:
-            return float(found.value), found.period_end, source
-    return None
+    return share_counts(session, as_of, [symbol]).get(symbol)
 
 
 def crowding(session: Session, symbol: str, as_of: datetime) -> list[Row]:

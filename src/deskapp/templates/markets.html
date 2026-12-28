@@ -3,6 +3,7 @@
 {% block title %}Markets{% endblock %}
 {% block main %}
 <h1>Markets</h1>
+{{ ui.market_tabs("/markets") }}
 {% if indexes %}
 <p class="lede">Closing prices of {{ day_shown|day }}. Prices arrive once a day, after the market closes.</p>
 <ul class="tiles">

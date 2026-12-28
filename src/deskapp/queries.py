@@ -24,12 +24,16 @@ from tradingdesk.goals import Goals, current_goals, with_goals
 from tradingdesk.macro import coming_up, official_figures
 from tradingdesk.paper import day_loss, open_halts, positions
 from tradingdesk.risk import Account, Decision, Idea, decide_buy
-from tradingdesk.signals import MARKET, crowding, shares_outstanding
+from tradingdesk.signals import MARKET, crowding, share_counts
 from tradingdesk.tables import (
     AccountDay, AgentRun, Asset, Bar, BrokerReading, ChainLink, CompanyRelation, DailyRun, DailyStep, Evidence, Fill, Observation,
-    Order, Proposal, Question, RiskDecision, Theme, ThemeUpdate, Thesis, Triage, Verdict,
+    Order, PriceAlert, Proposal, Question, RiskDecision, Theme, ThemeUpdate, Thesis, Triage, Verdict, Watched,
 )
 from tradingdesk.trading import account_now, market_now
+from tradingdesk.watching import reached, restated, watched
+
+from . import financials
+from .stockchart import Day
 
 AREAS = {"industry_trends": "Industries", "technology_and_events": "Technology and events",
          "regulation_spending_courts": "Rules, spending and courts", "trade_and_foreign_affairs": "Trade and foreign affairs",
@@ -257,7 +261,8 @@ def chats(session: Session, limit: int = 20) -> list[Question]:
 
 RECORDS = {"account": ("Practice account", "/portfolio"), "risk": ("Risk", "/portfolio"), "limits": ("Safety limits", "/portfolio"),
            "goals": ("Your goals", "/goals"), "goal_checks": ("Your goals", "/goals"), "themes": ("Themes", "/themes"),
-           "forecasts": ("Forecasts", "/forecasts"), "broker": ("Interactive Brokers", "/broker"), "economy": ("The economy", "/markets")}
+           "forecasts": ("Forecasts", "/forecasts"), "broker": ("Interactive Brokers", "/broker"), "watchlist": ("Watchlist", "/watchlist"),
+           "economy": ("The economy", "/markets")}
 
 
 def chat(session: Session, chat_id: int, active: int | None) -> list[Item] | None:
@@ -516,11 +521,13 @@ RANGES = {"1m": ("1 month", 31), "3m": ("3 months", 92), "1y": ("1 year", 366), 
 
 def company(session: Session, ticker: str, period: str, now: datetime) -> Item | None:
     asset = session.scalar(select(Asset).where(Asset.symbol == ticker))
-    rows = history(session, [ticker], now.date() - timedelta(days=10_000), now).get(ticker, [])
+    days = price_days(session, ticker, now)
+    rows = [(d.day, d.close) for d in days]
     if asset is None and not rows:
         return None
-    shares, short = shares_outstanding(session, ticker, now), {r.name: r for r in crowding(session, ticker, now)}
-    shown = [r for r in rows if r[0] >= now.date() - timedelta(days=RANGES[period][1])]
+    short = {r.name: r for r in crowding(session, ticker, now)}
+    since = now.date() - timedelta(days=RANGES[period][1])
+    value = market_values(session, {ticker: rows[-1][1]}, now).get(ticker) if rows else None
     last = session.scalars(select(Bar).where(Bar.symbol == ticker, Bar.timeframe == "1Day", Bar.first_seen_at <= now)
                            .order_by(Bar.start.desc()).limit(1)).first()
     year = [c for d, c in rows if d >= now.date() - timedelta(days=365)]
@@ -539,11 +546,142 @@ def company(session: Session, ticker: str, period: str, now: datetime) -> Item |
         ticker=ticker, name=short_name(asset.name if asset and asset.name else ticker), fund=bool(asset and asset.kind == "ETF"),
         price=rows[-1][1] if rows else None, day=rows[-1][0] if rows else None, moves=[
             ("1 day", change(rows, 1)), ("1 week", change(rows, 5)), ("1 month", change(rows, 20))],
-        points=shown, traded=last and last.volume, low=min(year) if year else None, high=max(year) if year else None,
-        value=shares[0] * rows[-1][1] if shares and rows else None, short=short["short_pct_of_shares"].value,
+        days=days, since=since, traded=last and last.volume, low=min(year) if year else None, high=max(year) if year else None,
+        value=value, ratios=financials.ratios(company_facts(session, ticker, now), value, now.date()),
+        alerts=alerts(session, now, [ticker]), watched=ticker in watched(session), short=short["short_pct_of_shares"].value,
         short_day=short["short_pct_of_shares"].detail.get("settled"), reasons=reasons,
         forecasts=forecasts(session, now, ticker=ticker, limit=10), news=news(session, now, ticker=ticker, limit=12),
         ties=_ties(ties, ticker))
+
+
+def price_days(session: Session, ticker: str, now: datetime) -> list[Day]:
+    """Every stored day of one stock, restated for splits that have happened."""
+    days = [Day(start.astimezone(NEW_YORK).date(), *prices) for start, *prices in session.execute(select(
+        Bar.start, Bar.open, Bar.high, Bar.low, Bar.close, Bar.volume).where(
+        Bar.symbol == ticker, Bar.timeframe == "1Day", Bar.first_seen_at <= now).order_by(Bar.start))]
+    for day, ratio in _splits(session, [ticker], now).get(ticker, []):
+        if days and days[-1].day >= day:
+            days = [Day(d.day, d.open / ratio, d.high / ratio, d.low / ratio, d.close / ratio, d.volume * ratio) if d.day < day else d
+                    for d in days]
+    return days
+
+
+def _splits(session: Session, symbols: Iterable[str] | None, now: datetime) -> dict[str, list[tuple[date, float]]]:
+    query = select(Observation.entity, Observation.period_end, Observation.value).where(
+        Observation.series == "split", Observation.period_end <= now.astimezone(NEW_YORK).date())
+    found = defaultdict(list)
+    for symbol, day, ratio in session.execute(query if symbols is None else query.where(Observation.entity.in_(symbols))):
+        found[symbol].append((day, float(ratio)))
+    return found
+
+
+def market_values(session: Session, prices: dict[str, float], now: datetime) -> dict[str, float]:
+    """What each whole company costs: its price times its shares, restated for splits since they were counted."""
+    counts, splits = share_counts(session, now, prices if len(prices) < 100 else None), _splits(session, prices if len(prices) < 100 else None, now)
+    return {t: price * counts[t][0] * math.prod(ratio for day, ratio in splits.get(t, []) if day > counts[t][1])
+            for t, price in prices.items() if t in counts}
+
+
+# --- accounts, screener and watchlist
+
+
+def company_facts(session: Session, ticker: str, now: datetime) -> dict[str, dict[tuple[date, date], float]]:
+    """What a company reported in dollars, by name and period. The last filing wins."""
+    return _facts(session, now, {c for _, c, _ in financials.ROWS if c and c != "free"} | set(financials.SALES), [ticker]).get(ticker, {})
+
+
+def _facts(session: Session, now: datetime, concepts: Iterable[str], tickers: Iterable[str] | None = None, since: date | None = None):
+    query = select(Observation.entity, Observation.series, Observation.period_start, Observation.period_end, Observation.value).where(
+        Observation.series.in_([f"{c}:USD" for c in concepts]), Observation.first_seen_at <= now)
+    if tickers is not None:
+        query = query.where(Observation.entity.in_(tickers))
+    if since is not None:
+        query = query.where(Observation.period_end >= since)
+    found: dict[str, dict] = {}
+    for ticker, series, start, end, value in session.execute(query.order_by(Observation.first_seen_at, Observation.id)):
+        found.setdefault(ticker, {}).setdefault(series.removesuffix(":USD"), {})[start, end] = float(value)
+    return found
+
+
+def accounts(session: Session, ticker: str, now: datetime, *, yearly: bool) -> Item | None:
+    """A company's accounts for its own page."""
+    asset = session.scalar(select(Asset).where(Asset.symbol == ticker))
+    if asset is None:
+        return None
+    facts, prices = company_facts(session, ticker, now), history(session, [ticker], now.date() - timedelta(days=30), now).get(ticker)
+    value = market_values(session, {ticker: prices[-1][1]}, now).get(ticker) if prices else None
+    ends, lines = financials.statement(facts, yearly=yearly)
+    by_name = dict(lines)
+    return Item(ticker=ticker, name=short_name(asset.name or ticker), fund=asset.kind == "ETF", ends=ends, lines=lines, value=value,
+                price_day=prices[-1][0] if prices else None, ratios=financials.ratios(facts, value, now.date()),
+                bars=[(name, by_name[name]) for name in ("Sales", "Net profit", "Free cash") if name in by_name],
+                watched=ticker in watched(session))
+
+
+def alerts(session: Session, now: datetime, tickers: Iterable[str] | None = None) -> list[Item]:
+    """Price alerts, reached ones first."""
+    query = select(PriceAlert).order_by(PriceAlert.id.desc())
+    rows = session.scalars(query if tickers is None else query.where(PriceAlert.ticker.in_(tickers))).all()
+    hits, named, today = reached(session, rows, now), names(session, [r.ticker for r in rows]), now.astimezone(NEW_YORK).date()
+    shown = [Item(id=r.id, ticker=r.ticker, name=named[r.ticker], rises=r.rises, hit=hits.get(r.id), set_at=r.set_at,
+                  price=restated(session, r, hits[r.id].day if r.id in hits else today)) for r in rows]
+    return sorted(shown, key=lambda a: a.hit is None)
+
+
+def watchlist(session: Session, now: datetime) -> list[Item]:
+    tickers = watched(session)
+    named, prices = names(session, tickers), history(session, tickers, now.date() - timedelta(days=100), now)
+    waiting = defaultdict(list)
+    for a in alerts(session, now, tickers):
+        waiting[a.ticker].append(a)
+    views = {t: next(iter(forecasts(session, now, ticker=t, limit=1)), None) for t in tickers}
+    found = []
+    for t in tickers:
+        rows = prices.get(t, [])
+        found.append(Item(ticker=t, name=named[t], price=rows[-1][1] if rows else None, day=change(rows, 1), month=change(rows, 20),
+                          values=[c for _, c in rows][-60:], alerts=waiting[t], forecast=views[t]))
+    return found
+
+
+def last_close(session: Session, ticker: str, now: datetime) -> float | None:
+    rows = history(session, [ticker], now.date() - timedelta(days=30), now).get(ticker)
+    return rows[-1][1] if rows else None
+
+
+def market_stamp(session: Session, now: datetime) -> tuple:
+    """Changes when the screener's figures could have."""
+    return latest_day(session, now), session.scalar(select(func.max(Observation.id))), session.scalar(select(func.max(Asset.id)))
+
+
+def all_stocks(session: Session, now: datetime) -> list[Item]:
+    """Every stock that traded on the latest day, with what the screener compares."""
+    calendar = [d for d in session.scalars(select(Bar.start).where(
+        Bar.symbol == MARKET, Bar.timeframe == "1Day", Bar.first_seen_at <= now).order_by(Bar.start.desc()).limit(253))]
+    if not calendar:
+        return []
+    marks = {name: calendar[back] for name, back in (("day", 1), ("month", 20), ("quarter", 63), ("year", 252)) if back < len(calendar)}
+    assets = dict(session.execute(select(Asset.symbol, Asset.name).where(Asset.kind.in_(STOCKS))).all())
+    closes: dict[datetime, dict[str, float]] = defaultdict(dict)
+    for symbol, start, close in session.execute(select(Bar.symbol, Bar.start, Bar.close).where(
+            Bar.timeframe == "1Day", Bar.start.in_([calendar[0], *marks.values()]), Bar.first_seen_at <= now)):
+        closes[start][symbol] = close
+    traded = dict(session.execute(select(Bar.symbol, func.sum(Bar.close * Bar.volume)).where(
+        Bar.timeframe == "1Day", Bar.start >= calendar[:20][-1], Bar.first_seen_at <= now).group_by(Bar.symbol)).all())
+    prices = {t: c for t, c in closes[calendar[0]].items() if t in assets}
+    values, splits, today = market_values(session, prices, now), _splits(session, None, now), now.date()
+    facts = _facts(session, now, (*financials.SALES, "NetIncomeLoss", "StockholdersEquity"), since=today - timedelta(days=1300))
+
+    def moved(ticker: str, mark: str) -> float | None:
+        before = closes[marks[mark]].get(ticker) if mark in marks else None
+        if not before:
+            return None
+        start, end = (d.astimezone(NEW_YORK).date() for d in (marks[mark], calendar[0]))
+        return prices[ticker] * math.prod(r for d, r in splits.get(ticker, []) if start < d <= end) / before - 1
+
+    return [Item(ticker=t, name=short_name(assets[t] or t), price=price, value=values.get(t), traded=(traded.get(t) or 0) / min(20, len(calendar)),
+                 **{mark: moved(t, mark) for mark in ("day", "month", "quarter", "year")},
+                 **{k: getattr(r, k) for k in ("sales", "profit", "growth", "margin", "price_to_profit")})
+            for t, price in prices.items() for r in [financials.ratios(facts.get(t, {}), values.get(t), today)]]
 
 
 def _ties(rows: Sequence[CompanyRelation], ticker: str) -> list[Item]:

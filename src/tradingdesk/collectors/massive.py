@@ -16,6 +16,7 @@ from ..budget import NEW_YORK
 from ..companies import chain_tickers
 from ..http import Http, SourceError
 from ..tables import Asset, Bar, Observation
+from ..watching import watched
 from .base import Context, collector, new_york
 
 BASE = "https://api.massive.com"
@@ -115,7 +116,7 @@ def tickers(ctx: Context) -> None:
 
 @collector("massive_shares", "massive_api_key")
 def shares(ctx: Context) -> None:
-    """Shares outstanding of the companies that themes led to, once a week each.
+    """Shares outstanding of the companies that themes led to and the owner follows, once a week each.
 
     Unlike the SEC's figures this covers foreign companies and counts every share class.
     Docs: https://massive.com/docs/rest/stocks/tickers/ticker-overview
@@ -123,7 +124,7 @@ def shares(ctx: Context) -> None:
     with ctx.sessions() as session:
         fresh = set(session.scalars(select(Observation.entity).where(
             Observation.source == ctx.name, Observation.first_seen_at > ctx.now - timedelta(days=7))))
-        wanted = [t for t in chain_tickers(session, ctx.settings, ctx.now) if t not in fresh]
+        wanted = [t for t in dict.fromkeys([*chain_tickers(session, ctx.settings, ctx.now), *watched(session)]) if t not in fresh]
     http, today, unknown = _http(ctx), ctx.now.astimezone(NEW_YORK).date(), []
     for ticker in wanted[:SHARES_PER_RUN]:
         try:

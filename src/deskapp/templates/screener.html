@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% import "parts.html" as ui with context %}
+{% block title %}Find stocks{% endblock %}
+{% block main %}
+<h1>Find stocks</h1>
+{{ ui.market_tabs("/screener") }}
+{% if not total %}<p class="empty after">No prices are collected yet. They need a free Massive key.</p>{% else %}
+<p class="lede">Search {{ "{:,}".format(total) }} US-listed stocks by their figures. Start with an example or fill in your own.</p>
+<nav class="ranges" aria-label="Examples">{% for name, href, on in presets %}<a href="{{ href }}"{% if on %} aria-current="true"{% endif %}>{{ name }}</a>{% endfor %}</nav>
+<form class="filters" action="/screener">
+{% for f in filters %}<div class="field"><label for="{{ f.key }}">{{ f.label }}</label><span class="with"><input id="{{ f.key }}" name="{{ f.key }}" inputmode="decimal" maxlength="20" value="{{ typed.get(f.key, "") }}"{% if f.key in wrong %} aria-invalid="true" aria-describedby="{{ f.key }}-wrong"{% endif %}>{{ f.unit }}</span>{% if f.key in wrong %}<small id="{{ f.key }}-wrong" class="wrong">Write a number.</small>{% endif %}</div>{% endfor %}
+<input type="hidden" name="sort" value="{{ sort }}">{% if rising %}<input type="hidden" name="way" value="up">{% endif %}
+<div class="buttons"><button class="solid">Search</button><a class="more" href="/screener">Clear</a></div>
+</form>
+{% if not reporting %}<p class="notice">Company accounts aren't collected yet, so sales and profit can't be searched.</p>{% endif %}
+{% if typed and not wrong %}
+<section id="results"><div class="head"><h2>{{ "{:,}".format(count) }} {{ "stock" if count == 1 else "stocks" }}</h2><span class="quiet">Prices of {{ day_shown|day }}</span></div>
+{% if unknown %}<p class="quiet">{{ "{:,}".format(unknown) }} more might fit, but a figure you filter by is missing.</p>{% endif %}
+{% if results %}
+<div class="scroll"><table class="results"><thead><tr><th scope="col">Company</th>{% for key, name in columns %}<th scope="col" class="n"{% if key == sort %} aria-sort="{{ "ascending" if rising else "descending" }}"{% endif %}><a href="{{ link(sort=key, way="up" if key == sort and not rising else "") }}">{{ name }}{% if key == sort %} {{ "↑" if rising else "↓" }}{% endif %}</a></th>{% endfor %}</tr></thead><tbody>
+{% for r in results %}<tr><th scope="row"><a href="/company/{{ r.ticker|urlencode }}">{{ r.name }}</a><small>{{ r.ticker }}</small></th><td class="n">{{ r.price|money }}</td><td class="n">{{ ui.move(r.day) }}</td><td class="n">{{ ui.move(r.month) }}</td><td class="n">{{ ui.move(r.year, 0) }}</td><td class="n">{{ "$" if r.value }}{{ r.value|compact }}</td><td class="n">{{ "%.1f"|format(r.price_to_profit) if r.price_to_profit else "–" }}</td><td class="n">{{ r.growth|percent(0) }}</td><td class="n">{{ "%.0f%%"|format(100 * r.margin) if r.margin is not none else "–" }}</td></tr>{% endfor %}
+</tbody></table></div>
+{% if pages > 1 %}<p class="turn">{% if at > 1 %}<a class="more" href="{{ link(page=at - 1) }}#results">Earlier</a>{% endif %}<span class="quiet">Page {{ at }} of {{ pages }}</span>{% if at < pages %}<a class="more" href="{{ link(page=at + 1) }}#results">More</a>{% endif %}</p>{% endif %}
+{% else %}<p class="empty">Nothing fits. Loosen or clear a filter.</p>{% endif %}
+</section>
+{% endif %}
+<p class="quiet after">Sales and profit cover the past twelve months that a company has reported to the SEC. A dash means that the figure is missing or out of date. Being on this list is no recommendation.</p>
+{% endif %}
+{% endblock %}
