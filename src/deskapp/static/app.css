@@ -180,3 +180,14 @@ path.avg20{stroke:var(--c3)}path.avg50{stroke:var(--c2);stroke-dasharray:7 3}pat
 @media(max-width:640px){.watch{flex-wrap:wrap;gap:0;padding-bottom:12px}.watch .row{flex:1 1 100%;padding-bottom:8px;gap:12px}.watch svg{flex-basis:56px}.watch .month{display:none}.watch .end{width:92px}.results tbody th{min-width:130px}}
 .stock .cursor b{white-space:normal;width:max-content;max-width:min(440px,62vw);top:auto;bottom:calc(100% - 14px)}
 @media(max-width:640px){.filters{grid-template-columns:1fr 1fr;gap:4px 16px}.filters .with input{width:84px}.filters .field{align-self:end}}
+
+.editor{max-width:860px;margin-top:8px}.editor .field input{width:100%}.editor .with input{width:140px}.editor .buttons,.pair-of{display:flex;gap:12px;flex-wrap:wrap;margin-top:28px}.pair-of{margin:0}
+[data-code]{font:14px/1.6 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;tab-size:4;background:var(--soft);border-color:transparent;white-space:pre;overflow-x:auto}[data-code]:focus{border-color:var(--blue);outline:0}
+code{font:.9em ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;overflow-wrap:anywhere}.guide{margin-top:16px}.guide summary{cursor:pointer;font-weight:600;padding:8px 0;width:max-content}.guide p{margin:8px 0;max-width:70ch}.guide td{padding:9px 16px 9px 0;font-size:15px}.guide td:first-child{width:44%}
+.trio{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr) minmax(0,1fr);gap:0 28px}@media(max-width:640px){.trio{grid-template-columns:1fr}}
+.legend{display:flex;gap:6px 22px;flex-wrap:wrap;font-size:14px;margin-bottom:14px}.legend span{display:inline-flex;align-items:center;gap:8px}.legend i{width:22px;border-top:2.5px solid var(--c1)}.legend i.other{border-top:2.5px dashed var(--c2)}
+.checks .unknown::before{content:"?";left:3px;color:var(--quiet)}
+.heat{width:auto;min-width:min(100%,420px);border-collapse:separate;border-spacing:3px;font-variant-numeric:tabular-nums}.heat th{padding:8px 12px;white-space:nowrap}.heat td{border:0;border-radius:8px;padding:12px 16px!important;background:var(--soft)}.heat td.better{background:var(--wash);color:var(--blue);font-weight:600}.heat td.used{outline:2px solid var(--ink);outline-offset:-2px}.heat small{color:inherit}
+.rows pre,.chat pre{font-size:13px;color:var(--ink)}pre{font:14px/1.6 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+@media(max-width:900px){nav[aria-label=Main] a[href="/strategies"]{display:none}}
+@media(max-width:640px){.heat th{padding:6px}.heat td{padding:10px 8px!important;font-size:14px}}

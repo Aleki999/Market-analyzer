@@ -25,9 +25,12 @@ from tradingdesk.paper import settle
 from tradingdesk.risk import price_tick
 from tradingdesk.tables import (
     AgentRun, Asset, Bar, CalendarEvent, Candidate, ChainLink, CollectorRun, CompanyRelation, DailyRun,
-    DailyStep, Observation, Order, OwnerGoals, PriceAlert, Proposal, Question, RiskDecision, Theme, ThemeChain, ThemeUpdate, Thesis, Triage, Verdict,
+    DailyStep, Observation, Order, OwnerGoals, PriceAlert, Proposal, Question, RiskDecision, Strategy, StrategyPractice, StrategyRun, Theme, ThemeChain, ThemeUpdate, Thesis, Triage, Verdict,
     Watched,
 )
+
+from .lab import EXAMPLES, task
+from .strategy_run import work
 
 DAYS = 100  # trading days of prices that the sample story uses
 EARLIER = 170  # more before them, for the long averages
@@ -237,6 +240,8 @@ def fill(sessions: sessionmaker[Session], settings: Settings, now: datetime) -> 
         theses = _forecasts(s, days, themes, links, evidence, now)
         _question(s, theses, evidence, now)
     _trades(sessions, settings, days, theses, now)
+    with sessions.begin() as s:
+        _strategies(s, settings, days, now)
 
 
 def _price_days(settings: Settings, now: datetime) -> list[date]:
@@ -422,6 +427,27 @@ def _question(s: Session, theses: dict[str, Thesis], evidence: list[int], now: d
         ("I would worry more about how alike the companies are than about any one of them.", [], [])]
     s.add(Question(asked_at=at, text="What are my main risks?", status="answered", run_ids=[run.id], finished_at=at, answer={
         "left_out": 0, "points": [{"text": t, "records": r, "claims": c, "unknown_numbers": []} for t, r, c in points]}))
+
+
+def _strategies(s: Session, settings: Settings, days: list[date], now: datetime) -> None:
+    """Three strategies, tested by the real tester, and one of them on practice money."""
+    for age, key, tickers in ((9, "calm", ["QQQ"]), (4, "dip", ["SPY", "XLK", "XLI"]), (1, "trend", ["NGTX", "HVLC", "SNKR", "LGHT"])):
+        name, _, code = EXAMPLES[key]
+        at = now - timedelta(days=age)
+        s.add(strategy := Strategy(name=name, code=code, saved_at=at))
+        s.flush()
+        shared = dict(strategy_id=strategy.id, code=code, tickers=tickers, money=settings.account.paper_equity_usd, started_at=at,
+                      finished_at=at, status="done")
+        runs = [StrategyRun(**shared)]
+        if key == "trend":
+            s.add(practice := StrategyPractice(strategy_id=strategy.id, code=code, tickers=tickers, money=shared["money"],
+                                               started_at=new_york(days[-30]), begins=days[-30]))
+            s.flush()
+            runs.append(StrategyRun(**shared, practice_id=practice.id))
+        for run in runs:
+            job, notes = task(s, settings, run, now)
+            run.result = work(job)["result"] | {"notes": notes}
+            s.add(run)
 
 
 def _daily(s: Session, now: datetime) -> None:

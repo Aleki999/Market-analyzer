@@ -58,6 +58,14 @@ The app shows the daily overview, themes and their company chains, forecasts wit
 - **Accounts:** sales, profit, cash and debt by quarter or year, and what the price is worth against them.
 - **Find stocks:** filter all US stocks by value, price, trading, growth and profit. It needs `sec_market`.
 
+**Strategies** is where you write and test your own trading rules, in Python:
+
+- **Write:** a strategy is a function that is called after each day's close and says how much to hold from the next opening. Start from an example. The page lists everything a strategy can use.
+- **Test:** one button compares it with simply holding the same stocks, after costs, then tries your other settings, checks it on days it hadn't seen and compares its timing with chance. The costs are those under `trading` in `config/settings.yaml`.
+- **Practice money:** follow a strategy on the days that come after you wrote it, with money of its own. The practice account of the research is a separate one.
+
+Tests need stored prices. The first run fetches about 70 trading days, so load a longer history first, as described under Charts. Massive's free plan goes back 2 years. Your code runs in a process of its own without the app's keys, but with your rights on this computer, so only paste code that you trust.
+
 **Interactive Brokers:** the app can show your account, but has no code to trade in it. Trader Workstation or IB Gateway must run on the same computer with "Enable ActiveX and Socket Clients" ticked and "Read-Only API" left on. Then open Portfolio, Interactive Brokers, and press Read my account. The ports are under `broker` in `config/settings.yaml`.
 
 ## Collect data

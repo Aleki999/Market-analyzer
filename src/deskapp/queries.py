@@ -27,12 +27,13 @@ from tradingdesk.risk import Account, Decision, Idea, decide_buy
 from tradingdesk.signals import MARKET, crowding, share_counts
 from tradingdesk.tables import (
     AccountDay, AgentRun, Asset, Bar, BrokerReading, ChainLink, CompanyRelation, DailyRun, DailyStep, Evidence, Fill, Observation,
-    Order, PriceAlert, Proposal, Question, RiskDecision, Theme, ThemeUpdate, Thesis, Triage, Verdict, Watched,
+    Order, PriceAlert, Proposal, Question, RiskDecision, Strategy, StrategyPractice, StrategyRun, Theme, ThemeUpdate, Thesis, Triage, Verdict, Watched,
 )
 from tradingdesk.trading import account_now, market_now
 from tradingdesk.watching import reached, restated, watched
 
 from . import financials
+from .result_chart import result_chart
 from .stockchart import Day
 
 AREAS = {"industry_trends": "Industries", "technology_and_events": "Technology and events",
@@ -103,6 +104,10 @@ def history(session: Session, symbols: Iterable[str], since: date, now: datetime
         if rows and rows[-1][0] >= day:
             found[symbol] = [(d, c / float(ratio)) if d < day else (d, c) for d, c in rows]
     return dict(found)
+
+
+def day_text(value: date) -> str:
+    return f"{value:%B} {value.day}, {value.year}"
 
 
 def change(rows: Sequence[tuple[date, float]] | None, days: int) -> float | None:
@@ -786,3 +791,80 @@ def _daily_lock_held(session: Session) -> bool:
 def _last_line(output: str) -> str | None:
     lines = [line.strip() for line in output.splitlines() if line.strip()]
     return lines[-1] if lines else None
+
+
+# --- strategies
+
+
+def strategies(session: Session, active: int | None) -> list[Item]:
+    """The owner's strategies, the latest saved first, each with its last test."""
+    last = {r.strategy_id: r for r in session.scalars(select(StrategyRun).where(StrategyRun.practice_id.is_(None)).order_by(StrategyRun.id))}
+    return [Item(id=x.id, name=x.name, saved_at=x.saved_at, last=_run(last[x.id], active) if x.id in last else None)
+            for x in session.scalars(select(Strategy).order_by(Strategy.saved_at.desc()))]
+
+
+def _run(row: StrategyRun, active: int | None) -> Item:
+    # A run that nobody works on any more was cut off when the app closed.
+    status = "stopped" if row.status == "working" and row.id != active else row.status
+    result = row.result if status == "done" else None
+    return Item(id=row.id, strategy_id=row.strategy_id, practice_id=row.practice_id, status=status, error=row.error, tickers=row.tickers,
+                money=row.money, since=row.since, code=row.code, at=row.started_at, result=result, printed=(row.result or {}).get("printed", ""))
+
+
+def strategy(session: Session, strategy_id: int, active: int | None, limit: int = 10) -> Item | None:
+    row = session.get(Strategy, strategy_id)
+    if row is None:
+        return None
+    runs = session.scalars(select(StrategyRun).where(StrategyRun.strategy_id == row.id, StrategyRun.practice_id.is_(None))
+                           .order_by(StrategyRun.id.desc()).limit(limit)).all()
+    return Item(id=row.id, name=row.name, code=row.code, runs=[_run(r, active) for r in runs],
+                practices=practices(session, active, strategy_id=row.id))
+
+
+def strategy_run(session: Session, run_id: int, active: int | None) -> Item | None:
+    row = session.get(StrategyRun, run_id)
+    if row is None or row.practice_id:
+        return None
+    shown = _run(row, active)
+    shown.name, code = session.execute(select(Strategy.name, Strategy.code).where(Strategy.id == row.strategy_id)).one()
+    shown.changed = code != row.code
+    shown.versions = session.scalar(select(func.count(func.distinct(StrategyRun.code))).where(
+        StrategyRun.strategy_id == row.strategy_id, StrategyRun.practice_id.is_(None), StrategyRun.id <= row.id))
+    shown.chart = _compared(shown.result)
+    return shown
+
+
+def practices(session: Session, active: int | None, *, strategy_id: int | None = None, practice_id: int | None = None) -> list[Item]:
+    """Strategies on practice money, those still going first."""
+    query = select(StrategyPractice, Strategy.name).join(Strategy).order_by(StrategyPractice.ended_on.isnot(None), StrategyPractice.id.desc())
+    if strategy_id is not None:
+        query = query.where(StrategyPractice.strategy_id == strategy_id)
+    if practice_id is not None:
+        query = query.where(StrategyPractice.id == practice_id)
+    rows = session.execute(query).all()
+    looks = defaultdict(list)
+    for r in session.scalars(select(StrategyRun).where(StrategyRun.practice_id.in_([p.id for p, _ in rows])).order_by(StrategyRun.id.desc())):
+        looks[r.practice_id].append(_run(r, active))
+    return [Item(id=p.id, strategy_id=p.strategy_id, name=name, tickers=p.tickers, money=p.money, begins=p.begins, ended_on=p.ended_on,
+                 started_at=p.started_at, code=p.code, last=next(iter(looks[p.id]), None),
+                 shown=next((r for r in looks[p.id] if r.result), None)) for p, name in rows]
+
+
+def practice(session: Session, practice_id: int, active: int | None, now: datetime) -> Item | None:
+    found = practices(session, active, practice_id=practice_id)
+    if not found:
+        return None
+    p = found[0]
+    p.chart = _compared(p.shown.result if p.shown else None)
+    newest = min((d for t in p.tickers if (d := _last_day(session, t, now))), default=None)
+    p.behind = bool(not p.ended_on and newest and p.shown and newest.isoformat() > p.shown.result["through"])
+    return p
+
+
+def _last_day(session: Session, ticker: str, now: datetime) -> date | None:
+    last = session.scalar(select(func.max(Bar.start)).where(Bar.symbol == ticker, Bar.timeframe == "1Day", Bar.first_seen_at <= now))
+    return last and last.astimezone(NEW_YORK).date()
+
+
+def _compared(result: dict | None):
+    return result_chart([date.fromisoformat(d) for d in result["days"]], result["equity"], result["held"]) if result else None

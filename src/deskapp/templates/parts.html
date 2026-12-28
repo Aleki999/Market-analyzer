@@ -9,6 +9,7 @@
   "ask": "M4 5.5h16v11h-9L6.500 20v-3.500H4zM8 9.500h8M8 12.700h5",
   "markets": "M4 20V11M9.300 20V5M14.600 20v-7M20 20V8",
   "news": "M4 5h13v14H6a2 2 0 0 1-2-2zM17 9h3v8a2 2 0 0 1-2 2M7.500 9h6M7.500 12.500h6M7.500 16h3.500",
+  "strategies": "M4 19.500h16M5.500 15.500 9.500 10l4 3.500L19.500 5M15.500 5h4v4",
   "research": "M9.500 3.500h5M10.500 3.500v6L5 18.500a1.300 1.300 0 0 0 1.200 2h11.600a1.300 1.300 0 0 0 1.200-2l-5.500-9v-6M7.800 14.500h8.400",
   "search": "M10.500 4a6.500 6.500 0 1 0 0 13 6.500 6.500 0 0 0 0-13zM15.300 15.300 20 20"} %}
 <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ paths[name] }}"/></svg>
@@ -129,4 +130,35 @@
   <div class="chips">{% for t in n.tickers %}<a class="chip" href="/company/{{ t|urlencode }}">{{ t }}</a>{% endfor %}</div></li>
 {% endfor %}
 </ul>
+{% endmacro %}
+
+{# What the money grew to, next to holding the same stocks. #}
+{% macro result_chart(c, label) %}
+<figure class="chart stock" data-chart data-slots>
+  <p class="legend"><span><i></i>Strategy</span><span><i class="other"></i>Simply holding</span></p>
+  <div class="plot" aria-label="{{ label }}">{{ panel(c.panel, "main") }}<span class="cursor" hidden><i></i><b></b></span></div>
+  <figcaption><span>{{ c.rows[0][0]|day }}</span><span>{{ c.rows[-1][0]|day }}</span></figcaption>
+  <script type="application/json">{{ c.data|safe }}</script>
+  <details class="rows"><summary>Show as a table</summary><div class="scroll"><table><thead><tr><th>Day</th><th class="n">Strategy</th><th class="n">Holding</th></tr></thead><tbody>
+  {% for d, a, b in c.rows|reverse %}<tr><td>{{ d|day }}</td><td class="n">{{ a|money }}</td><td class="n">{{ b|money }}</td></tr>{% endfor %}
+  </tbody></table></div></details>
+</figure>
+{% endmacro %}
+
+{% macro choice(values) %}{% for name, value in values.items() %}{{ name }} {{ value }}{{ ", " if not loop.last }}{% endfor %}{% endmacro %}
+
+{% macro run_says(run) %}
+{%- if run.status == "working" %}Working…{% elif run.status == "stopped" %}Cut off when the app closed{% elif run.status == "failed" %}<span class="wrong">Didn't work</span>
+{%- else %}{{ move(run.result.own.growth) }} <span class="quiet">holding {{ run.result.hold.growth|percent }}</span>{% endif -%}
+{% endmacro %}
+
+{% macro strategy_trades(trades) %}
+<div class="scroll"><table class="stack"><thead><tr><th>Stock</th><th>Bought</th><th>Sold</th><th class="n">Gain</th></tr></thead><tbody>
+{% for t in trades %}<tr><td><b>{{ t.ticker }}</b></td><td data-l="Bought">{{ t.bought|iso_day }}</td><td data-l="Sold">{{ t.sold|iso_day if t.sold else "still held" }}</td><td class="n" data-l="Gain">{{ move(t.gain_pct) }}<small>{{ t.gain|signed_money }}</small></td></tr>{% endfor %}
+</tbody></table></div>
+{% endmacro %}
+
+{% macro practice_list(items, named=True) %}
+<ul class="list">{% for p in items %}<li><a class="row" href="/strategies/practice/{{ p.id }}"><span class="grow"><b>{{ p.name if named else p.tickers|join(", ") }}</b><small>{% if named %}{{ p.tickers|join(", ") }}, {% endif %}{% if p.ended_on %}stopped {{ p.ended_on|day }}{% else %}from {{ p.begins|day }}{% endif %}</small></span>
+<span class="end">{% if p.shown and p.shown.result.days %}{{ (p.shown.result.equity[-1])|money(False) }}<small>{{ move(p.shown.result.own.growth) }}</small>{% elif p.shown %}<span class="quiet">Waiting for its first day</span>{% elif p.last %}{{ run_says(p.last) }}{% endif %}</span></a></li>{% endfor %}</ul>
 {% endmacro %}

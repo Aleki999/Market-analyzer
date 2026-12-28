@@ -40,7 +40,7 @@ def sessions(engine):
     with engine.begin() as c:
         c.execute(text("truncate evidence, agent_runs, observations, bars, collector_runs, "
                        "collector_states, assets, signals, calendar_events, account_days, halts, daily_runs, "
-                       "owner_goals, questions, broker_readings, watched, price_alerts restart identity cascade"))
+                       "owner_goals, questions, broker_readings, watched, price_alerts, strategies restart identity cascade"))
     return sessionmaker(engine)
 
 

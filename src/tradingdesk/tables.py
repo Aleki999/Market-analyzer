@@ -582,6 +582,49 @@ class PriceAlert(Base):
     told_at: Mapped[datetime | None]  # when the owner got a message
 
 
+class Strategy(Base):
+    """A trading strategy the owner writes in the app. Neither the research nor the practice account uses it."""
+
+    __tablename__ = "strategies"
+
+    name: Mapped[str]
+    code: Mapped[str]
+    saved_at: Mapped[datetime]
+
+
+class StrategyPractice(Base):
+    """A strategy followed on days that came after it was written, with money of its own. Its result is worked out from prices."""
+
+    __tablename__ = "strategy_practice"
+
+    strategy_id: Mapped[int] = mapped_column(ForeignKey("strategies.id", ondelete="CASCADE"), index=True)
+    code: Mapped[str]  # as it was on that day. Later changes to the strategy don't reach it
+    tickers: Mapped[list[str]]
+    money: Mapped[float]
+    started_at: Mapped[datetime]
+    begins: Mapped[date]  # the first day it can trade
+    ended_on: Mapped[date | None]
+
+
+class StrategyRun(Base):
+    """One test of a strategy, or one look at how its practice is going."""
+
+    __tablename__ = "strategy_runs"
+    __table_args__ = (CheckConstraint(one_of("status", "working", "done", "failed"), name="status"),)
+
+    strategy_id: Mapped[int] = mapped_column(ForeignKey("strategies.id", ondelete="CASCADE"), index=True)
+    practice_id: Mapped[int | None] = mapped_column(ForeignKey("strategy_practice.id", ondelete="CASCADE"), index=True)
+    code: Mapped[str]
+    tickers: Mapped[list[str]]
+    money: Mapped[float]
+    since: Mapped[date | None]  # none for all stored prices
+    started_at: Mapped[datetime]
+    finished_at: Mapped[datetime | None]
+    status: Mapped[str]
+    error: Mapped[str | None]
+    result: Mapped[dict | None]
+
+
 class Question(Base):
     """A question the owner asked in the app, and Claude's answer after code checked it."""
 

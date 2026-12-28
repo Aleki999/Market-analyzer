@@ -59,6 +59,23 @@
     if (e.key === "/" && !e.target.closest("input, textarea")) { e.preventDefault(); input.focus(); }
   });
 
+  // In the code box, Tab and Enter indent. Escape gives Tab its usual meaning back, so that the keyboard can leave.
+  for (const box of document.querySelectorAll("[data-code]")) {
+    let leaving = false;
+    box.addEventListener("focus", () => { leaving = false; });
+    box.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") { leaving = true; return; }
+      if (e.key === "Tab" && !e.shiftKey && !leaving) {
+        e.preventDefault();
+        document.execCommand("insertText", false, "    ");
+      } else if (e.key === "Enter" && !e.isComposing) {
+        const line = box.value.slice(0, box.selectionStart).split("\n").pop();
+        e.preventDefault();
+        document.execCommand("insertText", false, "\n" + line.match(/^ */)[0] + (line.trimEnd().endsWith(":") ? "    " : ""));
+      }
+    });
+  }
+
   // While the research works, its part of the page is read again every few seconds.
   const follow = () => setTimeout(async () => {
     const old = document.querySelector("[data-live]");
@@ -66,9 +83,11 @@
     try {
       const reply = await fetch(location.href);
       const fresh = reply.ok && new DOMParser().parseFromString(await reply.text(), "text/html").getElementById(old.id);
+      // A chart needs this script, which only runs when the page loads.
+      if (fresh && !("live" in fresh.dataset) && fresh.querySelector("[data-chart]")) { location.reload(); return; }
       if (fresh && !old.contains(document.activeElement) && fresh.innerHTML !== old.innerHTML) old.replaceWith(fresh);
     } catch { /* the app was closed. Keep the page and try again */ }
     follow();
-  }, 5000);
+  }, Number(document.querySelector("[data-live]")?.dataset.live) || 5000);
   follow();
 }

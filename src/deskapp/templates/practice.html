@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% import "parts.html" as ui with context %}
+{% block title %}{{ p.name }} on practice money{% endblock %}
+{% block main %}
+<a class="back" href="/strategies">All strategies</a>
+{% if busy %}<p class="notice">Another test is still running. Press Bring up to date when it is done.</p>{% endif %}
+<div id="practice"{% if p.last and p.last.status == "working" %} data-live="1500"{% endif %}>
+{% set r = p.shown.result if p.shown else none %}
+<section class="hero">
+  <p class="label">{{ p.name }} on practice money, {{ p.tickers|join(", ") }}</p>
+  <h1 class="big">{{ (r.equity[-1] if r and r.equity else p.money)|money }}</h1>
+  {% if r and r.days %}<p class="under"><span class="pair">{{ ui.move(r.own.growth) }} <span class="quiet">since {{ p.begins|day }}</span></span><span class="pair">{{ ui.move(r.hold.growth) }} <span class="quiet">for simply holding</span></span></p>
+  {% if p.chart %}{{ ui.result_chart(p.chart, "Value of the strategy and of simply holding") }}{% endif %}
+  {% elif not p.ended_on %}<p class="lede">It can trade from the opening on {{ p.begins|day }}. The first result comes with that day's prices.</p>{% endif %}
+</section>
+{% if p.last and p.last.status == "working" %}<p class="working" role="status">Working it out…</p>
+{% elif p.last and p.last.status == "failed" %}<p class="notice">The latest update didn't work. {{ p.last.error }}</p>
+{% elif p.last and p.last.status == "stopped" %}<p class="notice">The latest update was cut off because the app was closed.</p>{% endif %}
+{% if r %}
+{% for note in r.notes %}<p class="notice">{{ note }}</p>{% endfor %}
+<section><div class="head"><h2>{{ "What it held at the end" if p.ended_on else "What it wants to hold" }}</h2><span class="quiet">After the close of {{ r.through|iso_day }}</span></div>
+<ul class="list">{% for pot in r.pots %}<li><div class="row"><span class="grow"><b><a href="/company/{{ pot.ticker|urlencode }}">{{ pot.ticker }}</a></b>
+<small>{% if p.ended_on %}{{ "%.0f"|format(100 * pot.holds) }}% invested{% elif pot.need %}Waiting for {{ pot.need }} more {{ "day" if pot.need == 1 else "days" }} of prices{% elif pot.wants > pot.holds %}Buys at the next opening, up to {{ "%.0f"|format(100 * pot.wants) }}% of its money{% elif pot.wants < pot.holds %}Sells at the next opening{% if pot.wants %}, down to {{ "%.0f"|format(100 * pot.wants) }}% of its money{% endif %}{% elif pot.holds %}Keeps its shares, {{ "%.0f"|format(100 * pot.holds) }}% of its money{% else %}Stays in cash{% endif %}</small></span><span class="end">{{ pot.value|money }}</span></div></li>{% endfor %}</ul></section>
+{% if r.trades %}<section><h2>Trades</h2>{{ ui.strategy_trades(r.trades) }}</section>{% endif %}
+{% endif %}
+<section class="control">{% if p.ended_on %}<div><h2>Stopped</h2><p>It ended on {{ p.ended_on|day }}.</p></div>
+{% else %}<div><h2>{{ "New prices have arrived" if p.behind else "Up to date" if r else "Not worked out yet" }}</h2><p>Nothing is missed while the app is closed, because the result is worked out from each day's prices. Changes to the strategy don't reach this practice.</p></div>
+<div class="buttons pair-of"><form method="post" action="/strategies/practice/update"><input type="hidden" name="id" value="{{ p.id }}"><button{% if p.behind or not r %} class="solid"{% endif %}>Bring up to date</button></form>
+<form method="post" action="/strategies/practice/stop"><input type="hidden" name="id" value="{{ p.id }}"><button>Stop</button></form></div>{% endif %}</section>
+<details class="rows after"><summary>The code it follows</summary><pre>{{ p.code }}</pre></details>
+</div>
+{% endblock %}

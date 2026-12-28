@@ -5,7 +5,7 @@
 <section class="hero">
   <p class="label">{{ c.ticker }}{% if c.fund %}, fund{% endif %}</p>
   <h1>{{ c.name }}</h1>
-  <div class="acts">{{ ui.watch_button(c.ticker, c.watched) }}<a class="more" href="/ask?q={{ ("What should I know about " ~ c.name ~ " (" ~ c.ticker ~ ")?")|urlencode }}">Ask about it</a></div>
+  <div class="acts">{{ ui.watch_button(c.ticker, c.watched) }}<a class="more" href="/ask?q={{ ("What should I know about " ~ c.name ~ " (" ~ c.ticker ~ ")?")|urlencode }}">Ask about it</a>{% if c.price %}<a class="more" href="/strategies/new?ticker={{ c.ticker|urlencode }}">Test a strategy</a>{% endif %}</div>
   {{ ui.company_tabs(c.ticker, "") }}
   {% if c.price %}
   <p class="big price">{{ c.price|money }}</p>

@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% import "parts.html" as ui with context %}
+{% block title %}{{ shown.name if shown else "New strategy" }}{% endblock %}
+{% block main %}
+<a class="back" href="/strategies">All strategies</a>
+<h1>{{ shown.name if shown else "New strategy" }}</h1>
+{% if problem %}<p class="notice" role="alert">{{ problem }} Nothing was saved yet.</p>{% endif %}
+{% if busy %}<p class="notice">It is saved, but another test is still running. Try again when it is done.</p>{% endif %}
+{% if saved %}<p class="saved" role="status">Saved.</p>{% endif %}
+{% if shown and shown.runs and shown.runs[0].status == "failed" and not problem %}<p class="notice">The last test didn't work. {{ shown.runs[0].error }}</p>{% endif %}
+<form class="editor" method="post" action="/strategies">
+{% if shown %}<input type="hidden" name="id" value="{{ shown.id }}">{% endif %}
+<div class="field"><label for="name">Name</label><input id="name" name="name" maxlength="80" value="{{ typed.name }}"></div>
+<div class="field"><label for="code">The rule, in Python</label>
+<textarea id="code" name="code" rows="{{ [14, typed.code.count("\n") + 3]|max }}" maxlength="{{ longest }}" spellcheck="false" autocapitalize="off" autocomplete="off" wrap="off" data-code aria-describedby="code-help">
+{{ typed.code }}</textarea>
+<small id="code-help">Tab indents. Press Escape first to leave the box with Tab.</small></div>
+<details class="guide"><summary>What a strategy can use</summary>
+<p><code>decide(day, s)</code> is called after every day's close. Return <code>1</code> to hold as much as the money buys, <code>0</code> to hold nothing, a number between them for a part, or <code>None</code> to keep what it holds. The trade happens at the next day's opening.</p>
+<table><tbody>
+{% for code, about in [
+  ("day.close, day.open, day.high, day.low, day.volume, day.date", "Today's prices, shares traded and date"),
+  ("day.average(50), day.smooth(20)", "Average of the last closes. The second weighs recent days more"),
+  ("day.momentum(14)", "RSI, from 0 to 100"),
+  ("day.trend()", "Two numbers: MACD and its signal line"),
+  ("day.bands(20)", "Two numbers: the lower and upper end of the usual range"),
+  ("day.highest(40), day.lowest(20)", "Highest and lowest close of the days before today"),
+  ("day.change(5), day.swing(20)", "Rise over 5 days, and the usual size of a day's move. 0.05 is 5%"),
+  ("day.closes(10)", "A list of the last closes, for your own formula"),
+  ("day.held, day.gain, day.days_held", "The part it holds, its gain so far (None without a position) and for how many days"),
+  ("s.short", "The setting called short. List its values in settings, the one to use first")] %}
+<tr><td><code>{{ code }}</code></td><td>{{ about }}</td></tr>{% endfor %}
+</tbody></table>
+<p>A strategy never sees later days. While there are too few days for an average, it waits. Your code runs on this computer with your own rights, so only paste code that you trust.</p></details>
+<div class="trio">
+<div class="field"><label for="tickers">Stocks or funds</label><input id="tickers" name="tickers" value="{{ typed.tickers }}" maxlength="200" autocomplete="off"><small>Up to {{ most }}, with commas. Each gets an equal part of the money.</small></div>
+<div class="field"><label for="money">Money to start with</label><span class="with">$<input id="money" name="money" inputmode="decimal" maxlength="14" value="{{ typed.money or "%.0f"|format(usual) }}"></span></div>
+<div class="field"><label for="period">Time</label><select id="period" name="period">{% for key, name in periods.items() %}<option value="{{ key }}"{% if key == typed.period %} selected{% endif %}>{{ name }}</option>{% endfor %}</select></div>
+</div>
+<div class="buttons"><button class="solid" name="do" value="test">Save and test</button><button name="do" value="save">Save</button></div>
+</form>
+{% if shown %}
+{% if shown.practices %}<section><h2>On practice money</h2>{{ ui.practice_list(shown.practices, named=False) }}</section>{% endif %}
+{% if shown.runs %}<section><h2>Tests</h2><ul class="list">{% for r in shown.runs %}<li><a class="row" href="/strategies/runs/{{ r.id }}"><span class="grow"><b>{{ r.tickers|join(", ") }}</b><small>{{ r.at|ago }}{% if r.code != shown.code %}, with earlier code{% endif %}</small></span><span class="end">{{ ui.run_says(r) }}</span></a></li>{% endfor %}</ul></section>{% endif %}
+<details class="again after"><summary class="quiet">Delete this strategy</summary><p class="quiet">Its tests and practice results are deleted too. This can't be undone.</p>
+<form method="post" action="/strategies/remove"><input type="hidden" name="id" value="{{ shown.id }}"><button class="small">Delete it</button></form></details>
+{% endif %}
+{% endblock %}

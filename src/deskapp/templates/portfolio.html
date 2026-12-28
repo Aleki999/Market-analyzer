@@ -82,6 +82,10 @@
 {% endfor %}
 
 <section class="control">
+  <div><h2>Strategies</h2><p>Write your own trading rules, test them on past prices and follow them on separate practice money.</p></div>
+  <a class="button" href="/strategies">Open</a>
+</section>
+<section class="control">
   <div><h2>Interactive Brokers</h2><p>{% if brokers %}Your account was worth {{ brokers[0].currency }} {{ "{:,.2f}".format(brokers[0].equity) }} when it was read {{ brokers[0].read_at|ago }}.{% else %}Not connected. You can add your real account to look at it here. The app can't trade in it.{% endif %}</p></div>
   <a class="button" href="/broker">{{ "Open" if brokers else "How to connect" }}</a>
 </section>

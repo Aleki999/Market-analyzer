@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% import "parts.html" as ui with context %}
+{% block title %}Strategies{% endblock %}
+{% block main %}
+<h1>Strategies</h1>
+<p class="lede">Write a rule for buying and selling, see how it would have done, and follow it on practice money. No strategy can place a real order.</p>
+{% if practices %}<section><h2>On practice money</h2>{{ ui.practice_list(practices) }}<p class="quiet after">Each has money of its own, apart from the practice account that your research trades.</p></section>{% endif %}
+<section><div class="head"><h2>Your strategies</h2>{% if strategies %}<a class="more" href="/strategies/new">Write a new one</a>{% endif %}</div>
+{% if strategies %}<ul class="list">{% for x in strategies %}<li><a class="row" href="/strategies/{{ x.id }}"><span class="grow"><b>{{ x.name }}</b><small>{% if x.last %}Last tested on {{ x.last.tickers|join(", ") }}{% else %}Not tested yet{% endif %}</small></span><span class="end">{% if x.last %}{{ ui.run_says(x.last) }}{% endif %}</span></a></li>{% endfor %}</ul>
+{% else %}<p class="empty">None yet. Start with an example below and change it.</p>{% endif %}</section>
+<section><h2>Start from an example</h2>
+<ul class="list">{% for key, (name, about, _) in examples.items() %}<li><a class="row" href="/strategies/new?example={{ key }}"><span class="grow"><b>{{ name }}</b><small>{{ about }}</small></span></a></li>{% endfor %}</ul>
+<p class="quiet after">The examples show how to write a strategy. They are no advice.</p></section>
+{% endblock %}

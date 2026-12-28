@@ -4,7 +4,7 @@ import logging
 import threading
 import webbrowser
 from collections.abc import Callable
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Annotated
 from urllib.parse import parse_qsl, quote, urlencode, urlsplit
@@ -30,12 +30,13 @@ from starlette.staticfiles import StaticFiles
 
 from tradingdesk import schedule
 from tradingdesk.budget import NEW_YORK, spent_today_usd
+from tradingdesk.calendar import order_day
 from tradingdesk.config import Env, Settings, load_settings
 from tradingdesk.daily import set_paused
 from tradingdesk.goals import Goals, current_goals
 from tradingdesk.health import check_health
 from tradingdesk.paper import only_one, pull_kill_switch, reset_kill_switch
-from tradingdesk.tables import Asset, OwnerGoals, PriceAlert, Question, Thesis, Watched
+from tradingdesk.tables import Asset, OwnerGoals, PriceAlert, Question, Strategy, StrategyPractice, StrategyRun, Thesis, Watched
 from tradingdesk.watching import watched
 
 from . import broker, screener
@@ -43,8 +44,10 @@ from . import queries as q
 from .ask import LONGEST_QUESTION, Asker, open_client
 from .charts import line_chart, spark
 from .demo import open_demo
+from .lab import EXAMPLES, LONGEST_CODE, MOST_TICKERS, Lab
 from .runner import Runner
 from .stockchart import EXTRAS, stock_chart
+from .strategy import verdicts
 
 HERE = Path(__file__).parent
 log = logging.getLogger("deskapp")
@@ -63,7 +66,9 @@ AGENTS = {"triage": "News sorter", "macro_research": "Theme researcher", "macro_
           "portfolio_manager": "Portfolio manager", "ask": "Answers to your questions"}
 QUICK = ["What are my main risks?", "Does my portfolio fit my goals?", "What changed today that affects what I hold?",
          "Which forecast looks weakest, and why?"]
-LARGEST_FORM = 20_000  # bytes
+LARGEST_FORM, LARGEST_CODE_FORM = 20_000, 60_000  # bytes
+PERIODS = {"all": "All stored prices", "365": "The past year", "182": "The past 6 months"}
+LEAST_MONEY, MOST_MONEY = 100, 10_000_000
 MOST_WATCHED = 200  # each needs its accounts and share count collected
 
 
@@ -74,6 +79,10 @@ def money(value: float | None, cents: bool = True) -> str:
     if value is None:
         return "–"
     return f"{'−' if value < 0 else ''}${abs(value):,.{2 if cents else 0}f}"
+
+
+def money_words(value: float) -> str:
+    return money(value, cents=False)
 
 
 def signed_money(value: float) -> str:
@@ -106,6 +115,15 @@ def day(value: date | datetime | None) -> str:
     return f"{value:%b} {value.day}" + ("" if near else f", {value.year}")
 
 
+def iso_day(value: str) -> str:
+    return day(date.fromisoformat(value))
+
+
+def sort_mixed(values: list) -> list:
+    """Numbers in order, then words."""
+    return sorted(values, key=lambda v: (isinstance(v, str), v))
+
+
 def ago(value: datetime | None) -> str:
     if value is None:
         return "never"
@@ -136,7 +154,7 @@ def tone(value: float | None) -> str:
 def templates() -> Environment:
     env = Environment(loader=PackageLoader("deskapp"), autoescape=True, undefined=StrictUndefined,
                       trim_blocks=True, lstrip_blocks=True)
-    env.filters.update(money=money, signed_money=signed_money, percent=percent, compact=compact, day=day, ago=ago, ahead=ahead,
+    env.filters.update(money=money, signed_money=signed_money, percent=percent, compact=compact, day=day, iso_day=iso_day, sort_mixed=sort_mixed, ago=ago, ahead=ahead,
                        tone=tone, plain=plain, spark=spark)
     env.globals.update(STAGES=STAGES, SOURCES=SOURCES, AGENTS=AGENTS, chart=line_chart)
     return env
@@ -149,13 +167,14 @@ class Desk:
     """The screens and buttons, on one database."""
 
     def __init__(self, sessions: sessionmaker[Session], settings: Settings, env: Env, *, demo: bool = False,
-                 runner: Runner | None = None, asker: Asker | None = None):
+                 runner: Runner | None = None, asker: Asker | None = None, lab: Lab | None = None):
         # Screens read in transactions that Postgres itself keeps from writing.
         self.write = sessions
         self.read = sessionmaker(sessions.kw["bind"].execution_options(postgresql_readonly=True))
         self.settings, self.env, self.demo = settings, env, demo
         self.runner = runner or Runner()
         self.asker = asker or Asker(sessions, settings, lambda: open_client(env))
+        self.lab = lab or Lab(sessions, settings)
         self.templates = templates()
         self.stocks = screener.Kept()
 
@@ -283,7 +302,125 @@ class Desk:
     def broker(self, request: Request, s: Session, now: datetime) -> Response:
         return self.page("broker.html", request, readings=q.broker(s), problem=None, ports=self.settings.broker.ports)
 
+    def strategies(self, request: Request, s: Session, now: datetime) -> Response:
+        return self.page("strategies.html", request, strategies=q.strategies(s, self.lab.current), practices=q.practices(s, self.lab.current),
+                         examples=EXAMPLES)
+
+    def new_strategy(self, request: Request, s: Session, now: datetime) -> Response:
+        example = EXAMPLES.get(request.query_params.get("example", "trend"), EXAMPLES["trend"])
+        return self._editor(request, {"name": example[0], "code": example[2], "tickers": request.query_params.get("ticker", "SPY")[:60]})
+
+    def strategy(self, request: Request, s: Session, now: datetime) -> Response:
+        shown = found(q.strategy(s, request.path_params["id"], self.lab.current))
+        last = shown.runs[0] if shown.runs else None
+        period = "all"
+        if last:
+            period = min((p for p in PERIODS if p != "all"), key=lambda p: abs(int(p) - (last.at.date() - last.since).days)) if last.since else "all"
+        return self._editor(request, {"name": shown.name, "code": shown.code, "tickers": ", ".join(last.tickers) if last else "SPY",
+                                      "money": f"{last.money:.0f}" if last else "", "period": period},
+                            shown=shown, saved=request.query_params.get("saved") == "1", busy=request.query_params.get("busy") == "1")
+
+    def _editor(self, request: Request, typed: dict[str, str], *, shown=None, problem: str | None = None, status: int = 200,
+                saved: bool = False, busy: bool = False) -> Response:
+        typed = {"name": "", "code": "", "tickers": "", "money": "", "period": "all"} | typed
+        return self.page("strategy.html", request, status, typed=typed, shown=shown, problem=problem, saved=saved, busy=busy, periods=PERIODS,
+                         usual=self.settings.account.paper_equity_usd, longest=LONGEST_CODE, most=MOST_TICKERS)
+
+    def strategy_run(self, request: Request, s: Session, now: datetime) -> Response:
+        run = found(q.strategy_run(s, request.path_params["id"], self.lab.current))
+        return self.page("strategy_run.html", request, run=run, checks=verdicts(run.result, run.versions) if run.result else [],
+                         rules=self.settings.trading)
+
+    def practice(self, request: Request, s: Session, now: datetime) -> Response:
+        return self.page("practice.html", request, p=found(q.practice(s, request.path_params["id"], self.lab.current, now)),
+                         busy=request.query_params.get("busy") == "1")
+
     # Buttons
+
+    def save_strategy(self, request: Request) -> Response:
+        """Saves, and with the other button also tests. Whatever is wrong, the page comes back with everything that was typed."""
+        form, now = request.state.form, datetime.now(UTC)
+        typed = {k: form.get(k, "") for k in ("name", "code", "tickers", "money", "period")}
+        typed["code"] = typed["code"].replace("\r\n", "\n")
+        number, testing = form.get("id", ""), form.get("do") == "test"
+        with self.write.begin() as s:
+            row = found(s.get(Strategy, int(number))) if number.isdecimal() and len(number) < 18 else None
+            try:
+                if not typed["code"].strip():
+                    raise ValueError("The strategy has no code yet.")
+                if len(typed["code"]) > LONGEST_CODE:
+                    raise ValueError(f"The code is too long. It can have {LONGEST_CODE:,} characters.")
+                run = self._asked(s, typed, now) if testing else None
+            except (ValueError, HTTPException) as e:
+                return self._editor(request, typed, shown=row and q.strategy(s, row.id, self.lab.current), status=400,
+                                    problem=e.detail if isinstance(e, HTTPException) else str(e))
+            if row is None:
+                s.add(row := Strategy())
+            row.name, row.code, row.saved_at = typed["name"].strip()[:80] or "My strategy", typed["code"], now
+            s.flush()
+            strategy_id = row.id
+        if run is None:
+            return RedirectResponse(f"/strategies/{strategy_id}?saved=1", 303)
+        run.strategy_id = strategy_id
+        started = self.lab.start(run)
+        return RedirectResponse(f"/strategies/runs/{started}" if started else f"/strategies/{strategy_id}?busy=1", 303)
+
+    def _asked(self, s: Session, typed: dict[str, str], now: datetime) -> StrategyRun:
+        """The test that was asked for. Raises ValueError with words for the owner."""
+        tickers = list(dict.fromkeys(self._listed(s, t.strip()[:60]) for t in typed["tickers"].split(",") if t.strip()))
+        if not 1 <= len(tickers) <= MOST_TICKERS:
+            raise ValueError(f"Choose 1 to {MOST_TICKERS} stocks or funds, with commas between them.")
+        try:
+            money = float(typed["money"].strip().removeprefix("$").replace(",", "") or self.settings.account.paper_equity_usd)
+        except ValueError:
+            money = 0
+        if not LEAST_MONEY * len(tickers) <= money <= MOST_MONEY:  # also refuses "nan"
+            raise ValueError(f"Write an amount from {money_words(LEAST_MONEY * len(tickers))} to {money_words(MOST_MONEY)}.")
+        since = None if typed["period"] not in PERIODS or typed["period"] == "all" else now.astimezone(NEW_YORK).date() - timedelta(int(typed["period"]))
+        return StrategyRun(code=typed["code"], tickers=tickers, money=money, since=since, started_at=now, status="working")
+
+    def remove_strategy(self, request: Request) -> Response:
+        with self.write.begin() as s:
+            s.delete(found(self._numbered(s, Strategy, request.state.form)))
+        return RedirectResponse("/strategies", 303)
+
+    def start_practice(self, request: Request) -> Response:
+        now = datetime.now(UTC)
+        with self.write.begin() as s:
+            run = found(self._numbered(s, StrategyRun, request.state.form))
+            if run.status != "done" or run.practice_id:
+                raise HTTPException(409, "Test the strategy first.")
+            row = StrategyPractice(strategy_id=run.strategy_id, code=run.code, tickers=run.tickers, money=run.money, started_at=now,
+                                   begins=order_day(self.settings, now))
+            s.add(row)
+            s.flush()
+            practice_id = row.id
+        return self._look(practice_id, now)
+
+    def update_practice(self, request: Request) -> Response:
+        with self.read() as s:
+            practice_id = found(self._numbered(s, StrategyPractice, request.state.form)).id
+        return self._look(practice_id, datetime.now(UTC))
+
+    def stop_practice(self, request: Request) -> Response:
+        now = datetime.now(UTC)
+        with self.write.begin() as s:
+            row = found(self._numbered(s, StrategyPractice, request.state.form))
+            row.ended_on, practice_id = row.ended_on or now.astimezone(NEW_YORK).date(), row.id
+        return self._look(practice_id, now)
+
+    def _look(self, practice_id: int, now: datetime) -> Response:
+        """Work out how a practice is going."""
+        with self.read() as s:
+            p = s.get_one(StrategyPractice, practice_id)
+            run = StrategyRun(strategy_id=p.strategy_id, practice_id=p.id, code=p.code, tickers=p.tickers, money=p.money, started_at=now,
+                              status="working")
+        return RedirectResponse(f"/strategies/practice/{practice_id}" + ("" if self.lab.start(run) else "?busy=1"), 303)
+
+    @staticmethod
+    def _numbered(s: Session, table: type, form: dict[str, str]):
+        number = form.get("id", "")
+        return s.get(table, int(number)) if number.isdecimal() and len(number) < 18 else None
 
     def ask_question(self, request: Request) -> Response:
         if self.demo:
@@ -421,13 +558,13 @@ class Desk:
                     return show(request, s, datetime.now(UTC))
             return Route(path, handle, name=show.__name__ if not path.endswith(".json") else None)
 
-        def button(path: str, press: Callable) -> Route:
+        def button(path: str, press: Callable, largest: int = LARGEST_FORM) -> Route:
             async def handle(request: Request) -> Response:
                 if not same_site(request):
                     raise HTTPException(403, "This button only works from the app itself.")
                 body = b""
                 async for part in request.stream():
-                    if len(body := body + part) > LARGEST_FORM:
+                    if len(body := body + part) > largest:
                         raise HTTPException(413, "That is too much text.")
                 request.state.form = dict(parse_qsl(body.decode(errors="replace")))
                 return await run_in_threadpool(press, request)
@@ -446,6 +583,11 @@ class Desk:
                 screen("/ask", self.ask), screen("/ask/{id:int}", self.chat), button("/ask", self.ask_question),
                 screen("/goals", self.goals), button("/goals", self.save_goals),
                 screen("/broker", self.broker), button("/broker", self.read_broker),
+                screen("/strategies", self.strategies), screen("/strategies/new", self.new_strategy),
+                button("/strategies", self.save_strategy, LARGEST_CODE_FORM), button("/strategies/remove", self.remove_strategy),
+                screen("/strategies/{id:int}", self.strategy), screen("/strategies/runs/{id:int}", self.strategy_run),
+                button("/strategies/practice", self.start_practice), button("/strategies/practice/update", self.update_practice),
+                button("/strategies/practice/stop", self.stop_practice), screen("/strategies/practice/{id:int}", self.practice),
                 button("/research/run", self.run_research), button("/research/pause", self.pause_research),
                 button("/research/resume", self.resume_research),
                 button("/trading/pause", self.pause_trading), button("/trading/resume", self.resume_trading),
