@@ -39,6 +39,9 @@
 {% if c.alerts %}{{ ui.alert_list(c.alerts, "company") }}{% endif %}
 <form method="post" action="/alerts" class="inline"><input type="hidden" name="ticker" value="{{ c.ticker }}"><label for="price">Tell me when it reaches</label>
 <span class="with">$<input id="price" name="price" inputmode="decimal" required maxlength="14"><button>Set alert</button></span><small>Checked once a day, after the market closes.</small></form></section>{% endif %}
+<section id="notes"><h2>Your notes</h2>
+{% if c.notes %}{{ ui.note_list(c.notes, "company") }}{% endif %}
+<form method="post" action="/notes" class="noting"><input type="hidden" name="ticker" value="{{ c.ticker }}"><input type="hidden" name="to" value="company"><label for="note">Write a note</label><textarea id="note" name="text" rows="3" maxlength="5000" required></textarea><button>Keep it</button></form></section>
 {% if c.forecasts %}<section><h2>Forecasts</h2><ul class="list">{% for f in c.forecasts %}<li><a class="row" href="/forecasts/{{ f.id }}"><span class="grow"><b>{{ ui.forecast_says(f) }}</b><small>{{ ui.verdict(f) }} {{ f.at|day }}</small></span></a></li>{% endfor %}</ul></section>{% endif %}
 {% if c.ties %}<section><h2>Business ties</h2><ul class="list">{% for t in c.ties %}<li>{% if t.ticker %}<a class="row" href="/company/{{ t.ticker|urlencode }}">{% else %}<div class="row">{% endif %}<span class="grow"><b>{{ t.name }}</b><small>{{ {"supplier": "Supplies it", "customer": "Buys from it", "substitute": "Could replace it", "material": "A material it needs"}[t.kind] }}</small></span>{{ "</a>"|safe if t.ticker else "</div>"|safe }}</li>{% endfor %}</ul></section>{% endif %}
 </div>

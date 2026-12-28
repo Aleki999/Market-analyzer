@@ -18,7 +18,7 @@
     {% for href, icon, label in [("/", "home", "Home"), ("/themes", "themes", "Themes"), ("/forecasts", "forecasts", "Forecasts"),
                                  ("/portfolio", "portfolio", "Portfolio"), ("/strategies", "strategies", "Strategies"), ("/ask", "ask", "Ask"), ("/markets", "markets", "Markets"),
                                  ("/news", "news", "News"), ("/research", "research", "Research")] %}
-    {% set here = path == href or (href != "/" and path.startswith(href)) or (href == "/markets" and path.startswith(("/company", "/watchlist", "/screener"))) or (href == "/portfolio" and path in ("/goals", "/broker")) %}
+    {% set here = path == href or (href != "/" and path.startswith(href)) or (href == "/markets" and path.startswith(("/company", "/watchlist", "/screener"))) or (href == "/portfolio" and path.startswith(("/goals", "/broker", "/holdings", "/notes"))) %}
     <a href="{{ href }}"{% if here %} aria-current="page"{% endif %}>{{ ui.icon(icon) }}<span>{{ label }}</span></a>
     {% endfor %}
   </nav>

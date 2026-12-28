@@ -208,3 +208,7 @@ code{font:.9em ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;overflow-wra
 .ends{display:flex;justify-content:space-between;gap:16px;font-size:14px;color:var(--quiet)}.nerves svg{display:block;width:100%;height:48px;overflow:visible}.nerves path{fill:none;stroke:var(--blue);stroke-width:2;vector-effect:non-scaling-stroke;stroke-linejoin:round}
 .nerves details{grid-column:1/-1}.nerves summary{cursor:pointer;width:max-content;font-weight:600}.nerves .meters{margin-top:8px}.nerves .meters small{display:block}.nerves .meter{background:var(--line)}
 @media(max-width:640px){.nerves{grid-template-columns:minmax(0,1fr);padding:22px 20px}}
+
+.notes li{padding:16px 0}.written{white-space:pre-wrap;overflow-wrap:anywhere;max-width:70ch}.noted{display:flex;justify-content:space-between;align-items:center;gap:16px;margin-top:8px}.noting label{display:block;font-weight:600;margin-bottom:8px}.noting button{margin-top:14px}.list+.noting{margin-top:24px}.wide-note{max-width:640px;margin-top:28px}
+.importing{max-width:520px}.importing button{margin-top:24px}.importing input[type=file]{padding:10px}.tight{margin-top:0}
+@media print{:root{color-scheme:light}.side,.top,.back,.noprint,.skip{display:none!important}.shell{display:block}main{padding:0;max-width:none}section{margin-top:28px}tr,li{break-inside:avoid}a{text-decoration:none}body{font-size:12px}.meter i{print-color-adjust:exact}}

@@ -19,7 +19,7 @@ from tradingdesk.collectors.base import AlreadyRunning, run_collector
 from tradingdesk.config import Env
 from tradingdesk.evidence import find_near_duplicate, fingerprint, withdraw_posts
 from tradingdesk.http import Http, SourceError
-from tradingdesk.tables import Asset, Bar, CalendarEvent, CollectorRun, CompanyEvent, Dividend, Evidence, Observation, Watched
+from tradingdesk.tables import Asset, Bar, CalendarEvent, CollectorRun, CompanyCode, CompanyEvent, Dividend, Evidence, Observation, Watched
 
 NOW = datetime.now(UTC).replace(microsecond=0)
 
@@ -635,7 +635,7 @@ def test_annual_reports_are_fetched_once_and_dated_when_filed(sessions, settings
     raw = ("<ACCEPTANCE-DATETIME>20260225163000\nCONFORMED SUBMISSION TYPE:\t10-K\n"
            "COMPANY CONFORMED NAME:\tACME CORP\n<DOCUMENT>\n<TYPE>10-K\n<TEXT><p>Gridco is a customer.</p></TEXT>")
     web.add("company_tickers", {"0": {"cik_str": 7, "ticker": "ACME", "title": "Acme"}})
-    web.add("submissions/CIK0000000007", {"filings": {"recent": {
+    web.add("submissions/CIK0000000007", {"sic": "3571", "sicDescription": "Computers", "filings": {"recent": {
         "accessionNumber": ["0000000007-26-000009", "0000000007-26-000002", "0000000007-25-000002"],
         "form": ["8-K", "10-K", "10-K"]}}})
     web.add("0000000007-26-000002.txt", raw)
@@ -744,7 +744,7 @@ def test_sec_events(sessions, settings, env, web):
     web.add("company_tickers", {"0": {"cik_str": 320, "ticker": "ACME", "title": "Acme"}})
     filings = [("1", "8-K", "2.02,9.01", ago(days=3)), ("2", "8-K", "5.02", ago(days=4)), ("3", "4", "", ago(days=5)), ("4", "4", "", ago(days=6)),
                ("5", "SCHEDULE 13G", "", ago(days=7)), ("6", "4", "", ago(days=8)), ("7", "8-K", "2.02", ago(days=4 * 366))]
-    web.add("submissions/", {"filings": {"recent": {
+    web.add("submissions/", {"sic": "3571", "sicDescription": "Computers", "filings": {"recent": {
         "accessionNumber": [f[0] for f in filings], "form": [f[1] for f in filings], "items": [f[2] for f in filings],
         "acceptanceDateTime": [f[3] for f in filings], "primaryDocument": ["xsl/doc.xml"] * len(filings)}}})
     web.add("/320/3/doc.xml", FORM_4.replace("{cik}", "320"))
@@ -755,6 +755,8 @@ def test_sec_events(sessions, settings, env, web):
     assert run.status == "succeeded" and "1 filings could not be read, such as 6" in run.error
     with sessions() as s:
         rows = {e.accession: e for e in s.scalars(select(CompanyEvent))}
+    with sessions() as s:
+        assert s.scalars(select(CompanyCode.code)).all() == [3571]
     assert {a: e.kind for a, e in rows.items()} == {"1": "results", "3": "insider", "4": "other", "5": "owner"}
     assert rows["3"].data == {"name": "DOE JANE", "role": "CEO", "plan": False, "trades": [
         {"day": "2026-12-01", "code": "P", "got": True, "shares": 1000, "price": 12.5, "left": 5000}]}
@@ -774,3 +776,14 @@ def test_massive_dividends(sessions, settings, env, web):
     with sessions() as s:
         paid = s.scalars(select(Dividend)).one()
     assert (paid.ticker, paid.ex_day, paid.amount, paid.a_year) == ("ACME", date(2027, 1, 4), Decimal("0.255"), 4)
+
+
+def test_bank_of_canada(sessions, settings, env, web):
+    web.add("FX_RATES_DAILY", {"observations": [{"d": "2026-12-23", "FXUSDCAD": {"v": "1.3702"}, "FXEURCAD": {"v": "1.6011"}},
+                                                {"d": "2026-12-24", "FXUSDCAD": {"v": "1.3699"}, "FXEURCAD": {}}]})
+    assert collect(sessions, settings, env, web, "bank_of_canada").status == "succeeded"
+    with sessions() as s:
+        rows = [(o.entity, o.period_end.day, float(o.value)) for o in s.scalars(select(Observation).order_by(Observation.entity, Observation.period_end))]
+    assert rows == [("EUR", 23, 1.6011), ("USD", 23, 1.3702), ("USD", 24, 1.3699)]
+    web.add("FX_RATES_DAILY", {"observations": []})
+    assert run_collector(sessions, settings, env, "bank_of_canada", make_http=web).status == "failed"

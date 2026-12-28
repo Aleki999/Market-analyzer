@@ -84,6 +84,19 @@
 <nav class="ranges tabs" aria-label="Markets">{% for href, name in [("/markets", "Overview"), ("/watchlist", "Watchlist"), ("/screener", "Find stocks")] %}<a href="{{ href }}"{% if href == here %} aria-current="page"{% endif %}>{{ name }}</a>{% endfor %}</nav>
 {% endmacro %}
 
+{% macro portfolio_tabs(here) %}
+<nav class="ranges tabs" aria-label="Portfolio">{% for href, name in [("/portfolio", "Practice account"), ("/holdings", "What you own"), ("/notes", "Notes")] %}<a href="{{ href }}"{% if href == here %} aria-current="page"{% endif %}>{{ name }}</a>{% endfor %}</nav>
+{% endmacro %}
+
+{% macro shares_of(parts, label) %}
+<ul class="meters" aria-label="{{ label }}">{% for p in parts %}<li><span>{{ p.name }}</span><span class="num">{{ "%.1f"|format(100 * p.part) }}% <small>{{ p.value|money(False) }}</small></span><div class="meter"><i style="width:{{ [100 * p.part, 0]|max|round(1) }}%"></i></div></li>{% endfor %}</ul>
+{% endmacro %}
+
+{% macro note_list(items, to, named=False) %}
+<ul class="list notes">{% for n in items %}<li><p class="written">{{ n.text }}</p><div class="noted"><span class="quiet">{% if named %}{% if n.ticker %}<a href="/company/{{ n.ticker|urlencode }}">{{ n.name }}</a>, {% endif %}{% endif %}{{ n.at|ago }}</span>
+<form method="post" action="/notes/remove"><input type="hidden" name="id" value="{{ n.id }}"><input type="hidden" name="to" value="{{ to }}"><button class="small">Remove</button></form></div></li>{% endfor %}</ul>
+{% endmacro %}
+
 {% macro company_tabs(ticker, here) %}
 <nav class="ranges tabs" aria-label="Company">{% for tail, name in [("", "Overview"), ("/financials", "Accounts"), ("/events", "Events and owners"), ("/outlook", "Possible prices")] %}<a href="/company/{{ ticker|urlencode }}{{ tail }}"{% if tail == here %} aria-current="page"{% endif %}>{{ name }}</a>{% endfor %}</nav>
 {% endmacro %}
@@ -174,4 +187,14 @@
 <div class="leaning">{{ lean_bar(m) }}
 <p class="leankey"><span><i class="up"></i><b>{{ m.up }}</b> bullish</span><span><i class="other"></i><b>{{ m.other }}</b> neutral or mixed</span><span><i class="down"></i><b>{{ m.down }}</b> bearish</span></p>
 <p class="quiet">Of {{ m.marked }} {{ what }}{% if m.unmarked %}. {{ m.unmarked }} more {{ "isn't" if m.unmarked == 1 else "aren't" }} marked{% endif %}</p></div>
+{% endmacro %}
+
+{% macro holding_rows(h, shown_in) %}
+<div class="scroll"><table class="stack"><thead><tr><th>Holding</th><th class="n">Value</th><th class="n">Part</th><th class="n">Gain</th><th class="n">Price</th></tr></thead><tbody>
+{% for r in h.rows %}<tr><td>{% if r.listed %}<a href="/company/{{ r.listed|urlencode }}"><b>{{ r.title }}</b></a>{% else %}<b>{{ r.title }}</b>{% endif %}<small>{% if r.kind != "cash" %}{{ "{:,.4f}".format(r.quantity).rstrip("0").rstrip(".") }} {{ r.ticker }}, {% endif %}{{ r.account or r.place }}</small></td>
+<td class="n" data-l="Value">{{ r.shown|money }}</td><td class="n" data-l="Part">{% if r.part is none %}–{% else %}{{ "%.1f"|format(100 * r.part) }}%{% endif %}</td>
+<td class="n" data-l="Gain">{% if r.gain is none %}–{% else %}{{ move(r.gain_pct) if r.gain_pct is not none }}<small>{{ r.gain|signed_money }}</small>{% endif %}</td>
+<td class="n" data-l="Price">{% if r.kind == "cash" or r.price is none %}–{% else %}{{ "{:,.2f}".format(r.price) }} {{ r.currency }}<small>{{ r.priced|day }}</small>{% endif %}</td></tr>{% endfor %}
+</tbody></table></div>
+{% if h.missing %}<p class="notice">Not counted, because {{ "its" if h.missing|length == 1 else "their" }} value or exchange rate is missing: {{ h.missing|map(attribute="title")|join(", ") }}.</p>{% endif %}
 {% endmacro %}

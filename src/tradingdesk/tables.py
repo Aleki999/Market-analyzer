@@ -615,6 +615,45 @@ class Watched(Base):
     added_at: Mapped[datetime]
 
 
+class HoldingsImport(Base):
+    """What the owner really holds in one place, from a file they chose in the app. The latest of each name counts.
+
+    `rows` are made by `holdings.read`, with `listed`: the US listing of the same company, if there is one, and `same`:
+    whether the holding is that listing itself, so that its price applies.
+    """
+
+    __tablename__ = "holdings_imports"
+    __table_args__ = (Index(None, "name", "id"),)
+
+    name: Mapped[str]
+    imported_at: Mapped[datetime]
+    day: Mapped[date]  # that the file is from
+    rows: Mapped[list[dict]]
+
+
+class Note(Base):
+    """What the owner wrote about a company, or about anything if there is no ticker. No agent reads it."""
+
+    __tablename__ = "notes"
+    __table_args__ = (Index(None, "ticker"),)
+
+    ticker: Mapped[str | None]
+    text: Mapped[str]
+    written_at: Mapped[datetime]
+
+
+class CompanyCode(Base):
+    """The SEC's code for what a company does."""
+
+    __tablename__ = "company_codes"
+    __table_args__ = (UniqueConstraint("ticker"),)
+
+    ticker: Mapped[str]
+    code: Mapped[int]
+    title: Mapped[str]
+    first_seen_at: Mapped[datetime]
+
+
 class PriceAlert(Base):
     """A price the owner wants to hear about. `watching.reached` works out whether it was reached."""
 

@@ -12,8 +12,8 @@ from sqlalchemy import select
 
 from ..companies import chain_tickers
 from ..http import Http, SourceError
-from ..tables import CompanyEvent
-from ..watching import watched
+from ..tables import CompanyCode, CompanyEvent
+from ..watching import followed
 from .base import Context, collector
 from .sec import _http, _tickers
 
@@ -26,27 +26,30 @@ READ_PER_KIND = 80  # filings of one company in one run, newest first. The next 
 @collector("sec_events", "sec_user_agent")
 def events(ctx: Context) -> None:
     with ctx.sessions() as session:
-        followed = list(dict.fromkeys([*watched(session), *chain_tickers(session, ctx.settings, ctx.now)]))
+        tickers = list(dict.fromkeys([*followed(session), *chain_tickers(session, ctx.settings, ctx.now)]))
         known = set(session.execute(select(CompanyEvent.ticker, CompanyEvent.accession)
-                                    .where(CompanyEvent.ticker.in_(followed))))
-    if not followed:
+                                    .where(CompanyEvent.ticker.in_(tickers))))
+    if not tickers:
         return
     http, broken = _http(ctx), []
     companies = {t: cik for cik, names in _tickers(http).items() for t in names}
-    for ticker in followed:
+    for ticker in tickers:
         cik = companies.get(ticker.replace(".", "-"))
         if cik is None:  # funds, and companies that don't report to the SEC
             continue
-        recent = http.json(f"https://data.sec.gov/submissions/CIK{cik:010}.json")["filings"]["recent"]
+        filed = http.json(f"https://data.sec.gov/submissions/CIK{cik:010}.json")
+        recent = filed["filings"]["recent"]
+        if filed.get("sic", "").isdecimal():
+            ctx.save_rows(CompanyCode, [dict(ticker=ticker, code=int(filed["sic"]), title=filed.get("sicDescription") or "", first_seen_at=ctx.now)])
         left = {"insider": READ_PER_KIND, "owner": READ_PER_KIND}
         for accession, form, accepted, items, document in zip(*(recent[k] for k in (
                 "accessionNumber", "form", "acceptanceDateTime", "items", "primaryDocument"))):  # newest first
-            filed = datetime.fromisoformat(accepted)
+            at = datetime.fromisoformat(accepted)
             if (ticker, accession) in known:
                 continue
-            if form == "8-K" and RESULTS in items.split(",") and filed > ctx.now - RESULTS_BACK:
+            if form == "8-K" and RESULTS in items.split(",") and at > ctx.now - RESULTS_BACK:
                 kind, data = "results", {}
-            elif form in INSIDERS and filed > ctx.now - TRADES_BACK and left["insider"]:
+            elif form in INSIDERS and at > ctx.now - TRADES_BACK and left["insider"]:
                 left["insider"] -= 1
                 kind, data = _read(http, cik, accession, document, "insider", insider, broken)
             elif form in OWNERS and left["owner"]:
@@ -56,7 +59,7 @@ def events(ctx: Context) -> None:
                 continue
             if kind:
                 ctx.save_rows(CompanyEvent, [dict(ticker=ticker, cik=cik, accession=accession, kind=kind, form=form,
-                                                  filed_at=filed, data=data, **ctx.seen(filed))])
+                                                  filed_at=at, data=data, **ctx.seen(at))])
     if broken:
         ctx.warning = f"{len(broken)} filings could not be read, such as {broken[0]}"
 

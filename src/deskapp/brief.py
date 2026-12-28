@@ -17,9 +17,6 @@ from tradingdesk.tables import Evidence, Signal, Triage
 
 from . import queries as q
 
-# Triage's industries, with the fund that follows each.
-INDUSTRIES = {"materials": "XLB", "communication": "XLC", "energy": "XLE", "financials": "XLF", "industrials": "XLI", "technology": "XLK",
-              "consumer_staples": "XLP", "real_estate": "XLRE", "utilities": "XLU", "health_care": "XLV", "consumer_discretionary": "XLY"}
 RECENT = timedelta(days=3)  # so that a Monday still has Friday's news
 WEEK = timedelta(days=7)
 FEWEST = 3  # items, for a statement about an industry
@@ -72,11 +69,11 @@ def industries(items: Sequence[Item], now: datetime) -> list[Item]:
     week, before = [i for i in marked if i.seen > now - WEEK], [i for i in marked if now - 2 * WEEK < i.seen <= now - WEEK]
     comparable = len({(now - i.seen).days for i in before}) >= FEWEST_DAYS
     found = []
-    for name in INDUSTRIES:
+    for name in q.INDUSTRIES:
         about = [i for i in week if i.industry == name]
         if len(about) >= FEWEST:
             share, earlier = len(about) / len(week), sum(i.industry == name for i in before) / len(before) if comparable else None
-            found.append(Item(key=name, fund=INDUSTRIES[name], name=q.SECTORS[INDUSTRIES[name]], count=len(about), share=share, mood=mood(about),
+            found.append(Item(key=name, fund=q.INDUSTRIES[name], name=q.SECTORS[q.INDUSTRIES[name]], count=len(about), share=share, mood=mood(about),
                               change=None if earlier is None else share - earlier))
     return sorted(found, key=lambda i: (-(i.change or 0), -i.count) if comparable else (0, -i.count))
 

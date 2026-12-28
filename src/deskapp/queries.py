@@ -11,7 +11,8 @@ from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace as Item
 from urllib.parse import urlsplit
 
-from sqlalchemy import func, or_, select, text
+from sqlalchemy import func, or_, select, text, true
+from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.orm import Session, aliased
 
 from tradingdesk.budget import NEW_YORK
@@ -26,13 +27,13 @@ from tradingdesk.paper import day_loss, open_halts, positions
 from tradingdesk.risk import Account, Decision, Idea, decide_buy
 from tradingdesk.signals import MARKET, crowding, share_counts
 from tradingdesk.tables import (
-    AccountDay, AgentRun, Asset, Bar, BrokerReading, ChainLink, CompanyEvent, CompanyRelation, DailyRun, DailyStep, Dividend, Evidence, Fill, Observation,
+    AccountDay, AgentRun, Asset, Bar, BrokerReading, ChainLink, CompanyCode, CompanyEvent, CompanyRelation, DailyRun, DailyStep, Dividend, Evidence, Fill, Note, Observation,
     Order, PriceAlert, Proposal, Question, RiskDecision, Strategy, StrategyPractice, StrategyRun, Theme, ThemeUpdate, Thesis, Triage, Verdict, Watched,
 )
 from tradingdesk.trading import account_now, market_now
-from tradingdesk.watching import reached, restated, watched
+from tradingdesk.watching import held_rows, reached, restated, watched
 
-from . import events, fear, financials
+from . import events, fear, financials, holdings as own
 from .result_chart import result_chart
 from .stockchart import Day
 
@@ -42,6 +43,9 @@ AREAS = {"industry_trends": "Industries", "technology_and_events": "Technology a
 SECTORS = {"XLB": "Materials", "XLC": "Communication", "XLE": "Energy", "XLF": "Financials", "XLI": "Industrials",
            "XLK": "Technology", "XLP": "Everyday goods", "XLRE": "Real estate", "XLU": "Utilities", "XLV": "Health care",
            "XLY": "Shopping and leisure"}
+# Triage's industries, with the fund that follows each.
+INDUSTRIES = {"materials": "XLB", "communication": "XLC", "energy": "XLE", "financials": "XLF", "industrials": "XLI", "technology": "XLK",
+              "consumer_staples": "XLP", "real_estate": "XLRE", "utilities": "XLU", "health_care": "XLV", "consumer_discretionary": "XLY"}
 INDEXES = {"SPY": "S&P 500", "QQQ": "Nasdaq 100", "IWM": "Small companies"}
 # How a forecast names what the stock is compared with.
 VERSUS = {"SPY": "the S&P 500", "QQQ": "the Nasdaq 100", "IWM": "small companies", "XLB": "materials stocks",
@@ -254,6 +258,87 @@ def broker(session: Session) -> list[BrokerReading]:
     """The latest reading of each account."""
     latest = select(func.max(BrokerReading.id)).group_by(BrokerReading.broker, BrokerReading.account)
     return list(session.scalars(select(BrokerReading).where(BrokerReading.id.in_(latest)).order_by(BrokerReading.id)))
+
+
+def find_listings(session: Session, rows: Sequence[dict]) -> None:
+    """Adds which US listing each holding belongs to, so that its prices and figures can be shown."""
+    known = dict(session.execute(select(Asset.symbol, Asset.name).where(Asset.symbol.in_({r["ticker"] for r in rows}))).all())
+    for r in rows:
+        name = known.get(r["ticker"])
+        abroad = r["currency"] != "USD" or r["exchange"] in own.CANADIAN
+        # The same letters can be another company in Canada: T is Telus there and AT&T here.
+        first, other = ((words or "").upper().replace(",", " ").split()[:1] for words in (r["name"], name))
+        fits = r["kind"] in ("stock", "fund") and r["ticker"] in known and (not abroad or bool(first) and first == other)
+        r["listed"], r["same"] = r["ticker"] if fits else None, fits and not abroad
+
+
+def exchange_rates(session: Session, now: datetime) -> tuple[dict[str, float], date | None]:
+    """Canadian dollars for one of each currency, on the latest day. None that is older than ten days."""
+    rows = session.execute(select(Observation.entity, Observation.value, Observation.period_end).ext(distinct_on(Observation.entity)).where(
+        Observation.series == "cad_per", Observation.first_seen_at <= now, Observation.period_end >= now.date() - timedelta(days=10))
+        .order_by(Observation.entity, Observation.period_end.desc())).all()
+    return {r.entity: float(r.value) for r in rows}, max((r.period_end for r in rows), default=None)
+
+
+def holdings(session: Session, shown_in: str, now: datetime) -> Item:
+    """What the owner really holds, from files and Interactive Brokers, at the latest prices we have."""
+    today, rows, sources = now.astimezone(NEW_YORK).date(), [], {}
+    for file, r in held_rows(session):
+        sources[file.name] = Item(name=file.name, day=file.day, file=True)
+        rows.append(Item(**r, place=file.name, day=file.day))
+    for b in broker(session):
+        if b.practice:
+            continue
+        place, day = f"Interactive Brokers, ending in {b.account}", b.read_at.astimezone(NEW_YORK).date()
+        sources[place] = Item(name=place, day=day, file=False)
+        kinds = {"STK": "stock", "FUND": "fund", "OPT": "option", "BOND": "bond", "CRYPTO": "crypto", "FUT": "future"}
+        read = [dict(ticker=p["ticker"].replace(" ", "."), name="", account="", kind=kinds.get(p["kind"], "stock"), exchange="", currency=p["currency"], quantity=p["quantity"],
+                     price=p["price"], value=p["value"], paid=None if p["paid"] is None else p["paid"] * p["quantity"], paid_in=p["currency"])
+                for p in b.positions if p["kind"] != "CASH"]
+        read.append(dict(ticker="CASH", name="", account="", kind="cash", exchange="", currency=b.currency, quantity=b.cash, price=1.0, value=b.cash, paid=None, paid_in=b.currency))
+        find_listings(session, read)
+        rows += [Item(**r, place=place, day=day) for r in read]
+    tickers = {r.listed for r in rows if r.listed}
+    kinds = dict(session.execute(select(Asset.symbol, Asset.kind).where(Asset.symbol.in_(tickers))).all())
+    codes = dict(session.execute(select(CompanyCode.ticker, CompanyCode.code).where(CompanyCode.ticker.in_(tickers))).all())
+    named, prices, splits = names(session, tickers), history(session, tickers, today - timedelta(days=10), now), _splits(session, tickers, now)
+    paid_out, income = _dividends(session, tickers, now), 0.0
+    rates, rates_day = exchange_rates(session, now)
+    for r in rows:
+        r.title = named.get(r.listed) or short_name(r.name) or (f"Cash in {r.currency}" if r.kind == "cash" else r.ticker)
+        r.priced = r.day
+        if r.same and prices.get(r.listed) and prices[r.listed][-1][0] >= r.day:
+            ratio = math.prod(ratio for day, ratio in splits.get(r.listed, ()) if day > r.day)
+            r.quantity *= ratio
+            r.priced, r.price = prices[r.listed][-1]
+            r.value = r.price * r.quantity
+        r.fund = r.kind == "fund" or kinds.get(r.listed) in ("ETF", "ETV", "ETN", "ETS", "FUND")
+        r.industry = "Cash" if r.kind == "cash" else "Funds" if r.fund else SECTORS.get(INDUSTRIES.get(own.industry(codes.get(r.listed))), "Not known") \
+            if r.kind == "stock" else {"crypto": "Crypto", "option": "Options", "bond": "Bonds", "future": "Futures"}[r.kind]
+        rate = own.exchange_rate(rates, "USD", shown_in)
+        yearly = events.dividends(paid_out.get(r.listed, []), None, today) if r.same else None
+        r.income = yearly.paid * r.quantity * rate if yearly and rate else None
+        income += r.income or 0
+    found = own.total(rows, rates, shown_in)
+    accounts = {(r.place, r.account) for r in found.rows}
+    largest = [r for r in found.rows if r.kind != "cash" and not r.fund]
+    return Item(**vars(found), sources=list(sources.values()), rates_day=rates_day, income=income,
+                industries=own.split_by(found.rows, lambda r: r.industry, found.worth),
+                accounts=own.split_by(found.rows, lambda r: r.account or r.place, found.worth) if len(accounts) > 1 else [],
+                currencies=own.split_by(found.rows, lambda r: r.currency, found.worth), largest=largest[0] if largest else None,
+                oldest=min((r.priced for r in found.rows if r.kind != "cash"), default=None),
+                coming=coming_events(session, tickers, now, days=30))
+
+
+def skipped_words(text: str) -> list[str]:
+    return [t[:60] for t in text.split("|") if t][:8]
+
+
+def notes(session: Session, ticker: str | None = None) -> list[Item]:
+    """Newest first. All of them, or one company's."""
+    rows = session.scalars(select(Note).where(Note.ticker == ticker if ticker else true()).order_by(Note.id.desc())).all()
+    named = names(session, {n.ticker for n in rows if n.ticker})
+    return [Item(id=n.id, ticker=n.ticker, name=named.get(n.ticker), text=n.text, at=n.written_at) for n in rows]
 
 
 # --- questions
@@ -565,7 +650,7 @@ def company(session: Session, ticker: str, period: str, now: datetime) -> Item |
             ("1 day", change(rows, 1)), ("1 week", change(rows, 5)), ("1 month", change(rows, 20))],
         days=days, since=since, traded=last and last.volume, low=min(year) if year else None, high=max(year) if year else None,
         value=value, ratios=financials.ratios(company_facts(session, ticker, now), value, now.date()),
-        alerts=alerts(session, now, [ticker]), watched=ticker in watched(session), short=short["short_pct_of_shares"].value,
+        alerts=alerts(session, now, [ticker]), notes=notes(session, ticker), watched=ticker in watched(session), short=short["short_pct_of_shares"].value,
         short_day=short["short_pct_of_shares"].detail.get("settled"), reasons=reasons,
         forecasts=forecasts(session, now, ticker=ticker, limit=10), news=news(session, now, ticker=ticker, limit=12),
         ties=_ties(ties, ticker))

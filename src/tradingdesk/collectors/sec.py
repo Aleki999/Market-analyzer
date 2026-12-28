@@ -14,7 +14,7 @@ from ..budget import NEW_YORK
 from ..http import Http, SourceError
 from ..companies import chain_tickers
 from ..triage import followed_tickers
-from ..watching import watched
+from ..watching import followed
 from ..tables import Asset
 from .base import Context, collector, html_to_text, new_york
 
@@ -140,15 +140,15 @@ def annual_reports(ctx: Context) -> None:
 @collector("sec_facts", "sec_user_agent")
 def facts(ctx: Context) -> None:
     with ctx.sessions() as session:
-        followed = list(dict.fromkeys([*chain_tickers(session, ctx.settings, ctx.now),
-                                       *followed_tickers(session, ctx.settings, ctx.now), *watched(session)]))
-    if not followed:
+        tickers = list(dict.fromkeys([*chain_tickers(session, ctx.settings, ctx.now),
+                                      *followed_tickers(session, ctx.settings, ctx.now), *followed(session)]))
+    if not tickers:
         return
     http = _http(ctx)
     companies = {t: cik for cik, names in _tickers(http).items() for t in names}
     if unknown := {t.replace(".", "-") for t in ctx.settings.watchlist} - companies.keys():
         raise SourceError(f"not in the SEC's ticker list: {', '.join(sorted(unknown))}")
-    for ticker in followed:
+    for ticker in tickers:
         if ticker.replace(".", "-") not in companies:  # the SEC writes BRK-B, and funds have no accounts
             continue
         data = http.json(f"https://data.sec.gov/api/xbrl/companyfacts/CIK{companies[ticker.replace(".", "-")]:010}.json")

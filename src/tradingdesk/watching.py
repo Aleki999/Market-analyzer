@@ -4,11 +4,11 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from .budget import NEW_YORK
-from .tables import Asset, Bar, Observation, PriceAlert, Watched
+from .tables import Asset, Bar, HoldingsImport, Observation, PriceAlert, Watched
 
 
 @dataclass(frozen=True)
@@ -19,6 +19,18 @@ class Reached:
 
 def watched(session: Session) -> list[str]:
     return list(session.scalars(select(Watched.ticker).order_by(Watched.added_at, Watched.id)))
+
+
+def held_rows(session: Session) -> list[tuple[HoldingsImport, dict]]:
+    """Every holding in the latest file of each name."""
+    latest = select(func.max(HoldingsImport.id)).group_by(HoldingsImport.name)
+    return [(file, row) for file in session.scalars(select(HoldingsImport).where(HoldingsImport.id.in_(latest)).order_by(HoldingsImport.id))
+            for row in file.rows]
+
+
+def followed(session: Session) -> list[str]:
+    """US tickers of the owner's own: the watchlist, then what they hold. Company figures are collected for them."""
+    return list(dict.fromkeys([*watched(session), *(row["listed"] for _, row in held_rows(session) if row["listed"])]))
 
 
 def restated(session: Session, alert: PriceAlert, day: date) -> float:

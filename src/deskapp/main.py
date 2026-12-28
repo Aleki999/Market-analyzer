@@ -36,10 +36,12 @@ from tradingdesk.daily import set_paused
 from tradingdesk.goals import Goals, current_goals
 from tradingdesk.health import check_health
 from tradingdesk.paper import only_one, pull_kill_switch, reset_kill_switch
-from tradingdesk.tables import Asset, OwnerGoals, PriceAlert, Question, Strategy, StrategyPractice, StrategyRun, Thesis, Watched
-from tradingdesk.watching import watched
+from tradingdesk.tables import (
+    Asset, HoldingsImport, Note, OwnerGoals, PriceAlert, Question, Strategy, StrategyPractice, StrategyRun, Thesis, Watched,
+)
+from tradingdesk.watching import held_rows, watched
 
-from . import brief, broker, screener
+from . import brief, broker, holdings, screener
 from . import queries as q
 from .ask import LONGEST_QUESTION, Asker, open_client
 from .charts import line_chart, spark
@@ -58,7 +60,7 @@ SOURCES = {
     "massive_news": "Company news", "massive_prices": "Daily prices", "massive_splits": "Stock splits",
     "massive_tickers": "List of stocks", "massive_shares": "Share counts", "massive_short_interest": "Short interest",
     "sec_filings": "Company filings", "sec_annual": "Annual reports", "sec_facts": "Company accounts",
-    "sec_events": "Results, insiders and large owners", "massive_dividends": "Dividends",
+    "bank_of_canada": "Exchange rates of the Bank of Canada", "sec_events": "Results, insiders and large owners", "massive_dividends": "Dividends",
     "fred": "Economic figures", "fred_calendar": "Economic calendar", "fomc_calendar": "Fed meeting dates",
     "government": "Government releases", "gdelt": "World news counts", "bluesky": "Bluesky posts", "x": "X posts",
     "world_news": "World headlines", "sec_market": "Accounts of all companies", "official_feeds": "Official announcements", "hacker_news": "Technology stories"}
@@ -69,7 +71,8 @@ AGENTS = {"triage": "News sorter", "macro_research": "Theme researcher", "macro_
           "portfolio_manager": "Portfolio manager", "ask": "Answers to your questions"}
 QUICK = ["What are my main risks?", "Does my portfolio fit my goals?", "What changed today that affects what I hold?",
          "Which forecast looks weakest, and why?"]
-LARGEST_FORM, LARGEST_CODE_FORM = 20_000, 60_000  # bytes
+LARGEST_FORM, LARGEST_CODE_FORM, LARGEST_FILE_FORM = 20_000, 60_000, 3_000_000  # bytes
+LONGEST_NOTE = 5000  # characters
 PERIODS = {"all": "All stored prices", "365": "The past year", "182": "The past 6 months"}
 LEAST_MONEY, MOST_MONEY = 100, 10_000_000
 MOST_WATCHED = 200  # each needs its accounts and share count collected
@@ -208,7 +211,7 @@ class Desk:
                          opens_with=self.settings.account.paper_equity_usd, overview=q.overview(s, now), mood=brief.mood(recent),
                          news=brief.top_news(recent, picked or None), picked=picked, stocks=stocks, industries=industries,
                          topics=brief.rising_topics(s, now), fear=q.market_fear(s, now), indexes=q.funds(s, q.INDEXES, now), day_shown=q.latest_day(s, now),
-                         themes=q.themes(s, now), calendar=sorted([*q.calendar(s, self.settings, now), *q.coming_events(s, {w.ticker for w in watching} | held, now)], key=lambda e: e.day),
+                         themes=q.themes(s, now), calendar=sorted([*q.calendar(s, self.settings, now), *q.coming_events(s, {w.ticker for w in watching} | held | {h for _, r in held_rows(s) if (h := r["listed"])}, now)], key=lambda e: e.day),
                          figures=q.figures(s, self.settings, now), forecasts=forecasts[:4],
                          daily=q.daily(s, now, starting=self.runner.working()), watching=watching, trades_on=self.settings.daily.trade)
 
@@ -323,11 +326,11 @@ class Desk:
         asked = request.query_params
         kind, important, before = asked.get("kind"), asked.get("only") == "important", asked.get("before", "")
         tone = asked.get("tone") if asked.get("tone") in ("bullish", "bearish") else None
-        industry, topic = asked.get("industry") if asked.get("industry") in brief.INDUSTRIES else None, asked.get("topic", "")[:40] or None
+        industry, topic = asked.get("industry") if asked.get("industry") in q.INDUSTRIES else None, asked.get("topic", "")[:40] or None
         items = q.news(s, now, kind=kind, important=important, before=int(before) if before.isdecimal() and len(before) < 18 else None,
                        sentiment=tone, industry=industry, topic=topic)
         more = {"only": "important" if important else None, "tone": tone, "industry": industry, "topic": topic}
-        about = q.SECTORS[brief.INDUSTRIES[industry]].lower() if industry else topic and topic.replace("_", " ")
+        about = q.SECTORS[q.INDUSTRIES[industry]].lower() if industry else topic and topic.replace("_", " ")
         return self.page("news.html", request, items=items, kind=kind, important=important, kinds=q.KINDS, tone=tone, about=about,
                          more=urlencode({k: v for k, v in more.items() if v}))
 
@@ -363,6 +366,16 @@ class Desk:
 
     def broker(self, request: Request, s: Session, now: datetime) -> Response:
         return self.page("broker.html", request, readings=q.broker(s), problem=None, ports=self.settings.broker.ports)
+
+    def holdings(self, request: Request, s: Session, now: datetime) -> Response:
+        shown_in = "USD" if request.query_params.get("in") == "USD" else "CAD"
+        report = request.url.path.endswith("/report")
+        return self.page("holdings_report.html" if report else "holdings.html", request, h=q.holdings(s, shown_in, now), shown_in=shown_in,
+                         notes=q.notes(s), problem=None, skipped=q.skipped_words(request.query_params.get("skipped", "")),
+                         saved=request.query_params.get("saved") == "1", today=now.astimezone(NEW_YORK).date())
+
+    def notes(self, request: Request, s: Session, now: datetime) -> Response:
+        return self.page("notes.html", request, notes=q.notes(s))
 
     def strategies(self, request: Request, s: Session, now: datetime) -> Response:
         return self.page("strategies.html", request, strategies=q.strategies(s, self.lab.current), practices=q.practices(s, self.lab.current),
@@ -518,6 +531,45 @@ class Desk:
                 s.add(OwnerGoals(saved_at=datetime.now(UTC), goals=goals.model_dump(mode="json")))
         return RedirectResponse("/goals?saved=1", 303)
 
+    def import_holdings(self, request: Request) -> Response:
+        """Keeps the list that a file holds, in place of the last one of the same name."""
+        form, now = request.state.form, datetime.now(UTC)
+        name, today = form.get("name", "").strip()[:60] or "My account", now.astimezone(NEW_YORK).date()
+        try:
+            if not form.get("text", "").strip():
+                raise holdings.FileError("Choose a file first.")
+            rows, skipped, day = holdings.read(form["text"], "USD" if form.get("currency") == "USD" else "CAD")
+        except holdings.FileError as e:
+            with self.read() as s:
+                return self.page("holdings.html", request, 400, h=q.holdings(s, "CAD", now), shown_in="CAD", notes=q.notes(s), problem=str(e),
+                                 skipped=[], saved=False, today=today)
+        with self.write.begin() as s:
+            q.find_listings(s, rows)
+            s.add(HoldingsImport(name=name, imported_at=now, day=day if day and day <= today else today, rows=rows))
+        return RedirectResponse("/holdings?saved=1" + (f"&skipped={quote('|'.join(skipped[:8]))}" if skipped else ""), 303)
+
+    def remove_holdings(self, request: Request) -> Response:
+        with self.write.begin() as s:
+            s.execute(delete(HoldingsImport).where(HoldingsImport.name == request.state.form.get("name", "")))
+        return RedirectResponse("/holdings", 303)
+
+    def add_note(self, request: Request) -> Response:
+        form = request.state.form
+        text, typed = form.get("text", "").replace("\r\n", "\n").strip(), form.get("ticker", "").strip()[:60]
+        if not text or len(text) > LONGEST_NOTE:
+            raise HTTPException(400, f"Write a note of at most {LONGEST_NOTE:,} characters.")
+        with self.write.begin() as s:
+            ticker = self._listed(s, typed) if typed else None
+            s.add(Note(ticker=ticker, text=text, written_at=datetime.now(UTC)))
+        return RedirectResponse(f"/company/{quote(ticker)}#notes" if ticker and form.get("to") == "company" else "/notes", 303)
+
+    def remove_note(self, request: Request) -> Response:
+        with self.write.begin() as s:
+            note = found(self._numbered(s, Note, request.state.form))
+            ticker = note.ticker
+            s.delete(note)
+        return RedirectResponse(f"/company/{quote(ticker)}#notes" if ticker and request.state.form.get("to") == "company" else "/notes", 303)
+
     def read_broker(self, request: Request) -> Response:
         if self.demo:
             raise HTTPException(409, "Your account isn't read with sample data. Start the app without --demo.")
@@ -642,6 +694,9 @@ class Desk:
                 screen("/search", self.search), screen("/search.json", self.search),
                 screen("/ask", self.ask), screen("/ask/{id:int}", self.chat), button("/ask", self.ask_question),
                 screen("/goals", self.goals), button("/goals", self.save_goals),
+                screen("/holdings", self.holdings), screen("/holdings/report", self.holdings),
+                button("/holdings", self.import_holdings, LARGEST_FILE_FORM), button("/holdings/remove", self.remove_holdings),
+                screen("/notes", self.notes), button("/notes", self.add_note), button("/notes/remove", self.remove_note),
                 screen("/broker", self.broker), button("/broker", self.read_broker),
                 screen("/strategies", self.strategies), screen("/strategies/new", self.new_strategy),
                 button("/strategies", self.save_strategy, LARGEST_CODE_FORM), button("/strategies/remove", self.remove_strategy),

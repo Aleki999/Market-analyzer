@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% import "parts.html" as ui with context %}
+{% block title %}What you own{% endblock %}
+{% block main %}
+{{ ui.portfolio_tabs("/holdings") }}
+{% if problem %}<p class="notice" role="alert">{{ problem }}</p>{% endif %}
+{% if saved %}<p class="saved" role="status">Your holdings are up to date.</p>{% endif %}
+{% if skipped %}<p class="notice">These lines of the file could not be read and are left out: {{ skipped|join(", ") }}.</p>{% endif %}
+{% if h.rows or h.missing %}
+<section class="hero after">
+  <p class="label">Worth in {{ "Canadian" if shown_in == "CAD" else "US" }} dollars</p>
+  <h1 class="big">{{ h.worth|money }}</h1>
+  <p class="under">{% if h.gain is not none %}{{ ui.move(h.gain_pct) if h.gain_pct is not none }} {{ h.gain|signed_money }} against what you paid{% if h.without_cost %}, without the {{ h.without_cost }} whose price you paid isn't in the file{% endif %}{% else %}Your file doesn't say what you paid{% endif %}</p>
+  <div class="acts"><nav class="ranges tight" aria-label="Currency"><a href="/holdings"{% if shown_in == "CAD" %} aria-current="true"{% endif %}>CAD</a><a href="/holdings?in=USD"{% if shown_in == "USD" %} aria-current="true"{% endif %}>USD</a></nav><a class="more" href="/holdings/report?in={{ shown_in }}">Report to print or save</a></div>
+</section>
+<dl class="figures grid">
+  <div><dt>Cash</dt><dd>{{ h.cash|money(False) }}<small>{{ "%.0f"|format(100 * h.cash / h.worth if h.worth else 0) }}% of everything</small></dd></div>
+  <div><dt>Largest company</dt><dd>{% if h.largest %}{{ "%.1f"|format(100 * (h.largest.part or 0)) }}%<small>{{ h.largest.title }}</small>{% else %}–{% endif %}</dd></div>
+  <div><dt>Dividends</dt><dd>{{ h.income|money(False) }}<small>a year at the past year's rate, US listings only</small></dd></div>
+</dl>
+<section><h2>Holdings</h2>{{ ui.holding_rows(h, shown_in) }}
+<p class="quiet after">US listings use our latest closing price, unless your file is newer. The rest keep the price in your file, so import a new one now and then.{% if h.rates_day %} Exchange rates are the Bank of Canada's of {{ h.rates_day|day }}.{% endif %}</p></section>
+{% if h.rows %}<div class="split even">
+<section><h2>Industries</h2>{{ ui.shares_of(h.industries, "Share of each industry") }}<p class="quiet">Sorted by the SEC's business codes, so it is rough. Companies that don't report to the SEC show as not known, and new ones until the next daily collection.</p></section>
+<div>{% if h.accounts %}<section><h2>Accounts</h2>{{ ui.shares_of(h.accounts, "Share of each account") }}</section>{% endif %}
+<section><h2>Currencies</h2>{{ ui.shares_of(h.currencies, "Share of each currency") }}</section></div>
+</div>{% endif %}
+{% else %}
+<h1 class="after">What you own</h1>
+<p class="lede">Import your real holdings from a file to see them together, with their industries, dividends and coming events.</p>
+{% endif %}
+<section>
+<h2>{{ "Import a new file" if h.sources else "Import a file" }}</h2>
+<form method="post" action="/holdings" class="importing" data-file>
+  <div class="field"><label for="name">Name of the account or broker</label><input id="name" name="name" maxlength="60" placeholder="Wealthsimple" required><small>A file with the same name replaces the last one.</small></div>
+  <div class="field" data-with-script hidden><label for="file">The file, saved as CSV</label><input id="file" type="file" accept=".csv,.tsv,.txt,text/csv"></div>
+  <div class="field" data-without-script><label for="text">The text of the CSV file</label><textarea id="text" name="text" rows="5" spellcheck="false"></textarea></div>
+  <div class="field"><label for="currency">If the file names no currency, count it in</label><select id="currency" name="currency"><option value="CAD">Canadian dollars</option><option value="USD">US dollars</option></select></div>
+  <button class="solid">Import</button>
+</form>
+<p class="quiet after">In Wealthsimple, open Documents, then Generate document, then Holdings report (CSV). Other brokers have a similar export of positions. The file stays on your computer, and of account numbers only the last three characters are kept.</p>
+{% if h.sources %}<ul class="list after">{% for f in h.sources %}<li><div class="row"><span class="grow"><b>{{ f.name }}</b><small>From {{ f.day|day }}</small></span>{% if f.file %}<form method="post" action="/holdings/remove"><input type="hidden" name="name" value="{{ f.name }}"><button class="small" aria-label="Remove {{ f.name }}">Remove</button></form>{% endif %}</div></li>{% endfor %}</ul>{% endif %}
+<p class="after"><a class="more" href="/broker">Read an Interactive Brokers account</a></p>
+</section>
+{% endblock %}

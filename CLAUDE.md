@@ -61,7 +61,7 @@ Models: claude-haiku-5-5 for triage, claude-opus-5-6 for all other agents. Check
 - `ask.py` answers the owner's questions through `run_agent`, for at most `ask.rounds` calls. Code gives it named `records` and checks quotes and numbers. Give it percentages ready-made, never let it do arithmetic, and give it nothing that can write.
 - `owner_goals` rows are history, and the latest counts. Apply them with `with_goals`, which can only make a limit stricter.
 - `broker.py` only reads the owner's Interactive Brokers account. Nothing in the app may send an order, and `broker_readings` never feed the paper account.
-- `watched` is the owner's own list. It adds companies to `sec_facts` and `massive_shares` only. Keep it out of `chain_tickers` and the signals, so that it neither steers the research nor uses the plan.
+- `watched` is the owner's own list, and `holdings_imports` what they really own. `followed` in `watching.py` joins them, and adds companies to `sec_facts`, `sec_events` and `massive_shares` only. Keep it out of `chain_tickers` and the signals, so that it neither steers the research nor uses the plan.
 - Whether a price alert was reached is worked out by `reached` in `watching.py`, for the app and the message alike. Only `told_at` is stored.
 - `financials.py`, `stockchart.py` and `screener.py` are plain functions without a database. A figure that is missing, stale or meaningless is null there, and the screener counts it as unknown instead of guessing.
 - `outlook.py` simulates a stock's possible prices without its past trend unless the owner asks for it. Its numbers describe past swings and are no forecast, so never feed them to an agent.
@@ -70,3 +70,5 @@ Models: claude-haiku-5-5 for triage, claude-opus-5-6 for all other agents. Check
 - A strategy on practice money is worked out again from prices each time and never touches `orders`, `fills` or the practice account.
 - `sec_market` rows are dated by when we saw them, because the SEC's frames don't say when a figure was filed. Never use them in a replay of the time before.
 - `company_events` and `dividends` are for the app only (`events.py`). The next results day is our estimate from last year's, and must always be called that. Keep both away from the agents and signals.
+- `holdings_imports` and `notes` are private to the owner. Never give them to an agent, never let them feed the paper account, and never keep an account number. `holdings.py` reads the files and knows brokers' column names.
+- A Canadian ticker can be another company in the US, so `find_listings` compares names before it links one.

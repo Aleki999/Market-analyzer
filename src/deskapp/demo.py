@@ -4,6 +4,7 @@ It fills a separate database whose name ends in `_demo`. Companies, news and for
 Trades are not: they go through the real simulator (`tradingdesk.paper`), so the account adds up.
 """
 
+import math
 import os
 import random
 from datetime import UTC, date, datetime, timedelta
@@ -25,10 +26,11 @@ from tradingdesk.paper import settle
 from tradingdesk.risk import price_tick
 from tradingdesk.tables import (
     AgentRun, Asset, Bar, CalendarEvent, Candidate, ChainLink, CollectorRun, CompanyRelation, DailyRun,
-    CompanyEvent, DailyStep, Dividend, Observation, Order, OwnerGoals, PriceAlert, Proposal, Question, RiskDecision, Signal, Strategy, StrategyPractice, StrategyRun, Theme, ThemeChain, ThemeUpdate, Thesis, Triage,
+    CompanyCode, CompanyEvent, DailyStep, Dividend, HoldingsImport, Note, Observation, Order, OwnerGoals, PriceAlert, Proposal, Question, RiskDecision, Signal, Strategy, StrategyPractice, StrategyRun, Theme, ThemeChain, ThemeUpdate, Thesis, Triage,
     Verdict, Watched,
 )
 
+from . import holdings, queries
 from .lab import EXAMPLES, task
 from .strategy_run import work
 
@@ -262,6 +264,7 @@ def fill(sessions: sessionmaker[Session], settings: Settings, now: datetime) -> 
         _accounts(s, now)
         _watchlist(s, days, now)
         _events(s, days, now)
+        _holdings(s, days, now)
         overview = [{"area": area, "claims": [_claim(evidence, i, said) for i, said in facts]} for area, facts in OVERVIEW]
         run = _run(s, "macro_themes", now - timedelta(hours=2, minutes=5), minutes=3, output={
             "overview": overview, "upcoming": [], "themes": [], "ended": []})
@@ -444,6 +447,36 @@ def _events(s: Session, days: list[date], now: datetime) -> None:
             ex = today + timedelta(days=9 - 91 * (quarter + 1))
             s.add(Dividend(ticker=ticker, ex_day=ex, pay_day=ex + timedelta(days=20), amount=round(amount * (1 - .02 * max(quarter, 0)), 4),
                            currency="USD", a_year=4, first_seen_at=now - timedelta(days=9)))
+
+
+def _holdings(s: Session, days: list[date], now: datetime) -> None:
+    """What the owner holds in two invented accounts, read from files as the app reads them."""
+    codes = {"NGTX": 3612, "ALDS": 3312, "HVLC": 3357, "BRSS": 3490, "MDWL": 2834, "ORAX": 2834, "SNKR": 2096, "TRNX": 3531, "SKYF": 3721, "CLRP": 3317,
+             "CELL": 3690, "RURL": 5912, "LGHT": 4412, "PNTN": 7359, "KSTL": 2990, "PRWS": 3613}
+    s.add_all(CompanyCode(ticker=t, code=c, title="", first_seen_at=now) for t, c in codes.items())
+    for back in range(600):
+        if (day := now.date() - timedelta(days=back)).weekday() < 5:
+            s.add_all(Observation(source="bank_of_canada", series="cad_per", entity=c, period_start=day, period_end=day, first_seen_at=now - timedelta(days=back),
+                                  value=round(v * (1 + .03 * math.sin(back / 60 + i)), 4)) for i, (c, v) in enumerate(
+                                      {"USD": 1.37, "EUR": 1.6, "GBP": 1.83, "JPY": .0091, "CNY": .193, "MXN": .0745}.items()))
+    s.flush()
+    first = """Account Name,Symbol,Exchange,Name,Security Type,Quantity,Market Price,Market Price Currency,Book Value (CAD),Market Value,Market Value Currency
+TFSA,NGTX,NYSE,Northgrid Transformers,EQUITY,40,88.10,USD,3650,3524,USD
+TFSA,MDWL,NYSE,Meadowell Pharma,EQUITY,12,204.00,USD,3180,2448,USD
+TFSA,MAPL,TSX,Maple Harbour Bank,EQUITY,55,96.40,CAD,4620,5302,CAD
+RRSP,SPY,NYSE,S&P 500 fund,EXCHANGE_TRADED_FUND,9,640.00,USD,6900,5760,USD
+RRSP,XLU,NYSE,Utilities fund,EXCHANGE_TRADED_FUND,30,101.00,USD,3550,3030,USD
+RRSP,SNKR,NYSE,Sunday Snacks,EQUITY,35,52.00,USD,3020,1820,USD
+RRSP,CAD,,Cash,CASH,1850,1,CAD,1850,1850,CAD"""
+    second = """Equity Symbol,Equity Description,Quantity,Cost/share,Market price,Market value,Currency
+HVLC,Havelock Cable,20,74.10,78.20,1564,USD
+CNTR.TO,Centre Rail,24,151.30,162.75,3906,CAD"""
+    for name, text_, age in (("Wealthsimple", first, 6), ("Questrade", second, 5)):
+        rows, _, _ = holdings.read(text_, "CAD")
+        queries.find_listings(s, rows)
+        s.add(HoldingsImport(name=name, imported_at=now - timedelta(days=age), day=now.date() - timedelta(days=age), rows=rows))
+    s.add_all([Note(ticker="NGTX", text="Bought because the wait for transformers keeps growing. Sell if two reports in a row show fewer orders.", written_at=now - timedelta(days=40)),
+               Note(ticker=None, text="Keep at least three months of expenses outside the market.", written_at=now - timedelta(days=12))])
 
 
 def _watchlist(s: Session, days: list[date], now: datetime) -> None:

@@ -76,6 +76,24 @@
     });
   }
 
+  // A chosen file goes into the text box, so that the form sends plain text.
+  for (const form of document.querySelectorAll("[data-file]")) {
+    const file = form.querySelector("input[type=file]"), text = form.querySelector("textarea");
+    form.querySelector("[data-with-script]").hidden = false;
+    form.querySelector("[data-without-script]").hidden = true;
+    file.required = true;
+    file.addEventListener("change", async () => {
+      text.value = "";
+      if (!file.files.length) return;
+      const bytes = await file.files[0].arrayBuffer();
+      try { text.value = new TextDecoder("utf-8", {fatal: true}).decode(bytes); } catch { text.value = new TextDecoder("windows-1252").decode(bytes); }
+    });
+  }
+  for (const button of document.querySelectorAll("[data-print]")) {
+    button.hidden = false;
+    button.addEventListener("click", () => window.print());
+  }
+
   // While the research works, its part of the page is read again every few seconds.
   const follow = () => setTimeout(async () => {
     const old = document.querySelector("[data-live]");

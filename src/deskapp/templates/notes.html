@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% import "parts.html" as ui with context %}
+{% block title %}Notes{% endblock %}
+{% block main %}
+{{ ui.portfolio_tabs("/notes") }}
+<h1 class="after">Notes</h1>
+<p class="lede">For your own thoughts, such as why you bought something. Claude doesn't read them, and they don't change the research.</p>
+<form method="post" action="/notes" class="noting wide-note"><label for="note">Write a note</label><textarea id="note" name="text" rows="4" maxlength="5000" required></textarea>
+<div class="field"><label for="about">About which company, if any</label><input id="about" name="ticker" maxlength="60" placeholder="Name or ticker" autocomplete="off"></div><button class="solid">Keep it</button></form>
+<section><h2>Everything you wrote</h2>{% if notes %}{{ ui.note_list(notes, "notes", named=True) }}{% else %}<p class="empty">No notes yet. Each company page has a place for them too.</p>{% endif %}</section>
+{% endblock %}

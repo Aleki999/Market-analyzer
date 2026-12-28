@@ -2,6 +2,7 @@
 {% import "parts.html" as ui with context %}
 {% block title %}Portfolio{% endblock %}
 {% block main %}
+{{ ui.portfolio_tabs("/portfolio") }}
 {% if account %}
 <section class="hero">
   <p class="label">Practice account</p>
