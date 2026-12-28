@@ -42,10 +42,11 @@ from tradingdesk.tables import (
 )
 from tradingdesk.watching import held_rows, watched
 
-from . import brief, broker, holdings, optionprices, options, screener
+from . import brief, broker, deals, holdings, optionprices, options, screener
 from . import queries as q
 from .ask import LONGEST_QUESTION, Asker, open_client
 from .charts import line_chart, spark
+from .predictions import TOPICS, Predictions
 from .demo import open_demo
 from .lab import EXAMPLES, LONGEST_CODE, LONGEST_GAP, MOST_TICKERS, Lab, prepare
 from .outlook import FUTURES, LEAST_DAYS, chances, fan, outlook
@@ -61,6 +62,7 @@ SOURCES = {
     "massive_news": "Company news", "massive_prices": "Daily prices", "massive_splits": "Stock splits",
     "massive_tickers": "List of stocks", "massive_shares": "Share counts", "massive_short_interest": "Short interest",
     "sec_filings": "Company filings", "sec_annual": "Annual reports", "sec_facts": "Company accounts",
+    "sec_deals": "Mergers and takeovers", "massive_crypto": "Crypto prices",
     "world_bank": "Other countries, from the World Bank", "geopolitical_risk": "Geopolitical risk", "shipping_lanes": "Shipping lanes, from the IMF",
     "bank_of_canada": "Exchange rates of the Bank of Canada", "sec_events": "Results, insiders and large owners", "massive_dividends": "Dividends",
     "fred": "Economic figures", "fred_calendar": "Economic calendar", "fomc_calendar": "Fed meeting dates",
@@ -186,6 +188,7 @@ class Desk:
         self.read = sessionmaker(sessions.kw["bind"].execution_options(postgresql_readonly=True))
         self.settings, self.env, self.demo = settings, env, demo
         self.runner = runner or Runner()
+        self.predictions = Predictions()
         self.asker = asker or Asker(sessions, settings, lambda: open_client(env))
         self.lab = lab or Lab(sessions, settings)
         self.templates = templates()
@@ -364,6 +367,25 @@ class Desk:
 
     def world(self, request: Request, s: Session, now: datetime) -> Response:
         return self.page("world.html", request, w=q.world(s, now))
+
+    def takeovers(self, request: Request, s: Session, now: datetime) -> Response:
+        form, offer = request.query_params, None
+        numbers = [price_typed(form.get(k, "")) for k in ("price", "offer", "before")]
+        until, today = day_typed(form.get("until", "")), now.astimezone(NEW_YORK).date()
+        asked = any(form.get(k) for k in ("price", "offer", "before", "until"))
+        if all(numbers) and until and 0 < (until - today).days <= 3 * 366:
+            offer = deals.reading(*numbers, (until - today).days)
+        found = q.takeovers(s, now)
+        return self.page("takeovers.html", request, deals=[d for d in found if not d.shell], shells=[d for d in found if d.shell],
+                         offer=offer, asked=asked, form=form, today=today)
+
+    def other_investments(self, request: Request, s: Session, now: datetime) -> Response:
+        return self.page("other.html", request, o=q.other_investments(s, now))
+
+    def predictions_page(self, request: Request, s: Session, now: datetime) -> Response:
+        topic = request.query_params.get("topic", "")
+        topic = topic if topic in TOPICS else next(iter(TOPICS))
+        return self.page("predictions.html", request, topic=topic, topics=TOPICS, events=[] if self.demo else self.predictions.get(topic))
 
     def company_map(self, request: Request, s: Session, now: datetime) -> Response:
         theme, ticker = request.query_params.get("theme", ""), request.query_params.get("company", "").upper()[:20]
@@ -755,7 +777,8 @@ class Desk:
                 screen("/", self.home), screen("/themes", self.themes), screen("/themes/{id:int}", self.theme),
                 screen("/forecasts", self.forecasts), screen("/forecasts/{id:int}", self.forecast),
                 screen("/portfolio", self.portfolio), screen("/markets", self.markets),
-                screen("/world", self.world), screen("/map", self.company_map),
+                screen("/world", self.world), screen("/takeovers", self.takeovers), screen("/other", self.other_investments),
+                screen("/predictions", self.predictions_page), screen("/map", self.company_map),
                 screen("/company/{ticker}", self.company), screen("/company/{ticker}/financials", self.financials),
                 screen("/company/{ticker}/events", self.events), screen("/company/{ticker}/outlook", self.outlook),
                 screen("/company/{ticker}/options", self.options), button("/company/{ticker}/options", self.look_up_options),

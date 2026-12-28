@@ -642,6 +642,20 @@ class Note(Base):
     written_at: Mapped[datetime]
 
 
+class DealFiling(Base):
+    """A filing about a merger or takeover. `parties` have cik, name, ticker, about and shell."""
+
+    __tablename__ = "deal_filings"
+    __table_args__ = (UniqueConstraint("accession"), Index(None, "filed_at"))
+
+    accession: Mapped[str]
+    form: Mapped[str]
+    filed_at: Mapped[datetime]
+    parties: Mapped[list] = mapped_column(JSONB)
+    first_seen_at: Mapped[datetime]
+    backfilled: Mapped[bool] = mapped_column(server_default=false())
+
+
 class CompanyCode(Base):
     """The SEC's code for what a company does."""
 

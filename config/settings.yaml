@@ -85,6 +85,8 @@ collectors:
   world_bank: {interval_minutes: 10080, lookback_days: 1}  # yearly figures
   geopolitical_risk: {interval_minutes: 2880, lookback_days: 1}  # new once a month
   shipping_lanes: {interval_minutes: 1440, lookback_days: 800}  # two years, to compare with the same weeks a year ago
+  sec_deals: {interval_minutes: 720, quiet_hours: 120, lookback_days: 45}  # the first run takes a few minutes
+  massive_crypto: {interval_minutes: 1080, quiet_hours: 72, lookback_days: 725}
   massive_shares: {interval_minutes: 1440, lookback_days: 1}
   massive_short_interest: {interval_minutes: 720, quiet_hours: 600, lookback_days: 120}
   # Last, because the first run fetches one day per call and takes about 15 minutes.

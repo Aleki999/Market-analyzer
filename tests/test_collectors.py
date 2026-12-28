@@ -19,7 +19,7 @@ from tradingdesk.collectors.base import AlreadyRunning, run_collector
 from tradingdesk.config import Env
 from tradingdesk.evidence import find_near_duplicate, fingerprint, withdraw_posts
 from tradingdesk.http import Http, SourceError
-from tradingdesk.tables import Asset, Bar, CalendarEvent, CollectorRun, CompanyCode, CompanyEvent, Dividend, Evidence, Observation, Watched
+from tradingdesk.tables import Asset, Bar, CalendarEvent, CollectorRun, CompanyCode, CompanyEvent, DealFiling, Dividend, Evidence, Observation, Watched
 
 NOW = datetime.now(UTC).replace(microsecond=0)
 
@@ -818,3 +818,48 @@ def test_shipping_lanes(sessions, settings, env, web):
     web.add("Daily_Chokepoints", {"error": {"code": 400, "message": "Cannot perform query"}})
     run = run_collector(sessions, settings, env, "shipping_lanes", make_http=web)
     assert run.status == "failed" and "Cannot perform query" in run.error
+
+
+def deal_header(form, *parties):
+    return httpx.Response(200, text="<pre>&lt;ACCEPTANCE-DATETIME&gt;20261222163605\n" + "".join(
+        f"\n{role}:\n\tCOMPANY DATA:\n\t\tCOMPANY CONFORMED NAME:\t\t\t{name}\n\t\tCENTRAL INDEX KEY:\t\t\t<a>{cik:010}</a>\n\t\tSTANDARD INDUSTRIAL CLASSIFICATION:\tX [{sic}]\n"
+        for role, name, cik, sic in parties) + "</pre>")
+
+
+def test_sec_deals(sessions, settings, env, web):
+    day = (NOW - timedelta(days=3)).strftime("%Y%m%d")
+    web.add("company_tickers.json", {"0": {"cik_str": 11, "ticker": "ACME", "title": "Acme"}, "1": {"cik_str": 11, "ticker": "ACME-B", "title": "Acme"}})
+    web.add("index.json", {"directory": {"item": [{"name": f"form.{day}.idx"}]}})
+    web.add(f"form.{day}.idx", httpx.Response(200, text="""Form Type   Company Name      CIK     Date Filed  File Name
+-------------
+10-K             ACME INC              11     20261222    edgar/data/11/0000000001-26-000009.txt
+425              ACME INC              11     20261222    edgar/data/11/0000000001-26-000001.txt
+425              Buyer & Sons LLC      22     20261222    edgar/data/22/0000000001-26-000001.txt
+SC TO-T/A        ACME INC              11     20261222    edgar/data/11/0000000001-26-000002.txt
+425              A FUND                33     20261222    edgar/data/33/0000000001-26-000003.txt
+"""))
+    web.add("000000000126000001", deal_header("425", ("SUBJECT COMPANY", "ACME INC", 11, 3674), ("FILED BY", "Buyer &amp; Sons LLC", 22, 6770)))
+    web.add("000000000126000002", httpx.Response(200, text="nothing of use"))
+    run = collect(sessions, settings, env, web, "sec_deals")
+    assert run.added == 1 and "0000000001-26-000002" in (run.error or "")
+    with sessions() as s:
+        filing = s.scalars(select(DealFiling)).one()
+    assert (filing.form, filing.filed_at) == ("425", datetime(2026, 12, 22, 21, 36, 5, tzinfo=UTC))
+    assert filing.parties == [{"cik": 11, "name": "ACME INC", "ticker": "ACME", "about": True, "shell": False},
+                              {"cik": 22, "name": "Buyer & Sons LLC", "ticker": None, "about": False, "shell": True}]
+    assert not any("26000003" in str(r.url) for r in web.requests)
+    assert sum("/form." in str(r.url) for r in web.requests) == 1  # the other days have no index
+    assert collect(sessions, settings, env, web, "sec_deals").added == 0
+    web.add(f"form.{day}.idx", httpx.Response(200, text="Access denied"))
+    assert run_collector(sessions, settings, env, "sec_deals", make_http=web).status == "failed"
+
+
+def test_massive_crypto(sessions, settings, env, web):
+    midnight = datetime(NOW.year, NOW.month, NOW.day, tzinfo=UTC)
+    bars = [{"t": int((midnight - timedelta(days=d)).timestamp() * 1000), "c": 100.5 + d} for d in (2, 1, 0)]
+    web.add("/v2/aggs/ticker/X:", {"results": bars})
+    for added in (20, 0):  # today isn't over, so it is left out
+        assert collect(sessions, settings, env, web, "massive_crypto").added == added
+    web.add("/v2/aggs/ticker/X:", httpx.Response(403, json={"status": "NOT_AUTHORIZED"}))
+    run = collect(sessions, settings, env, web, "massive_crypto")
+    assert "currencies plan" in run.error

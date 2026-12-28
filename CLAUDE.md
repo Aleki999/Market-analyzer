@@ -73,3 +73,6 @@ Models: claude-haiku-5-5 for triage, claude-opus-5-6 for all other agents. Check
 - `holdings_imports` and `notes` are private to the owner. Never give them to an agent, never let them feed the paper account, and never keep an account number. `holdings.py` reads the files and knows brokers' column names.
 - A Canadian ticker can be another company in the US, so `find_listings` compares names before it links one.
 - `collectors/world.py` is for the app's World page only. Its sources don't say when a figure came out, so `save_changed` dates it by when we saw it, and it can't be used in a replay. The World page has to name each source, as their terms ask.
+- `options.py`, `deals.py` and `alternatives.py` are plain functions without a database. `optionprices.py` looks up closing prices only when the owner presses the button, and stores nothing. The app never trades options.
+- `predictions.py` reads Polymarket only when the owner opens the page, keeps the answer in memory for a few minutes, and must never store it or hand it to an agent, because its terms forbid collecting the data. Kalshi's terms forbid storing too.
+- `deal_filings` and the coins of `massive_crypto` are for the app only. The filings don't say reliably who buys whom, so the app must not claim it.

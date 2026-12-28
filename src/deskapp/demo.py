@@ -19,6 +19,7 @@ from tradingdesk.budget import NEW_YORK
 from tradingdesk.calendar import next_trading_day, order_day
 from tradingdesk.collectors import COLLECTORS
 from tradingdesk.collectors.base import new_york
+from tradingdesk.collectors.crypto import COINS
 from tradingdesk.collectors.world import ECONOMIES, LANES
 from tradingdesk.config import ROOT, Settings
 from tradingdesk.daily import STEPS
@@ -27,11 +28,12 @@ from tradingdesk.paper import settle
 from tradingdesk.risk import price_tick
 from tradingdesk.tables import (
     AgentRun, Asset, Bar, CalendarEvent, Candidate, ChainLink, CollectorRun, CompanyRelation, DailyRun,
-    CompanyCode, CompanyEvent, DailyStep, Dividend, HoldingsImport, Note, Observation, Order, OwnerGoals, PriceAlert, Proposal, Question, RiskDecision, Signal, Strategy, StrategyPractice, StrategyRun, Theme, ThemeChain, ThemeUpdate, Thesis, Triage,
+    CompanyCode, CompanyEvent, DailyStep, DealFiling, Dividend, HoldingsImport, Note, Observation, Order, OwnerGoals, PriceAlert, Proposal, Question, RiskDecision, Signal, Strategy, StrategyPractice, StrategyRun, Theme, ThemeChain, ThemeUpdate, Thesis, Triage,
     Verdict, Watched,
 )
 
 from . import holdings, queries
+from .alternatives import FUNDS as FUNDS_HELD
 from .lab import EXAMPLES, task
 from .strategy_run import work
 
@@ -267,6 +269,7 @@ def fill(sessions: sessionmaker[Session], settings: Settings, now: datetime) -> 
         _events(s, days, now)
         _holdings(s, days, now)
         _world(s, now)
+        _other(s, days, now)
         overview = [{"area": area, "claims": [_claim(evidence, i, said) for i, said in facts]} for area, facts in OVERVIEW]
         run = _run(s, "macro_themes", now - timedelta(hours=2, minutes=5), minutes=3, output={
             "overview": overview, "upcoming": [], "themes": [], "ended": []})
@@ -500,6 +503,36 @@ def _world(s: Session, now: datetime) -> None:
         for back in range(8, 400):
             figure("shipping_lanes", "ships", lane, today - timedelta(days=back), today - timedelta(days=back),
                    round(usual * (now_part if back < 45 else 1) * rng.uniform(.88, 1.12)))
+
+
+def _other(s: Session, days: list[date], now: datetime) -> None:
+    """Invented prices of coins and funds, and invented takeovers."""
+    rng = random.Random(21)
+    stocks = dict(s.query(Bar.start, Bar.close).filter(Bar.symbol == "SPY"))
+    for (coin, _), price in zip(COINS.items(), (91200, 3120, 2.05, 148, .17, .44, 13.8, 15.2, 84, 512)):
+        for back in range(1, 400):
+            day = now.date() - timedelta(days=back)
+            s.add(Observation(source="massive_crypto", series="crypto_close", entity=coin, period_start=day, period_end=day, value=round(price, 6), first_seen_at=now))
+            price /= math.exp(rng.gauss(.0008, .032 if coin == "BTC" else .045))
+    for (fund, _), price, follows in zip(FUNDS_HELD.items(), (402, 58, 31, 74, 27, 24, 91, 62, 71, 68, 14, 88, 109, 80), (.1, .3, .6, .3, .1, .3, .8, .7, .8, 1.3, .8, -.4, 0, .5)):
+        starts = sorted(stocks)
+        for start, before in zip(starts[::-1], [*starts[-2::-1], None]):
+            if s.query(Bar.id).filter(Bar.symbol == fund, Bar.start == start).first() is None:
+                s.add(Bar(symbol=fund, timeframe="1Day", feed="US", start=start, open=price, high=price * 1.004, low=price * .996, close=round(price, 2), volume=2e6,
+                          first_seen_at=start + timedelta(hours=16)))
+            if before:
+                price /= 1 + follows * (stocks[start] / stocks[before] - 1) + rng.gauss(.0002, .006)
+    known = {t: name for t, name in s.query(Asset.symbol, Asset.name)}
+
+    def party(cik, name, ticker=None, about=False, shell=False):
+        return {"cik": cik, "name": known.get(ticker, name), "ticker": ticker, "about": about, "shell": shell}
+
+    for i, (form, ago, *parties) in enumerate((
+            ("425", 24, party(1, "", "MDWL", True), party(2, "", "CELL")), ("S-4", 6, party(2, "", "CELL", True)),
+            ("SC TO-T", 9, party(3, "", "SNKR", True), party(4, "Eastgate Sportswear AG")), ("SC 14D9", 3, party(3, "", "SNKR", True)),
+            ("DEFM14A", 2, party(5, "", "LGHT", True)), ("425", 11, party(6, "Quarry Lane Acquisition Corp.", None, True, True), party(7, "Fernhill Batteries, Inc.")))):
+        at = now - timedelta(days=ago, hours=i)
+        s.add(DealFiling(accession=f"0000000000-26-{i:06}", form=form, filed_at=at, parties=parties, first_seen_at=at))
 
 
 def _watchlist(s: Session, days: list[date], now: datetime) -> None:

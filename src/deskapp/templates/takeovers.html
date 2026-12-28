@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% import "parts.html" as ui with context %}
+{% block title %}Takeovers{% endblock %}
+{% macro deal(d) %}<li class="deal"><div><b>{% for c in d.companies[:4] %}{% if c.ticker %}<a href="/company/{{ c.ticker|urlencode }}">{{ c.name }}</a>{% else %}{{ c.name }}{% endif %}{% if not loop.last %}{{ " and " if loop.revindex == 2 else ", " }}{% endif %}{% endfor %}</b>
+<span>{{ d.stage }}</span>
+<small>{% for c in d.companies if c.price %}{{ c.ticker }} {{ c.price|money }}{% if c.month is not none %}, {{ c.month|percent }} in a month{% endif %} · {% endfor %}<a href="{{ d.url }}" target="_blank" rel="noopener noreferrer">{% if d.count == 1 %}Filing{% else %}Latest of {{ d.count }} filings{% endif %} of {{ d.last|day }}</a></small></div></li>{% endmacro %}
+{% block main %}
+<h1>Takeovers</h1>
+{{ ui.market_tabs("/takeovers") }}
+<p class="lede">Mergers and takeovers of listed companies with a filing at the SEC in the past 45 days.</p>
+{% if deals %}<ul class="list">{% for d in deals[:60] %}{{ deal(d) }}{% endfor %}</ul>
+<p class="quiet after">The filings don't say reliably who buys whom, so open one for the terms. A deal can still fail.</p>
+{% else %}<p class="empty">No filings about mergers or takeovers have been collected yet.</p>{% endif %}
+{% if shells %}<details class="after"><summary>{{ shells|length }} more with a shell company</summary><p class="quiet">A shell company has no business of its own. It exists to merge with another one and so bring it to the stock market.</p><ul class="list">{% for d in shells[:60] %}{{ deal(d) }}{% endfor %}</ul></details>{% endif %}
+<section id="offer"><h2>What does the price say about an offer?</h2>
+<p class="quiet">For an offer in cash. Take the numbers from the filing and your broker.</p>
+<form action="/takeovers#offer" class="legs"><div class="two">
+<div class="field"><label for="price">Stock's price now</label><span class="with">$<input id="price" name="price" inputmode="decimal" value="{{ form.get("price", "") }}" maxlength="10"></span></div>
+<div class="field"><label for="offered">Offer per share</label><span class="with">$<input id="offered" name="offer" inputmode="decimal" value="{{ form.get("offer", "") }}" maxlength="10"></span></div>
+<div class="field"><label for="before">Price before the offer</label><span class="with">$<input id="before" name="before" inputmode="decimal" value="{{ form.get("before", "") }}" maxlength="10"></span></div>
+<div class="field"><label for="by">Expected to close</label><input id="by" type="date" name="until" value="{{ form.get("until", "") }}" min="{{ today }}"></div></div>
+<div class="pair-of after"><button class="solid">Work it out</button></div></form>
+{% if offer %}<dl class="figures grid">
+<div><dt>If it closes</dt><dd>{{ offer.gain|percent }}</dd><dd class="about">{% if offer.yearly is none %}Too short to give as a yearly rate{% else %}{{ offer.yearly|percent }} at a yearly rate{% endif %}</dd></div>
+<div><dt>If it fails</dt><dd>{{ offer.lose|percent }}</dd><dd class="about">If the stock goes back to its earlier price</dd></div>
+<div><dt>Chance that the price implies</dt><dd>{{ offer.chance|share if offer.chance is not none else "–" }}</dd><dd class="about">{% if offer.chance is none %}The price isn't between the earlier one and the offer{% else %}Before interest and fees{% endif %}</dd></div></dl>
+{% elif asked %}<p class="notice" role="alert">Fill in all three prices, and a day in the next three years.</p>{% endif %}</section>
+{% endblock %}

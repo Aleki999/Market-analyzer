@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% import "parts.html" as ui with context %}
+{% block title %}Crypto, gold and more{% endblock %}
+{% block main %}
+<h1>Crypto, gold and more</h1>
+{{ ui.market_tabs("/other") }}
+{% if o.groups %}<p class="lede">How investments other than stocks have moved. The line shows the past three months.</p>
+{% if o.stocks %}<p class="quiet after">To compare: US stocks changed {{ o.stocks.quarter|percent }} in three months{% if o.stocks.swings %}, with swings of {{ o.stocks.swings|share }} a year{% endif %}.</p>{% endif %}
+{% for kind, rows in o.groups.items() %}<section><h2>{{ kind }}</h2>
+<ul class="list">{% for r in rows %}<li class="lane other"><div><b>{{ r.title }}</b><small>{% if r.symbol != r.title %}{{ r.symbol }} {% endif %}{{ r.price|money }}</small></div>
+<svg viewBox="0 0 100 28" preserveAspectRatio="none" aria-hidden="true"><path d="{{ r["values"]|spark }}"/></svg>
+<span class="end num">{% if r.quarter is not none %}{{ ui.move(r.quarter) }}<small>3 months</small>{% elif r.month is not none %}{{ ui.move(r.month) }}<small>1 month</small>{% else %}–{% endif %}</span>
+{% if r.year is not none or r.swings or r.words %}<small class="wide">{% if r.year is not none %}{{ r.year|percent }} in a year{% if r.swings %}, {% endif %}{% endif %}{% if r.swings %}swings of {{ r.swings|share }}{% endif %}{% if r.swings and r.words %}, {% endif %}{{ r.words or "" }}</small>{% endif %}</li>{% endfor %}</ul></section>{% endfor %}
+<p class="quiet after">Everything but crypto is shown through a fund that holds it, whose price also carries the fund's fees. Dividends are left out, which matters most for bonds, property and lenders. Crypto is the price at midnight UTC. Prices from Massive.</p>
+{% else %}<p class="empty">No prices have been collected yet.</p>{% endif %}
+{% endblock %}

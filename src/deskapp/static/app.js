@@ -95,10 +95,12 @@
   }
 
   // In a row that scrolls sideways, start at the chosen one.
-  for (const row of document.querySelectorAll(".slide")) {
-    const chosen = row.querySelector("[aria-current]");
-    if (chosen) row.scrollLeft = chosen.offsetLeft - row.offsetLeft - 16;
-  }
+  document.fonts.ready.then(() => {
+    for (const row of document.querySelectorAll(".slide")) {
+      const chosen = row.querySelector("[aria-current]");
+      if (chosen) row.scrollLeft += chosen.getBoundingClientRect().left - row.getBoundingClientRect().left - 28;
+    }
+  });
 
   // While the research works, its part of the page is read again every few seconds.
   const follow = () => setTimeout(async () => {

@@ -19,6 +19,8 @@ from tradingdesk.budget import NEW_YORK
 from tradingdesk.calendar import horizon_end, order_day
 from tradingdesk.chains import last_chain, live_themes
 from tradingdesk.collectors.base import new_york
+from tradingdesk.collectors.crypto import COINS
+from tradingdesk.collectors.world import ECONOMIES, INDICATORS, LANES
 from tradingdesk.config import Settings
 from tradingdesk.daily import STEPS, is_paused
 from tradingdesk.goals import Goals, current_goals, with_goals
@@ -26,15 +28,14 @@ from tradingdesk.macro import coming_up, official_figures
 from tradingdesk.paper import day_loss, open_halts, positions
 from tradingdesk.risk import Account, Decision, Idea, decide_buy
 from tradingdesk.signals import MARKET, crowding, share_counts
-from tradingdesk.collectors.world import ECONOMIES, INDICATORS, LANES
 from tradingdesk.tables import (
-    AccountDay, AgentRun, Asset, Bar, BrokerReading, ChainLink, CompanyCode, CompanyEvent, CompanyRelation, DailyRun, DailyStep, Dividend, Evidence, Fill, Note, Observation,
+    AccountDay, AgentRun, Asset, Bar, BrokerReading, ChainLink, CompanyCode, CompanyEvent, CompanyRelation, DailyRun, DailyStep, DealFiling, Dividend, Evidence, Fill, Note, Observation,
     Order, PriceAlert, Proposal, Question, RiskDecision, Strategy, StrategyPractice, StrategyRun, Theme, ThemeChain, ThemeUpdate, Thesis, Triage, Verdict, Watched,
 )
 from tradingdesk.trading import account_now, market_now
 from tradingdesk.watching import held_rows, reached, restated, watched
 
-from . import companymap, events, fear, financials
+from . import alternatives, companymap, deals, events, fear, financials
 from . import holdings as own
 from . import options as own_options
 from .result_chart import result_chart
@@ -857,6 +858,30 @@ def company_events(session: Session, ticker: str, now: datetime) -> Item:
         _dividends(session, [ticker], now).get(ticker, []), closes[-1][1] if closes else None, today),
         insiders=events.insiders(_filings(session, ticker, "insider", now), now), owners=events.owners(_filings(session, ticker, "owner", now)),
         collected=session.scalar(select(CompanyEvent.id).where(CompanyEvent.ticker == ticker).limit(1)) is not None)
+
+
+def takeovers(session: Session, now: datetime) -> list[Item]:
+    """Deals with a filing in the past 45 days, with the prices of the listed companies."""
+    rows = [Item(accession=f.accession, form=f.form, filed_at=f.filed_at, parties=f.parties) for f in session.scalars(select(DealFiling).where(
+        DealFiling.first_seen_at <= now, DealFiling.filed_at > now - timedelta(days=400)))]
+    found = [d for d in deals.group(rows) if deals.recent(d, now)]
+    today, listed = now.astimezone(NEW_YORK).date(), {c.ticker for d in found for c in d.companies if c.ticker}
+    closes = history(session, listed, today - timedelta(days=45), now)
+    for c in (c for d in found for c in d.companies):
+        days = closes.get(c.ticker)
+        c.price = days[-1][1] if days and today - days[-1][0] <= timedelta(days=7) else None
+        c.month = alternatives.since(days, 30) if c.price else None
+    return found
+
+
+def other_investments(session: Session, now: datetime) -> Item:
+    today = now.astimezone(NEW_YORK).date()
+    funds = history(session, [*alternatives.FUNDS, "SPY"], today - timedelta(days=380), now)
+    stocks, coins = funds.get("SPY", []), _latest_values(session, "massive_crypto", "crypto_close", today - timedelta(days=380), now)
+    groups = {"Crypto": [alternatives.measure(c, title, sorted(coins.get(c, {}).items()), stocks, today, 365) for c, title in COINS.items()]}
+    for symbol, (title, kind) in alternatives.FUNDS.items():
+        groups.setdefault(kind, []).append(alternatives.measure(symbol, title, funds.get(symbol, []), stocks, today, 252))
+    return Item(groups={kind: shown for kind, rows in groups.items() if (shown := [r for r in rows if r])}, stocks=alternatives.measure("SPY", "US stocks", stocks, stocks, today, 252))
 
 
 def option_market(session: Session, ticker: str, now: datetime) -> Item:
