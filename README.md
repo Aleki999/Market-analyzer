@@ -51,6 +51,8 @@ uv run desk-app --demo        # the same with invented sample data, in a separat
 
 The app shows the daily overview, themes and their company chains, forecasts with their evidence, the simulated portfolio, markets, company pages and news. **Ask** answers questions from your own research and portfolio, on your Claude plan, and shows the source of each point. **Your goals** can make the safety limits stricter for practice trades. It has buttons to run, stop or pause the research and to pause simulated trading. It answers only on this computer, reads the database without being able to change it, and writes only when you press a button. A run started there goes on when you close the app. Stop the app with Ctrl+C.
 
+**Home** is your daily brief: how the news of the past 3 days leans, the stories that matter marked bullish or bearish, stocks to watch with the reasons, and trending industries and topics. The small triage model marks each story while it sorts it, so stories sorted before this was added stay unmarked. The marks are the sentiment of the news, not a forecast. After an update, run `uv run desk init-db` once to add the new columns.
+
 **Markets** also holds your watchlist and a stock search:
 
 - **Watchlist and price alerts:** follow companies and get a message when a price is reached. Prices arrive once a day, so an alert is checked against each day's highest and lowest price. The message comes from the background job, but the app shows reached alerts without it. The app's watchlist only adds company accounts and share counts. The `watchlist` in `config/settings.yaml` is the one that steers the research.

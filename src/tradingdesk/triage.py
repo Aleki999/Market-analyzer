@@ -143,7 +143,7 @@ def _row(item: TriagedItem, evidence: Evidence, run_id: int, as_of: datetime, sy
         tickers=[t for t in named if t in symbols],
         rejected_tickers=[t[:12] for t in named if t not in symbols],
         event_type=item.event_type, real_world_action=item.real_world_action,
-        relevance=item.relevance, manipulation_risk=item.manipulation_risk,
+        relevance=item.relevance, manipulation_risk=item.manipulation_risk, sentiment=item.sentiment, industry=item.industry,
         copy_key=copy_key(evidence.text) if evidence.kind == "social" else None)
 
 

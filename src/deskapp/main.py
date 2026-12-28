@@ -39,7 +39,7 @@ from tradingdesk.paper import only_one, pull_kill_switch, reset_kill_switch
 from tradingdesk.tables import Asset, OwnerGoals, PriceAlert, Question, Strategy, StrategyPractice, StrategyRun, Thesis, Watched
 from tradingdesk.watching import watched
 
-from . import broker, screener
+from . import brief, broker, screener
 from . import queries as q
 from .ask import LONGEST_QUESTION, Asker, open_client
 from .charts import line_chart, spark
@@ -192,12 +192,24 @@ class Desk:
     # Screens. Each runs in a worker thread with its own read-only session.
 
     def home(self, request: Request, s: Session, now: datetime) -> Response:
-        return self.page("home.html", request, account=q.account(s, now), halts=q.halts(s),
-                         opens_with=self.settings.account.paper_equity_usd, overview=q.overview(s, now),
+        picked = request.query_params.get("news", "")
+        picked = picked if picked in ("bullish", "bearish") else ""
+        items = brief.stories(s, now, now - 2 * brief.WEEK)
+        recent = [i for i in items if i.seen > now - brief.RECENT]
+        account, forecasts, watching, industries = q.account(s, now), q.forecasts(s, now), q.watchlist(s, now), brief.industries(items, now)
+        funds = q.history(s, {i.fund for i in industries}, now.date() - timedelta(days=20), now)
+        for i in industries:
+            i.week = q.change(funds.get(i.fund), 5)
+        up, down = q.movers(s, now, count=100)
+        stocks = brief.to_watch(s, recent, now, forecasts=forecasts, watching=watching, movers=[*up, *down],
+                                held={p.ticker for p in account.positions} if account else set())
+        return self.page("home.html", request, account=account, halts=q.halts(s), today=now.astimezone(NEW_YORK).date(),
+                         opens_with=self.settings.account.paper_equity_usd, overview=q.overview(s, now), mood=brief.mood(recent),
+                         news=brief.top_news(recent, picked or None), picked=picked, stocks=stocks, industries=industries,
+                         topics=brief.rising_topics(s, now), indexes=q.funds(s, q.INDEXES, now), day_shown=q.latest_day(s, now),
                          themes=q.themes(s, now), calendar=q.calendar(s, self.settings, now),
-                         figures=q.figures(s, self.settings, now), forecasts=q.forecasts(s, now, limit=4),
-                         daily=q.daily(s, now, starting=self.runner.working()), watching=q.watchlist(s, now),
-                         trades_on=self.settings.daily.trade)
+                         figures=q.figures(s, self.settings, now), forecasts=forecasts[:4],
+                         daily=q.daily(s, now, starting=self.runner.working()), watching=watching, trades_on=self.settings.daily.trade)
 
     def themes(self, request: Request, s: Session, now: datetime) -> Response:
         return self.page("themes.html", request, themes=q.themes(s, now))
@@ -301,10 +313,16 @@ class Desk:
                          rising=rising, at=at, pages=-(-len(results) // screener.PAGE), day_shown=q.latest_day(s, now))
 
     def news(self, request: Request, s: Session, now: datetime) -> Response:
-        kind, important = request.query_params.get("kind"), request.query_params.get("only") == "important"
-        before = request.query_params.get("before", "")
-        items = q.news(s, now, kind=kind, important=important, before=int(before) if before.isdecimal() and len(before) < 18 else None)
-        return self.page("news.html", request, items=items, kind=kind, important=important, kinds=q.KINDS)
+        asked = request.query_params
+        kind, important, before = asked.get("kind"), asked.get("only") == "important", asked.get("before", "")
+        tone = asked.get("tone") if asked.get("tone") in ("bullish", "bearish") else None
+        industry, topic = asked.get("industry") if asked.get("industry") in brief.INDUSTRIES else None, asked.get("topic", "")[:40] or None
+        items = q.news(s, now, kind=kind, important=important, before=int(before) if before.isdecimal() and len(before) < 18 else None,
+                       sentiment=tone, industry=industry, topic=topic)
+        more = {"only": "important" if important else None, "tone": tone, "industry": industry, "topic": topic}
+        about = q.SECTORS[brief.INDUSTRIES[industry]].lower() if industry else topic and topic.replace("_", " ")
+        return self.page("news.html", request, items=items, kind=kind, important=important, kinds=q.KINDS, tone=tone, about=about,
+                         more=urlencode({k: v for k, v in more.items() if v}))
 
     def research(self, request: Request, s: Session, now: datetime) -> Response:
         return self.page("research.html", request, health=check_health(self.read, self.settings, self.env), runs=q.runs(s),

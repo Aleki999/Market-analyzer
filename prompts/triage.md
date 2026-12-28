@@ -7,6 +7,8 @@ For each item give:
 - real-world action: true only if someone did something, such as placing an order, filing a document, launching a product or changing a policy. A routine filing or an administrative notice does not count.
 - relevance from 0 to 3: 0 is noise, advertising or routine administration, 1 is background, 2 is worth a closer look, 3 could change the value of a company or industry
 - manipulation risk: low, medium or high. Promotion of a stock, price targets without a source and calls to buy together are high.
+- sentiment: bullish, bearish, mixed or neutral, for what the item means for the value of the companies or industry it is about, not for its tone. Use mixed when it helps some and hurts others, and neutral when the effect is unclear or the item is routine.
+- industry: the one stock market sector most affected, or none when the item is about the whole economy or no sector stands out
 
 Mark unusual behavior by ordinary businesses as relevance 2 or higher even when no stock is named. Example: a hospital group ordering backup generators for every site. These odd details are often the earliest sign of a new theme.
 

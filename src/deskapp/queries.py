@@ -709,7 +709,8 @@ KINDS = {"news": "News", "filing": "Company filings", "macro": "Government"}
 
 
 def news(session: Session, now: datetime, *, ticker: str | None = None, kind: str | None = None, important: bool = False,
-         before: int | None = None, limit: int = 40) -> list[Item]:
+         before: int | None = None, sentiment: str | None = None, industry: str | None = None, topic: str | None = None,
+         limit: int = 40) -> list[Item]:
     """Collected items, newest first, without near-copies. Social posts are only ever counted, never shown."""
     query = select(Evidence, Triage).outerjoin(Triage, Triage.evidence_id == Evidence.id).where(
         Evidence.kind.in_([kind] if kind in KINDS else list(KINDS)), Evidence.duplicate_of.is_(None),
@@ -718,12 +719,18 @@ def news(session: Session, now: datetime, *, ticker: str | None = None, kind: st
         query = query.where(or_(Evidence.tickers.contains([ticker]), Triage.tickers.contains([ticker])))
     if important:
         query = query.where(Triage.relevance == 3)
+    if sentiment:
+        query = query.where(Triage.sentiment == sentiment)
+    if industry:
+        query = query.where(Triage.industry == industry)
+    if topic:
+        query = query.where(Triage.topics.contains([topic]))
     if before:
         query = query.where(Evidence.id < before)
     rows = session.execute(query.order_by(Evidence.id.desc()).limit(limit)).all()
     return [Item(id=e.id, title=e.title, url=web_link(e.url), outlet=outlet(e), at=e.published_at or e.first_seen_at,
                  tickers=list(dict.fromkeys(t.tickers if t else e.tickers))[:4], important=bool(t and t.relevance == 3),
-                 kind=KINDS[e.kind]) for e, t in rows]
+                 kind=KINDS[e.kind], sentiment=t and t.sentiment) for e, t in rows]
 
 
 # --- the research itself

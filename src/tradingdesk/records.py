@@ -145,6 +145,11 @@ EventType = Literal["policy", "economic_data", "earnings", "product", "supply", 
                     "security_incident", "personnel", "opinion", "other"]
 
 
+Sentiment = Literal["bullish", "bearish", "mixed", "neutral"]
+Industry = Literal["materials", "communication", "energy", "financials", "industrials", "technology", "consumer_staples",
+                   "real_estate", "utilities", "health_care", "consumer_discretionary", "none"]
+
+
 class TriagedItem(Record):
     evidence_id: int
     topics: list[str] = Field(description="At most 3")
@@ -153,6 +158,8 @@ class TriagedItem(Record):
     real_world_action: bool
     relevance: int = Field(ge=0, le=3)
     manipulation_risk: Literal["low", "medium", "high"]
+    sentiment: Sentiment
+    industry: Industry
 
 
 class TriageReport(Record):

@@ -125,9 +125,9 @@
 {% macro news_list(items) %}
 <ul class="news">
 {% for n in items %}
-  <li><div>{% if n.url %}<a class="title" href="{{ n.url }}" target="_blank" rel="noopener noreferrer">{{ n.title }}</a>{% else %}<span class="title">{{ n.title }}</span>{% endif %}
+  <li><div>{{ tone_tag(n.sentiment) }}{% if n.url %}<a class="title" href="{{ n.url }}" target="_blank" rel="noopener noreferrer">{{ n.title }}</a>{% else %}<span class="title">{{ n.title }}</span>{% endif %}
   <p>{{ n.outlet }}, {{ n.at|ago }}{% if n.important %} <b>Important</b>{% endif %}</p></div>
-  <div class="chips">{% for t in n.tickers %}<a class="chip" href="/company/{{ t|urlencode }}">{{ t }}</a>{% endfor %}</div></li>
+  <div class="chips">{% for t in n.tickers[:4] %}<a class="chip" href="/company/{{ t|urlencode }}">{{ t }}</a>{% endfor %}</div></li>
 {% endfor %}
 </ul>
 {% endmacro %}
@@ -161,4 +161,17 @@
 {% macro practice_list(items, named=True) %}
 <ul class="list">{% for p in items %}<li><a class="row" href="/strategies/practice/{{ p.id }}"><span class="grow"><b>{{ p.name if named else p.tickers|join(", ") }}</b><small>{% if named %}{{ p.tickers|join(", ") }}, {% endif %}{% if p.ended_on %}stopped {{ p.ended_on|day }}{% else %}from {{ p.begins|day }}{% endif %}</small></span>
 <span class="end">{% if p.shown and p.shown.result.days %}{{ (p.shown.result.equity[-1])|money(False) }}<small>{{ move(p.shown.result.own.growth) }}</small>{% elif p.shown %}<span class="quiet">Waiting for its first day</span>{% elif p.last %}{{ run_says(p.last) }}{% endif %}</span></a></li>{% endfor %}</ul>
+{% endmacro %}
+
+{# What a story means for the companies in it, always with a word and a sign besides the color. #}
+{% macro tone_tag(sentiment) %}{% if sentiment and sentiment != "neutral" %}<span class="tone {{ sentiment }}">{{ {"bullish": "Bullish", "bearish": "Bearish", "mixed": "Mixed"}[sentiment] }}</span>{% endif %}{% endmacro %}
+
+{% macro lean_bar(m) %}<span class="lean" role="img" aria-label="{{ m.up }} bullish, {{ m.other }} neutral or mixed, {{ m.down }} bearish">{% for name, n in [("up", m.up), ("other", m.other), ("down", m.down)] if n %}<i class="{{ name }}" style="flex:{{ n }}"></i>{% endfor %}</span>{% endmacro %}
+
+{% macro lean_key() %}<p class="leankey"><span><i class="up"></i>Bullish</span><span><i class="other"></i>Neutral or mixed</span><span><i class="down"></i>Bearish</span></p>{% endmacro %}
+
+{% macro leaning(m, what) %}
+<div class="leaning">{{ lean_bar(m) }}
+<p class="leankey"><span><i class="up"></i><b>{{ m.up }}</b> bullish</span><span><i class="other"></i><b>{{ m.other }}</b> neutral or mixed</span><span><i class="down"></i><b>{{ m.down }}</b> bearish</span></p>
+<p class="quiet">Of {{ m.marked }} {{ what }}{% if m.unmarked %}. {{ m.unmarked }} more {{ "isn't" if m.unmarked == 1 else "aren't" }} marked{% endif %}</p></div>
 {% endmacro %}

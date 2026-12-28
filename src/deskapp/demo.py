@@ -25,8 +25,8 @@ from tradingdesk.paper import settle
 from tradingdesk.risk import price_tick
 from tradingdesk.tables import (
     AgentRun, Asset, Bar, CalendarEvent, Candidate, ChainLink, CollectorRun, CompanyRelation, DailyRun,
-    DailyStep, Observation, Order, OwnerGoals, PriceAlert, Proposal, Question, RiskDecision, Strategy, StrategyPractice, StrategyRun, Theme, ThemeChain, ThemeUpdate, Thesis, Triage, Verdict,
-    Watched,
+    DailyStep, Observation, Order, OwnerGoals, PriceAlert, Proposal, Question, RiskDecision, Signal, Strategy, StrategyPractice, StrategyRun, Theme, ThemeChain, ThemeUpdate, Thesis, Triage,
+    Verdict, Watched,
 )
 
 from .lab import EXAMPLES, task
@@ -94,6 +94,40 @@ NEWS = [
      "The committee left its target range unchanged and said it wants to see more progress on inflation.", 5),
     (None, "Labor report", "Hiring cooled again in November",
      "Employers added 71,000 jobs in November, fewer than in October.", 9)]
+
+# What triage says about each item above: sentiment, industry, topic.
+MARKS = [("bullish", "industrials", "transformer_shortage"), ("bullish", "industrials", "transformer_shortage"), ("bullish", "materials", "electrical_steel"),
+         ("neutral", "materials", "electrical_steel"), ("bullish", "materials", "transformer_shortage"), ("bullish", "industrials", "grid_spending"),
+         ("bullish", "industrials", "lead_pipe_replacement"), ("neutral", "industrials", "lead_pipe_replacement"), ("bullish", "industrials", "lead_pipe_replacement"),
+         ("bullish", "health_care", "weight_loss_tablets"), ("bearish", "consumer_staples", "weight_loss_tablets"), ("bearish", "industrials", "shipping_rates"),
+         ("bullish", "industrials", "drone_delivery"), ("bullish", "consumer_staples", "drone_delivery"), ("neutral", "none", "interest_rates"),
+         ("bearish", "none", "hiring")]
+
+# More stories for the home page's brief: ticker, outlet, title, age in days, sentiment, industry, topic, relevance.
+SHORT_NEWS = [
+    (None, "Harbor Notes", "Port reopens its second terminal", 2.8, None, None, "shipping_rates", 2),  # tagged before marks were asked for
+    ("MDWL", "Pharma Current", "Insurer adds Meadowell's weight-loss tablet to its standard plan", .2, "bullish", "health_care", "weight_loss_tablets", 3),
+    ("CELL", "Battery Report", "Cellwright delays its Ohio plant by nine months", .4, "bearish", "industrials", "battery_plants", 3),
+    ("PNTN", "Harbor Notes", "Container prices fall for the third week in a row", .5, "bearish", "industrials", "shipping_rates", 2),
+    ("SNKR", "Retail Brief", "Sunday Snacks cuts its sales outlook for the spring", .7, "bearish", "consumer_staples", "weight_loss_tablets", 3),
+    ("PRWS", "Grid Weekly", "Three utilities order switchgear two years ahead", .9, "bullish", "industrials", "grid_spending", 2),
+    (None, "Energy desk", "Gas storage ends the year well above normal", 1.2, "bearish", "energy", "gas_storage", 2),
+    ("ORAX", "Pharma Current", "Capsule makers run night shifts to keep up with tablet demand", 1.4, "bullish", "health_care", "weight_loss_tablets", 2),
+    (None, "Chip Ledger", "Memory prices rise again as data centers stock up", 1.6, "bullish", "technology", "memory_prices", 2),
+    (None, "Chip Ledger", "New export rules cover older chip tools", 1.9, "mixed", "technology", "export_rules", 2),
+    ("RURL", "Health Wire", "Rural pharmacies win a higher refund rate", 2.2, "bullish", "health_care", "pharmacy_refunds", 2),
+    (None, "Cloud Notes", "Cloud companies lift next year's building plans", 2.6, "bullish", "technology", "data_centers", 2),
+    (None, "Utility Watch", "Regulator approves faster grid connections", 3.4, "bullish", "utilities", "grid_spending", 2),
+    (None, "Utility Watch", "Power demand forecast raised for the third time this year", 4.5, "bullish", "utilities", "grid_spending", 2),
+    (None, "Energy desk", "Two refineries shut for repairs", 5.1, "mixed", "energy", "refinery_outages", 2),
+    (None, "Utility Watch", "Storm repairs push up costs for two utilities", 5.6, "bearish", "utilities", "storm_damage", 2),
+    (None, "Energy desk", "Drillers cut rigs for a fifth week", 6.2, "bearish", "energy", "drilling", 2),
+    (None, "Bank Review", "Lenders loosen terms for small firms", 7.5, "bullish", "financials", "bank_lending", 2),
+    (None, "Bank Review", "Card losses level off", 8.4, "bullish", "financials", "card_losses", 2),
+    (None, "Energy desk", "Oil slips on larger stocks", 9.2, "bearish", "energy", "oil_stocks", 2),
+    (None, "Bank Review", "Regional banks raise reserves for offices", 10.3, "bearish", "financials", "office_loans", 2),
+    (None, "Energy desk", "Pipeline returns to full pressure", 11.5, "bullish", "energy", "pipelines", 2),
+    (None, "Chip Ledger", "Phone makers trim chip orders", 12.4, "bearish", "technology", "phone_demand", 2)]
 
 THEMES = [
     dict(name="Data centers are outgrowing the power grid", stage="building", direction="bullish", confidence=.78,
@@ -229,9 +263,11 @@ def fill(sessions: sessionmaker[Session], settings: Settings, now: datetime) -> 
         overview = [{"area": area, "claims": [_claim(evidence, i, said) for i, said in facts]} for area, facts in OVERVIEW]
         run = _run(s, "macro_themes", now - timedelta(hours=2, minutes=5), minutes=3, output={
             "overview": overview, "upcoming": [], "themes": [], "ended": []})
-        s.add_all(Triage(run_id=run.id, evidence_id=i, seen_at=now - timedelta(hours=1), topics=["sample"],
+        s.add_all(Triage(run_id=run.id, evidence_id=i, seen_at=now - timedelta(hours=1), topics=[MARKS[n][2]],
                          tickers=[t] if t else [], rejected_tickers=[], event_type="other", real_world_action=True,
-                         relevance=3 - (n % 2), manipulation_risk="low") for n, ((t, *_), i) in enumerate(zip(NEWS, evidence)))
+                         relevance=3 - (n % 2), manipulation_risk="low", sentiment=MARKS[n][0], industry=MARKS[n][1])
+                  for n, ((t, *_), i) in enumerate(zip(NEWS, evidence)))
+        _short_news(s, run, now)
         themes = _themes(s, run, evidence, now)
         links = _chains(s, themes, evidence, now)
         _candidates(s, settings, links, now)
@@ -301,6 +337,20 @@ def _news(s: Session, index: int, now: datetime) -> int:
     return add_evidence(s, source="sample", kind="news", url=f"https://example.com/news/{index + 1}", author=outlet,
                         title=title, text=f"{title}. {sentence}", published_at=at, first_seen_at=at,
                         tickers=[ticker] if ticker else [])[0]
+
+
+def _short_news(s: Session, run: AgentRun, now: datetime) -> None:
+    for n, (ticker, outlet, title, age, sentiment, industry, topic, relevance) in enumerate(SHORT_NEWS):
+        at = now - timedelta(days=age)
+        item, _ = add_evidence(s, source="sample", kind="news", url=f"https://example.com/brief/{n + 1}", author=outlet, title=title, text=f"{title}.",
+                               published_at=at, first_seen_at=at, tickers=[ticker] if ticker else [])
+        s.add(Triage(run_id=run.id, evidence_id=item, seen_at=now - timedelta(hours=1), topics=[topic], tickers=[ticker] if ticker else [],
+                     rejected_tickers=[], event_type="other", real_world_action=True, relevance=relevance, manipulation_risk="low",
+                     sentiment=sentiment, industry=industry))
+    for topic, count, usual, value in (("transformer_shortage", 14, 4.2, 4.8), ("weight_loss_tablets", 11, 4.0, 3.5), ("lead_pipe_replacement", 6, 1.7, 3.3),
+                                       ("shipping_rates", 9, 4.6, 2.1), ("interest_rates", 12, 11.0, .3)):
+        s.add(Signal(as_of=now - timedelta(minutes=50), entity_type="topic", entity=topic, name="mention_z", source="sample", value=value,
+                     detail={"count": count, "expected": usual, "baseline_days": 28}))
 
 
 def _claim(evidence: list[int], index: int, statement: str | None = None) -> dict:

@@ -2,6 +2,7 @@
 
 from datetime import date, datetime
 from decimal import Decimal
+from typing import get_args
 
 from sqlalchemy import (
     BigInteger, CheckConstraint, DateTime, ForeignKey, Identity, Index, MetaData, Numeric, String,
@@ -9,6 +10,8 @@ from sqlalchemy import (
 )
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+from .records import Industry, Sentiment
 
 EVIDENCE_KINDS = ("news", "filing", "macro", "social", "web", "test")
 
@@ -205,6 +208,8 @@ class Triage(Base):
         UniqueConstraint("evidence_id"),
         CheckConstraint("relevance between 0 and 3", name="relevance"),
         CheckConstraint(one_of("manipulation_risk", "low", "medium", "high"), name="manipulation_risk"),
+        CheckConstraint(one_of("sentiment", *get_args(Sentiment)), name="sentiment"),
+        CheckConstraint(one_of("industry", *get_args(Industry)), name="industry"),
         Index(None, "seen_at"),
     )
 
@@ -219,6 +224,9 @@ class Triage(Base):
     relevance: Mapped[int]
     manipulation_risk: Mapped[str]
     copy_key: Mapped[str | None]  # equal for social posts with the same words
+    # Only for the app's daily brief. Null for items tagged before these were asked for.
+    sentiment: Mapped[str | None]  # what the item means for the value of the companies or industry it is about
+    industry: Mapped[str | None]
 
 
 class Signal(Base):
