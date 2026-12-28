@@ -195,6 +195,21 @@
 <p class="notice calm">{% if estimated %}Where a company is listed in the US too, its price here can be a close estimate: the US price in Canadian dollars at the Bank of Canada's rate of that day. Its own page says so. Check the price in Toronto with your broker before you trade. {% endif %}The app doesn't trade Canadian stocks, so you place these trades yourself.</p>
 {% endmacro %}
 
+{% macro estimates(estimated) %}{% if estimated %}<p class="quiet after">Some Canadian prices are close estimates from the US price. The company's page says which.</p>{% endif %}{% endmacro %}
+
+{# The stocks the owner really holds in one country, with what they are worth. #}
+{% macro owned(rows, whose) %}
+{% if rows %}<ul class="list">{% for r in rows %}<li><a class="row" href="/company/{{ r.listed|urlencode }}"><span class="grow"><b>{{ r.title }}</b><small>{{ r.listed }}</small></span><span class="end num">{{ r.shown|price(r.listed) }}{% if r.gain_pct is not none %}<small>{{ move(r.gain_pct) }}</small>{% endif %}</span></a></li>{% endfor %}</ul>
+<p class="quiet after">What each is worth now, and the gain against what you paid.</p>
+{% else %}<p class="empty">No {{ whose }} stocks yet. <a href="/holdings">Import your holdings</a> from a file to see them here.</p>{% endif %}
+{% endmacro %}
+
+{# The buttons above a deck. Each belongs to the .part with the id "part-" and its key. Without the script, the parts are stacked. #}
+{% macro sections(names) %}
+<nav class="parts" aria-label="Sections"><i class="pill" hidden></i>{% for key, name in names %}<a href="#part-{{ key }}">{{ name }}</a>{% endfor %}</nav>
+<noscript><style>.deck{display:block;overflow:visible}.part{min-height:0!important;margin-bottom:52px}</style></noscript>
+{% endmacro %}
+
 {% macro stock_rows(items) %}
 <ul class="list">{% for m in items %}<li><a class="row" href="/company/{{ m.ticker|urlencode }}"><span class="grow"><b>{{ m.name }}</b><small>{{ m.ticker }}</small></span><span class="end num">{{ m.price|price(m.ticker) }}<small>{{ move(m.day) }}</small></span></a></li>{% endfor %}</ul>
 {% endmacro %}

@@ -126,7 +126,7 @@ def test_home_and_news_show_the_marks(sessions, settings, story):
     filled = app.get("/").text
     assert "The news leans bullish" in filled and "Trending industries" in filled and "Transformer shortage" in filled
     bearish = app.get("/?news=bearish").text
-    news = bearish[bearish.index('id="news"'):bearish.index("Stocks to watch")]
+    news = bearish[bearish.index('id="stories"'):bearish.index('id="part-stocks"')]
     assert "tone bearish" in news and "tone bullish" not in news
     listed = app.get("/news?tone=bearish").text
     assert "tone bearish" in listed and "tone bullish" not in listed

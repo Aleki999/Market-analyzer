@@ -102,6 +102,92 @@
     }
   });
 
+  // A deck: its parts lie side by side, each with a button. A press slides to a part, and so does a swipe.
+  for (const deck of document.querySelectorAll(".deck")) {
+    const bar = document.querySelector(".parts"), pill = bar.querySelector(".pill");
+    const links = [...bar.querySelectorAll("a")], parts = [...deck.children];
+    const calm = matchMedia("(prefers-reduced-motion: reduce)");
+    const width = () => deck.getBoundingClientRect().width;
+    const between = (a, b, share) => a + (b - a) * share;
+    let now = 0, moving = null, timer;
+
+    const asked = () => parts.findIndex((part) => part.id === `part-${location.hash.replace(/^#(part-)?/, "")}`);
+    // How far the page is scrolled past the top of the deck.
+    const passed = () => Math.max(0, bar.getBoundingClientRect().bottom - deck.getBoundingClientRect().top);
+
+    const toTop = (behavior = "instant") => window.scrollTo({top: scrollY + deck.getBoundingClientRect().top - bar.offsetHeight, behavior: calm.matches ? "instant" : behavior});
+
+    // The mark follows the finger from one button to the next, and the row of buttons moves along.
+    const mark = () => {
+      const at = Math.max(0, Math.min(parts.length - 1, deck.scrollLeft / width()));
+      const from = links[Math.floor(at)], to = links[Math.ceil(at)], share = at % 1;
+      const left = between(from.offsetLeft, to.offsetLeft, share), wide = between(from.offsetWidth, to.offsetWidth, share);
+      pill.hidden = false;
+      pill.style.width = `${wide}px`;
+      pill.style.transform = `translateX(${left}px)`;
+      bar.scrollLeft = left + wide / 2 - bar.clientWidth / 2;
+      links.forEach((link, i) => i === Math.round(at) ? link.setAttribute("aria-current", "true") : link.removeAttribute("aria-current"));
+      return at;
+    };
+    const rest = (index) => {
+      const back = index !== now && passed() > 0;
+      now = index;
+      moving = null;
+      parts.forEach((part, i) => { part.inert = i !== index; part.style.transform = ""; });
+      deck.style.height = `${parts[index].offsetHeight}px`;
+      if (back) toTop();
+    };
+    const remember = () => {
+      const key = parts[now].id.slice(5);
+      history.replaceState(history.state, "", `#${key}`);
+      for (const link of document.querySelectorAll(".switch a")) link.hash = key;
+    };
+    const settle = () => {
+      const at = deck.scrollLeft / width(), index = Math.round(at);
+      if (!moving || Math.abs(at - index) * width() > 2) return;
+      const changed = index !== now;
+      rest(index);
+      if (changed) remember();
+    };
+    deck.addEventListener("scroll", () => {
+      const at = mark();
+      if (!moving) {
+        if (Math.abs(at - now) * width() <= 2) return;
+        // The other parts move down to where the page is, so that each comes in from its top.
+        moving = {down: passed(), heights: parts.map((part) => part.offsetHeight), height: 0};
+        parts.forEach((part, i) => { part.inert = false; part.style.transform = i === now ? "" : `translateY(${moving.down}px)`; });
+      }
+      const seen = [now, Math.floor(at), Math.ceil(at)].map((i) => moving.heights[i] + (i === now ? 0 : moving.down));
+      const height = Math.max(moving.height, ...seen);
+      if (height !== moving.height) deck.style.height = `${moving.height = height}px`;
+      clearTimeout(timer);
+      timer = setTimeout(settle, 120);
+    }, {passive: true});
+    deck.addEventListener("scrollend", settle);
+
+    const go = (index, behavior) => deck.scrollTo({left: index * width(), behavior: calm.matches ? "instant" : behavior});
+    links.forEach((link, i) => link.addEventListener("click", (e) => {
+      if (e.ctrlKey || e.metaKey || e.shiftKey) return;
+      e.preventDefault();
+      if (i === now && !moving && passed()) toTop("smooth");
+      go(i, "smooth");
+    }));
+    window.addEventListener("hashchange", () => { if (asked() >= 0) go(asked(), "smooth"); });
+
+    const fit = () => { go(now, "instant"); mark(); rest(now); };
+    now = Math.max(0, asked());
+    fit();
+    // An address with the part's full id, as the filters of the news have, also moves the page down to it.
+    if (location.hash === `#${parts[now].id}`) toTop();
+    if (asked() >= 0) remember();
+    // A phone also reports a new size when its address bar hides, which must not stop a swipe.
+    let wide = width();
+    window.addEventListener("resize", () => { if (width() !== wide) { wide = width(); fit(); } });
+    document.fonts.ready.then(mark);
+    const sizes = new ResizeObserver(() => { if (!moving) deck.style.height = `${parts[now].offsetHeight}px`; });
+    parts.forEach((part) => sizes.observe(part));
+  }
+
   // While the research works, its part of the page is read again every few seconds.
   const follow = () => setTimeout(async () => {
     const old = document.querySelector("[data-live]");

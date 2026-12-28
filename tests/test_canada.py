@@ -1,6 +1,7 @@
 """Canadian stocks: their collectors with stand-in replies, and the Canadian side of the app on sample data."""
 
 import json
+import re
 from datetime import UTC, date, datetime, timedelta
 
 import httpx
@@ -209,6 +210,23 @@ def test_the_switch_is_remembered_and_splits_the_pages(filled, settings):
     assert "Toronto-listed" in pages["/screener"] and "Havelock Cable" in pages["/forecasts"] and "Brasswell" not in pages["/forecasts"]
     assert "S&amp;P/TSX 60" in pages["/ask"] and "Lighterage" not in pages["/ask"].split("Earlier questions")[0]
     assert "The news leans" in app.get("/?market=us").text and "The news leans" in app.get("/?market=nonsense").text
+
+
+def test_every_section_of_home_has_a_button(filled, settings):
+    app = open_app(filled, settings, demo=True)
+    for market in ("us", "ca"):
+        page = app.get(f"/?market={market}").text
+        buttons, parts = re.findall(r'<a href="#(part-\w+)"', page), re.findall(r'<div class="part[^"]*" id="(part-\w+)"', page)
+        assert buttons == parts and len(parts) == len(set(parts)) == 8 and {"part-news", "part-own", "part-watch"} <= set(parts)
+        own = page[page.index('id="part-own"'):page.index('id="part-watch"')]
+        assert ("/company/MAPL.TO" in own) == (market == "ca") and ("/company/SPY" in own) == (market == "us")
+
+
+def test_home_works_before_anything_is_collected(sessions, settings):
+    app = open_app(sessions, settings)
+    assert "No US stocks yet" in app.get("/").text and "No confirmed breaking news" in app.get("/").text
+    canadian = app.get("/?market=ca").text
+    assert "No Canadian stocks yet" in canadian and "No recent prices yet" in canadian and "No known dates" in canadian
 
 
 def test_a_company_page_names_its_currency_and_other_listing(filled, settings):

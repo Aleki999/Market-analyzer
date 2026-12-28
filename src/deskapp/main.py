@@ -41,7 +41,7 @@ from tradingdesk.posts import MARKET_NAMES, SOURCE
 from tradingdesk.tables import (
     Asset, HoldingsImport, Note, OwnerGoals, PriceAlert, Question, Strategy, StrategyPractice, StrategyRun, Thesis, Watched,
 )
-from tradingdesk.watching import held_rows, watched
+from tradingdesk.watching import watched
 
 from . import brief, broker, deals, holdings, optionprices, options, screener
 from . import queries as q
@@ -233,11 +233,12 @@ class Desk:
         up, down = q.movers(s, now, count=100)
         held = {p.ticker for p in account.positions} if account else set()
         stocks = brief.to_watch(s, recent, now, forecasts=forecasts, watching=watching, movers=[*up, *down], held=held)
-        return self.page("home.html", request, account=account, halts=q.halts(s), today=now.astimezone(NEW_YORK).date(),
+        owned = [r for r in q.holdings(s, "USD", now).rows if r.listed and not canada.is_canadian(r.listed)]
+        return self.page("home.html", request, account=account, owned=owned, halts=q.halts(s), today=now.astimezone(NEW_YORK).date(),
                          opens_with=self.settings.account.paper_equity_usd, overview=q.overview(s, now), mood=brief.mood(recent),
                          fresh=q.breaking_events(s, now, since=now - timedelta(hours=24), confirmed=True, limit=3), news=brief.top_news(recent, picked or None), picked=picked, stocks=stocks, industries=industries,
                          topics=brief.rising_topics(s, now), fear=q.market_fear(s, now), indexes=q.funds(s, q.INDEXES, now), day_shown=q.latest_day(s, now),
-                         themes=q.themes(s, now), calendar=sorted([*q.calendar(s, self.settings, now), *q.coming_events(s, {w.ticker for w in watching} | held | {h for _, r in held_rows(s) if (h := r["listed"]) and not canada.is_canadian(h)}, now)], key=lambda e: e.day),
+                         themes=q.themes(s, now), calendar=sorted([*q.calendar(s, self.settings, now), *q.coming_events(s, {w.ticker for w in watching} | held | {r.listed for r in owned}, now)], key=lambda e: e.day),
                          figures=q.figures(s, self.settings, now), forecasts=forecasts[:4],
                          daily=q.daily(s, now, starting=self.runner.working()), watching=watching, trades_on=self.settings.daily.trade)
 
