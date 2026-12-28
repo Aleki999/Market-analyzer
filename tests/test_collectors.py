@@ -296,7 +296,7 @@ def test_sec_facts_are_public_the_day_after_filing(sessions, settings, env, web)
 
 
 def test_fred_keeps_every_revision(sessions, settings, env, web):
-    settings.fred_series = ["PAYEMS"]
+    settings.fred_series, settings.fred_market_series = ["PAYEMS"], []
     web.add("stlouisfed", {"count": 3, "observations": [
         {"date": "2026-10-01", "realtime_start": "2026-11-06", "realtime_end": "2026-12-03", "value": "100"},
         {"date": "2026-10-01", "realtime_start": "2026-12-04", "realtime_end": "9999-12-31", "value": "90"},

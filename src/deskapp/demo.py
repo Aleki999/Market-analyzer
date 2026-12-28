@@ -258,6 +258,7 @@ def fill(sessions: sessionmaker[Session], settings: Settings, now: datetime) -> 
         run = _run(s, "macro_research", now - timedelta(hours=2, minutes=9), minutes=4)
         evidence = [_news(s, i, now) for i in range(len(NEWS))]
         _figures(s, now)
+        _market(s, now)
         _accounts(s, now)
         _watchlist(s, days, now)
         overview = [{"area": area, "claims": [_claim(evidence, i, said) for i, said in facts]} for area, facts in OVERVIEW]
@@ -355,6 +356,25 @@ def _short_news(s: Session, run: AgentRun, now: datetime) -> None:
 
 def _claim(evidence: list[int], index: int, statement: str | None = None) -> dict:
     return {"statement": statement or NEWS[index][3], "evidence_id": evidence[index], "quote": NEWS[index][3]}
+
+
+def _market(s: Session, now: datetime) -> None:
+    """An invented VIX and high-yield spread that rise when the sample S&P 500 swings and falls."""
+    rng = random.Random(11)
+    rows = [(start.astimezone(NEW_YORK).date(), close) for start, close in
+            s.query(Bar.start, Bar.close).filter(Bar.symbol == "SPY").order_by(Bar.start)]
+    while rows[0][0] > now.date() - timedelta(days=580):  # further back than the sample prices go
+        day, close = rows[0]
+        rows.insert(0, (day - timedelta(days=3 if day.weekday() == 0 else 1), close / (1 + rng.gauss(.0004, .007))))
+    closes = [close for _, close in rows]
+    for i in range(20, len(rows)):
+        day = rows[i][0]
+        moves = [closes[j] / closes[j - 1] - 1 for j in range(i - 14, i + 1)]
+        nerves = 1600 * (sum(m * m for m in moves) / len(moves)) ** .5 - 60 * sum(moves)
+        for series, value in (("SP500", closes[i] * 10), ("VIXCLS", max(10.5, 5 + nerves * .9 + rng.gauss(0, .5))),
+                              ("BAMLH0A0HYM2", 2.6 + nerves * .04 + rng.gauss(0, .03))):
+            s.add(Observation(source="fred", series=series, period_start=day, period_end=day, value=round(value, 2),
+                              first_seen_at=new_york(day, 23)))
 
 
 def _figures(s: Session, now: datetime) -> None:

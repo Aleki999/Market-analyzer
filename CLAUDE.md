@@ -55,6 +55,7 @@ Models: claude-haiku-5-5 for triage, claude-opus-5-6 for all other agents. Check
 - Write the app's texts in plain words for someone who doesn't know the pipeline. A new step in `STEPS` needs a name in `STEP_NAMES`, and a new collector one in `SOURCES`.
 - The app never shows the text of a social post.
 - `sentiment` and `industry` in `triage` are only for the app's brief (`brief.py`), and null means tagged before they existed, never neutral. They are the sentiment of the news, not a forecast, so keep them out of the signals and the other agents.
+- `fear.py` works out the fear score from stored figures, and a missing or old part is left out, never guessed. The figures only it needs are in `fred_market_series`. Keep them and the score away from the agents.
 - Industries in the brief are compared by their share of the stories, not by counts, because some sources are read only up to a limit.
 - `desk-app --demo` must work after every change to a table, since the app's tests use its sample data.
 - `ask.py` answers the owner's questions through `run_agent`, for at most `ask.rounds` calls. Code gives it named `records` and checks quotes and numbers. Give it percentages ready-made, never let it do arithmetic, and give it nothing that can write.

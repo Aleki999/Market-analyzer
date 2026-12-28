@@ -206,7 +206,7 @@ class Desk:
         return self.page("home.html", request, account=account, halts=q.halts(s), today=now.astimezone(NEW_YORK).date(),
                          opens_with=self.settings.account.paper_equity_usd, overview=q.overview(s, now), mood=brief.mood(recent),
                          news=brief.top_news(recent, picked or None), picked=picked, stocks=stocks, industries=industries,
-                         topics=brief.rising_topics(s, now), indexes=q.funds(s, q.INDEXES, now), day_shown=q.latest_day(s, now),
+                         topics=brief.rising_topics(s, now), fear=q.market_fear(s, now), indexes=q.funds(s, q.INDEXES, now), day_shown=q.latest_day(s, now),
                          themes=q.themes(s, now), calendar=q.calendar(s, self.settings, now),
                          figures=q.figures(s, self.settings, now), forecasts=forecasts[:4],
                          daily=q.daily(s, now, starting=self.runner.working()), watching=watching, trades_on=self.settings.daily.trade)

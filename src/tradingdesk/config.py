@@ -173,6 +173,7 @@ class Settings(Strict):
     social_text_days: int = Field(gt=0)
     benchmarks: list[str]
     fred_series: list[str]
+    fred_market_series: list[str]
     fred_vintages_from: date
     triage: TriageConfig
     signals: SignalConfig

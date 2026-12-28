@@ -32,7 +32,7 @@ from tradingdesk.tables import (
 from tradingdesk.trading import account_now, market_now
 from tradingdesk.watching import reached, restated, watched
 
-from . import financials
+from . import fear, financials
 from .result_chart import result_chart
 from .stockchart import Day
 
@@ -488,6 +488,18 @@ def funds(session: Session, wanted: dict[str, str], now: datetime) -> list[Item]
     prices = history(session, wanted, now.date() - timedelta(days=100), now)
     return [Item(ticker=t, name=name, price=prices[t][-1][1], day=change(prices[t], 1), month=change(prices[t], 20),
                  values=[c for _, c in prices[t]][-60:]) for t, name in wanted.items() if t in prices]
+
+
+def market_fear(session: Session, now: datetime) -> Item | None:
+    """How nervous the market is, from the VIX, the S&P 500, the high-yield spread and the industries' funds."""
+    known: dict[str, dict[date, float]] = defaultdict(dict)
+    for series, day, value in session.execute(select(Observation.series, Observation.period_end, Observation.value).where(
+            Observation.source == "fred", Observation.series.in_(("VIXCLS", "SP500", "BAMLH0A0HYM2")), Observation.first_seen_at <= now,
+            Observation.period_end > now.date() - timedelta(days=600)).order_by(Observation.period_end, Observation.version)):
+        known[series][day] = float(value)  # the last revision wins
+    funds = history(session, SECTORS, now.date() - timedelta(days=110), now)
+    return fear.reading(now.astimezone(NEW_YORK).date(), *(list(known[s].items()) for s in ("VIXCLS", "SP500", "BAMLH0A0HYM2")),
+                        list(funds.values()))
 
 
 def movers(session: Session, now: datetime, count: int = 8) -> tuple[list[Item], list[Item]]:
