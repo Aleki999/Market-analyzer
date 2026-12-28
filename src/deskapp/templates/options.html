@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% import "parts.html" as ui with context %}
+{% block title %}Options on {{ company }}{% endblock %}
+{% block main %}
+<section class="hero"><p class="label">{{ ticker }}</p><h1>{{ company }}</h1>
+{{ ui.company_tabs(ticker, "/options") }}</section>
+{% if problem %}<p class="notice" role="alert">{{ problem }}</p>{% endif %}
+{% if missing %}<p class="empty after">{{ missing }}</p>{% else %}
+<p class="lede">{{ plans[plan][1] }}</p>
+<nav class="ranges slide" aria-label="Plan">{% for key, (name, _, _) in plans.items() %}<a href="?plan={{ key }}&amp;until={{ until }}"{% if key == plan %} aria-current="true"{% endif %}>{{ name }}</a>{% endfor %}</nav>
+<dl class="figures grid">
+  <div><dt>{{ "You pay" if a.cost >= 0 else "You are paid" }}</dt><dd>{{ a.cost|abs|money(False) }}<small>{{ "for 100 shares and the option" if plan in ("covered_call", "protective_put") else ("for one contract, 100 shares" if legs|length == 1 else "for one contract of each, 100 shares") }}</small></dd></div>
+  <div><dt>Most you can gain</dt><dd>{{ "No limit" if a.best is none else a.best|money(False) }}</dd></div>
+  <div><dt>Most you can lose</dt><dd class="wrong">{{ "No limit" if a.worst is none else (-a.worst)|money(False) }}</dd></div>
+  <div><dt>Break-even</dt><dd>{% if a.evens %}{% for e in a.evens %}{{ e|money }}{{ " and " if not loop.last }}{% endfor %}{% else %}–{% endif %}<small>the stock is at {{ m.price|money }}</small></dd></div>
+  <div><dt>Chance of any gain</dt><dd>{{ a.chance|share }}<small>if the stock swings as assumed, with no view on its direction</small></dd></div>
+</dl>
+<figure class="chart stock" data-chart data-slots>
+  <p class="legend"><span><i></i>On the last day, {{ until|day }}</span><span><i class="other"></i>Today, by the formula</span></p>
+  <div class="plot" aria-label="Gain or loss at each price of the stock">{{ ui.panel(picture.panel, "main") }}<span class="base" style="top:{{ picture.zero }}%"></span><span class="now" style="left:{{ picture.here }}%"></span><span class="cursor" hidden><i></i><b></b></span></div>
+  <figcaption><span>Stock at {{ picture.low|money }}</span><span>now {{ m.price|money }}</span><span>{{ picture.high|money }}</span></figcaption>
+  <script type="application/json">{{ picture.data|safe }}</script>
+</figure>
+<section><h2>Change the plan</h2>
+<form action="/company/{{ ticker|urlencode }}/options" class="legs"><input type="hidden" name="plan" value="{{ plan }}">
+<div class="two"><div class="field"><label for="until">Last day of the options</label><input id="until" type="date" name="until" value="{{ until }}" min="{{ today }}"></div>
+<div class="field"><label for="swings">Yearly swings</label><span class="with"><input id="swings" name="swings" inputmode="decimal" value="{{ "%.0f"|format(100 * assumed.swings) }}" maxlength="6">%</span><small>The past 60 trading days had {{ "%.0f"|format(100 * m.swings) }}%</small></div></div>
+{% for g in legs %}<fieldset class="leg"><legend>{{ "Buy" if g.bought else "Sell" }} {{ "100 shares" if g.kind == "stock" else "a " ~ g.kind }}</legend>
+{% if g.kind == "stock" %}<p class="quiet">At the last close, {{ g.strike|money }}.</p>{% else %}<div class="two"><div class="field"><label for="k{{ g.i }}">Strike</label><span class="with">$<input id="k{{ g.i }}" name="k{{ g.i }}" inputmode="decimal" value="{{ "%g"|format(g.strike) }}" maxlength="10"></span></div>
+<div class="field"><label for="p{{ g.i }}">Price per share</label><span class="with">$<input id="p{{ g.i }}" name="p{{ g.i }}" inputmode="decimal" value="{{ "%g"|format(g.typed) if g.typed else "" }}" placeholder="{{ "%.2f"|format(g.formula) }}" maxlength="10"></span><small>{% if g.typed %}{% if g.implied %}This price assumes swings of {{ "%.0f"|format(100 * g.implied) }}%. {% endif %}The formula says {{ g.formula|money }}{% else %}Empty means the formula's price{% endif %}</small></div></div>{% endif %}</fieldset>{% endfor %}
+<div class="pair-of after"><button class="solid">Work it out</button>{% if can_look %}<button formmethod="post">Use the last closing prices</button>{% endif %}</div></form>
+{% if closes %}<p class="saved" role="status">These are closing prices of {{ closes|day }} from Massive, for the listed options nearest to yours.</p>{% endif %}
+{% if untraded %}<p class="notice">Not every option traded that day. Where the price is empty, the formula's is used.</p>{% endif %}
+<p class="quiet after">{% if can_look %}The look-up takes a few seconds, and closing prices can be hours older than the stock's. {% elif demo %}Looking up real prices is off with sample data. {% else %}With your free Massive key, the app can look up closing prices. {% endif %}Your broker shows the prices you would really get.</p></section>
+<section><h2>What moves its value</h2>
+<dl class="figures grid measures"><div><dt>Stock rises $1</dt><dd>{{ a.per_dollar|signed_money }}</dd><dd class="about">Called delta</dd></div>
+<div><dt>One day passes</dt><dd>{{ a.per_day|signed_money }}</dd><dd class="about">Called theta</dd></div>
+<div><dt>Swings grow by 1 point</dt><dd>{{ a.per_point|signed_money }}</dd><dd class="about">Called vega</dd></div></dl>
+<p class="quiet">Worked out with the Black-Scholes formula, {% if m.rate_known %}{{ "%.1f"|format(100 * m.rate) }}% interest{% else %}no interest, because no rate is collected{% endif %} and {{ "%.1f"|format(100 * m.dividend) }}% dividends a year, without fees and taxes. {% if plan in ("covered_call", "cash_put", "call_spread", "put_spread", "condor") %}Whoever buys the option you sell can use it on any day before the last. {% endif %}This only shows what a plan would do. The app can't trade options.</p></section>
+{% endif %}
+{% endblock %}

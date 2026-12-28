@@ -220,3 +220,4 @@ code{font:.9em ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;overflow-wra
 .leankey i.dot{border-radius:50%;width:12px;height:12px}.leankey i.dot.theme{background:var(--ink)}.leankey i.dot.listed{background:var(--blue)}.leankey i.dot.other{background:var(--bg);border:2px solid var(--quiet)}.tie{padding:12px 0}
 .slide{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:thin}.slide a{flex:none}
 @media(min-width:900px){.map{width:100%!important}}
+.tick em{white-space:nowrap}.earned{fill:var(--up);opacity:.16}.lost{fill:var(--down);opacity:.14}.legs{max-width:640px}.legs .two{display:grid;grid-template-columns:1fr 1fr;gap:0 28px}.legs .leg{margin:28px 0 0}.legs .leg legend{font-size:17px}.legs .leg .field{margin-top:12px}.legs .with input{width:130px}

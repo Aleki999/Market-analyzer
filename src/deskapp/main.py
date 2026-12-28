@@ -6,6 +6,7 @@ import webbrowser
 from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Annotated
 from urllib.parse import parse_qsl, quote, urlencode, urlsplit
 
@@ -41,7 +42,7 @@ from tradingdesk.tables import (
 )
 from tradingdesk.watching import held_rows, watched
 
-from . import brief, broker, holdings, screener
+from . import brief, broker, holdings, optionprices, options, screener
 from . import queries as q
 from .ask import LONGEST_QUESTION, Asker, open_client
 from .charts import line_chart, spark
@@ -299,6 +300,64 @@ class Desk:
                          period=period, periods=AHEAD, trend=trend, look=look, typed=typed, target=target, wrong=bool(typed and not target),
                          chance=chances(o, last.close, target) if target else None, futures=FUTURES,
                          marks=[(title, n) for title, n in AHEAD.values() if n <= o.days])
+
+    def options(self, request: Request, s: Session, now: datetime) -> Response:
+        return self._options(request, s, now, dict(request.query_params))
+
+    def _options(self, request: Request, s: Session, now: datetime, asked: dict[str, str], problem: str | None = None) -> Response:
+        """What was typed counts where it makes sense, and the usual value stands in for the rest."""
+        ticker = request.path_params["ticker"].upper()
+        found(s.query(Asset.id).filter(Asset.symbol == ticker).first())
+        shared, today = dict(ticker=ticker, company=q.names(s, [ticker])[ticker], problem=problem), now.astimezone(NEW_YORK).date()
+        market = q.option_market(s, ticker, now)
+        if market.missing:
+            return self.page("options.html", request, **shared, missing=market.missing)
+        plan = asked.get("plan") if asked.get("plan") in options.PLANS else "call"
+        until = self._until(asked, today)
+        typed_swings = price_typed(asked.get("swings", ""))
+        assumed = options.Market(market.price, typed_swings / 100 if typed_swings and 1 <= typed_swings <= 500 else market.swings, market.rate, market.dividend)
+        days, legs, shown = (until - today).days, [], []
+        usual = options.usual_strikes(plan, market.price)
+        for i, (kind, side, _) in enumerate(options.PLANS[plan][2]):
+            strike = market.price if kind == "stock" else price_typed(asked.get(f"k{i}", "")) or usual[i]
+            formula = options.worth(kind, strike, market.price, days / 365, assumed)
+            typed = None if kind == "stock" else price_typed(asked.get(f"p{i}", ""))
+            legs.append(options.Leg(kind, side, strike, typed or formula))
+            shown.append(SimpleNamespace(i=i, kind=kind, bought=side > 0, strike=strike, typed=typed, formula=formula, implied=options.implied(legs[-1], days / 365, assumed) if typed else None))
+        a = options.analyse(legs, days, assumed)
+        return self.page("options.html", request, 400 if problem else 200, **shared, missing=None, plan=plan, plans=options.PLANS, until=until, days=days, m=market, assumed=assumed,
+                         legs=shown, a=a, picture=options.picture(a, legs, days, assumed), today=today, can_look=bool(self.env.massive_api_key) and not self.demo,
+                         closes=day_typed(asked.get("closes", "")), untraded=asked.get("untraded") == "1")
+
+    @staticmethod
+    def _until(asked: dict[str, str], today: date) -> date:
+        until = day_typed(asked.get("until", ""))
+        return until if until and 0 < (until - today).days <= 3 * 366 else options.usual_day(today)
+
+    def look_up_options(self, request: Request) -> Response:
+        """Replaces the prices, and if need be the day and strikes, with those of listed contracts."""
+        if self.demo or not self.env.massive_api_key:
+            raise HTTPException(409, "Real option prices need your Massive key, and are off with sample data.")
+        form, now, ticker = request.state.form, datetime.now(UTC), request.path_params["ticker"].upper()
+        plan = form.get("plan") if form.get("plan") in options.PLANS else "call"
+        with self.read() as s:
+            found(s.query(Asset.id).filter(Asset.symbol == ticker).first())
+            market = q.option_market(s, ticker, now)
+            if market.missing:
+                return self._options(request, s, now, form)
+            usual = options.usual_strikes(plan, market.price)
+            parts = [(i, kind, price_typed(form.get(f"k{i}", "")) or usual[i]) for i, (kind, _, _) in enumerate(options.PLANS[plan][2]) if kind != "stock"]
+            try:
+                real = optionprices.find(self.env.massive_api_key.get_secret_value(), ticker, self._until(form, now.astimezone(NEW_YORK).date()),
+                                         [(kind, strike) for _, kind, strike in parts])
+            except optionprices.NoPrices as e:
+                return self._options(request, s, now, form, str(e))
+        asked = {"plan": plan, "until": real.until.isoformat()} | ({"swings": form["swings"]} if form.get("swings") else {})
+        for (i, _, _), leg in zip(parts, real.legs):
+            asked |= {f"k{i}": f"{leg.strike:g}"} | ({f"p{i}": f"{leg.price:g}"} if leg.price else {})
+        days = [leg.day for leg in real.legs if leg.day]
+        asked |= ({"closes": min(days).isoformat()} if days else {}) | ({"untraded": "1"} if len(days) < len(parts) else {})
+        return RedirectResponse(f"/company/{quote(ticker)}/options?{urlencode(asked)}", 303)
 
     def watchlist(self, request: Request, s: Session, now: datetime) -> Response:
         return self.page("watchlist.html", request, watching=q.watchlist(s, now), alerts=q.alerts(s, now), day_shown=q.latest_day(s, now))
@@ -699,6 +758,7 @@ class Desk:
                 screen("/world", self.world), screen("/map", self.company_map),
                 screen("/company/{ticker}", self.company), screen("/company/{ticker}/financials", self.financials),
                 screen("/company/{ticker}/events", self.events), screen("/company/{ticker}/outlook", self.outlook),
+                screen("/company/{ticker}/options", self.options), button("/company/{ticker}/options", self.look_up_options),
                 screen("/watchlist", self.watchlist), button("/watchlist", self.watch), button("/alerts", self.add_alert),
                 button("/alerts/remove", self.remove_alert), screen("/screener", self.screener),
                 screen("/news", self.news), screen("/research", self.research),
@@ -737,6 +797,13 @@ class Desk:
         log.error("tables: %s", e)
         return self.page("message.html", request, 503, title="The database needs an update",
                          text="Run this command, then reload the page.", command="uv run desk init-db")
+
+
+def day_typed(text: str) -> date | None:
+    try:
+        return date.fromisoformat(text)
+    except ValueError:
+        return None
 
 
 def price_typed(text: str) -> float | None:

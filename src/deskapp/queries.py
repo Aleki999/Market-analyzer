@@ -34,7 +34,9 @@ from tradingdesk.tables import (
 from tradingdesk.trading import account_now, market_now
 from tradingdesk.watching import held_rows, reached, restated, watched
 
-from . import companymap, events, fear, financials, holdings as own
+from . import companymap, events, fear, financials
+from . import holdings as own
+from . import options as own_options
 from .result_chart import result_chart
 from .stockchart import Day
 
@@ -855,6 +857,23 @@ def company_events(session: Session, ticker: str, now: datetime) -> Item:
         _dividends(session, [ticker], now).get(ticker, []), closes[-1][1] if closes else None, today),
         insiders=events.insiders(_filings(session, ticker, "insider", now), now), owners=events.owners(_filings(session, ticker, "owner", now)),
         collected=session.scalar(select(CompanyEvent.id).where(CompanyEvent.ticker == ticker).limit(1)) is not None)
+
+
+def option_market(session: Session, ticker: str, now: datetime) -> Item:
+    """What an option's worth depends on: the last price, past swings, interest and dividends."""
+    today = now.astimezone(NEW_YORK).date()
+    closes = history(session, [ticker], today - timedelta(days=120), now).get(ticker, [])
+    if not closes or today - closes[-1][0] > timedelta(days=7):
+        return Item(missing="There is no price from the past week to work with.")
+    past = own_options.swings([c for _, c in closes])
+    if not past:
+        return Item(missing="This needs at least 41 days of prices that move.")
+    rate = session.execute(select(Observation.value, Observation.period_end).where(
+        Observation.source == "fred", Observation.series == "DGS2", Observation.first_seen_at <= now, Observation.period_end > today - timedelta(days=30))
+        .order_by(Observation.period_end.desc(), Observation.version.desc()).limit(1)).first()
+    paid = events.dividends(_dividends(session, [ticker], now).get(ticker, []), closes[-1][1], today)
+    return Item(missing=None, price=closes[-1][1], day=closes[-1][0], swings=past, rate=float(rate.value) / 100 if rate else 0.0, rate_known=rate is not None,
+                dividend=paid.of_price or 0.0 if paid else 0.0)
 
 
 def coming_events(session: Session, tickers: Iterable[str], now: datetime, days: int = 14) -> list[Item]:
