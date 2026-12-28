@@ -56,6 +56,7 @@ The app shows the daily overview, themes and their company chains, forecasts wit
 - **Watchlist and price alerts:** follow companies and get a message when a price is reached. Prices arrive once a day, so an alert is checked against each day's highest and lowest price. The message comes from the background job, but the app shows reached alerts without it. The app's watchlist only adds company accounts and share counts. The `watchlist` in `config/settings.yaml` is the one that steers the research.
 - **Charts:** candles, averages, Bollinger bands, RSI and MACD on every company page. The 200-day average needs 200 trading days of prices, and the first run fetches about 70. Load more once with `uv run desk collect massive_prices --since 2025-12-01T00:00-05:00`, which takes about an hour on the free plan.
 - **Accounts:** sales, profit, cash and debt by quarter or year, and what the price is worth against them.
+- **Possible prices:** a tab on each company page that simulates 2,000 futures from the stock's own past moves. It shows the range for up to a year, and how likely it is to reach a price you type.
 - **Find stocks:** filter all US stocks by value, price, trading, growth and profit. It needs `sec_market`.
 
 **Strategies** is where you write and test your own trading rules, in Python:

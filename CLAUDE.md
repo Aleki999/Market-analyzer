@@ -61,6 +61,7 @@ Models: claude-haiku-5-5 for triage, claude-opus-5-6 for all other agents. Check
 - `watched` is the owner's own list. It adds companies to `sec_facts` and `massive_shares` only. Keep it out of `chain_tickers` and the signals, so that it neither steers the research nor uses the plan.
 - Whether a price alert was reached is worked out by `reached` in `watching.py`, for the app and the message alike. Only `told_at` is stored.
 - `financials.py`, `stockchart.py` and `screener.py` are plain functions without a database. A figure that is missing, stale or meaningless is null there, and the screener counts it as unknown instead of guessing.
+- `outlook.py` simulates a stock's possible prices without its past trend unless the owner asks for it. Its numbers describe past swings and are no forecast, so never feed them to an agent.
 - `strategy.py` runs the owner's own code and has no database, network or AI. A strategy sees only `Today`, which must never reach past its day. A new figure there needs a place in `test_later_prices_change_nothing_earlier`.
 - The owner's strategy code runs only through `run_apart` in `lab.py`, in a process without the app's keys or database address. Never import or run it in the app or the pipeline. The sample data is the exception, since it holds only our own examples.
 - A strategy on practice money is worked out again from prices each time and never touches `orders`, `fills` or the practice account.

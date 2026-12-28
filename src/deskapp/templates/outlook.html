@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% import "parts.html" as ui with context %}
+{% block title %}Possible prices of {{ company }}{% endblock %}
+{% block main %}
+<section class="hero">
+  <p class="label">{{ ticker }}</p>
+  <h1>{{ company }}</h1>
+  {{ ui.company_tabs(ticker, "/outlook") }}
+{% if problem %}<p class="empty after">{{ problem }}</p></section>{% else %}
+  {% set end = o.levels[-1] %}
+  <p class="label after">In {{ periods[period][0] }}, 9 of 10 simulated futures end between</p>
+  <p class="big price">{{ end[0]|money }} and {{ end[4]|money }}</p>
+  <p class="under"><span class="pair">{{ ui.move(end[0] / last - 1, 0) }} <span class="quiet">to</span> {{ ui.move(end[4] / last - 1, 0) }}</span><span class="quiet">from {{ last|money }} on {{ day|day }}</span></p>
+  <figure class="chart stock" data-chart data-slots>
+    <p class="legend"><span><i></i>Price so far</span><span><i class="swatch"></i>9 of 10 futures</span><span><i class="swatch inner"></i>Half of them</span></p>
+    <div class="plot" aria-label="Past price and range of possible prices of {{ company }}">{{ ui.panel(chart.panel, "main") }}<span class="now" style="left:{{ chart.today }}%"></span><span class="cursor" hidden><i></i><b></b></span></div>
+    <script type="application/json">{{ chart.data|safe }}</script>
+  </figure>
+  <div class="chartbar">
+  <nav class="ranges" aria-label="How far ahead">{% for key, (title, _) in periods.items() %}<a href="{{ look(ahead=key) }}"{% if key == period %} aria-current="true"{% endif %}>{{ title }}</a>{% endfor %}</nav>
+  <nav class="ranges" aria-label="Trend"><a href="{{ look(trend="") }}"{% if not trend %} aria-current="true"{% endif %}>No trend</a><a href="{{ look(trend="past") }}"{% if trend %} aria-current="true"{% endif %}>Past trend goes on</a></nav>
+  </div>
+</section>
+{% for note in notes %}<p class="notice">{{ note }}</p>{% endfor %}
+{% if o.used < o.days %}<p class="notice">This looks {{ o.days }} trading days ahead with only {{ o.used }} days of past moves, so take it as a rough guess.</p>{% endif %}
+<section><h2>How likely is a price?</h2>
+<form class="inline"><input type="hidden" name="ahead" value="{{ period }}">{% if trend %}<input type="hidden" name="trend" value="past">{% endif %}
+<label for="price">Price</label><span class="with">$<input id="price" name="price" inputmode="decimal" maxlength="14" value="{{ typed }}"{% if wrong %} aria-invalid="true" aria-describedby="price-wrong"{% endif %}><button>Show</button></span>{% if wrong %}<small id="price-wrong" class="wrong">Write a price, such as 45.50.</small>{% endif %}</form>
+{% if chance %}<div class="versus"><div><b>{{ chance[0]|share }}</b><span>of futures close at {{ target|money }} or {{ "higher" if target >= last else "lower" }} at some point within {{ periods[period][0] }}</span></div>
+<div><b>{{ chance[1]|share }}</b><span>of futures end there</span></div></div>{% endif %}</section>
+<section><h2>The range in numbers</h2>
+<div class="scroll"><table class="stack"><thead><tr><th>After</th><th class="n">1 in 20 lower</th><th class="n">1 in 4 lower</th><th class="n">Middle</th><th class="n">1 in 4 higher</th><th class="n">1 in 20 higher</th></tr></thead><tbody>
+{% for title, days in marks %}<tr><td><b>{{ title }}</b></td>{% for head, v in ["1 in 20 lower", "1 in 4 lower", "Middle", "1 in 4 higher", "1 in 20 higher"]|zip(o.levels[days - 1]) %}<td class="n" data-l="{{ head }}">{{ v|money }}</td>{% endfor %}</tr>{% endfor %}
+</tbody></table></div></section>
+<section><h2>How to read this</h2><ul class="plain">
+<li>The app strings together random stretches of the stock's last {{ o.used }} trading days into {{ "{:,}".format(futures) }} possible futures.</li>
+<li>{% if trend %}It assumes that the stock keeps rising or falling as fast as it did over those days. That seldom holds, so use this view with care.{% else %}It assumes no trend, so the middle stays near today's price. That is a choice, not a forecast.{% endif %}</li>
+<li>It knows nothing about news, earnings or your research. A shock unlike anything in those days isn't in the range.</li></ul></section>
+{% endif %}
+{% endblock %}

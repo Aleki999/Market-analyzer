@@ -44,10 +44,12 @@ from . import queries as q
 from .ask import LONGEST_QUESTION, Asker, open_client
 from .charts import line_chart, spark
 from .demo import open_demo
-from .lab import EXAMPLES, LONGEST_CODE, MOST_TICKERS, Lab
+from .lab import EXAMPLES, LONGEST_CODE, LONGEST_GAP, MOST_TICKERS, Lab, prepare
+from .outlook import FUTURES, LEAST_DAYS, chances, fan, outlook
+from .outlook import PERIODS as AHEAD
 from .runner import Runner
 from .stockchart import EXTRAS, stock_chart
-from .strategy import verdicts
+from .strategy import StrategyError, verdicts
 
 HERE = Path(__file__).parent
 log = logging.getLogger("deskapp")
@@ -119,6 +121,11 @@ def iso_day(value: str) -> str:
     return day(date.fromisoformat(value))
 
 
+def share(value: float) -> str:
+    """How many of the simulated futures. The edges are left vague, since they rest on few of them."""
+    return "Under 1%" if value < .01 else "Over 99%" if value > .99 else f"{100 * value:.0f}%"
+
+
 def sort_mixed(values: list) -> list:
     """Numbers in order, then words."""
     return sorted(values, key=lambda v: (isinstance(v, str), v))
@@ -154,7 +161,7 @@ def tone(value: float | None) -> str:
 def templates() -> Environment:
     env = Environment(loader=PackageLoader("deskapp"), autoescape=True, undefined=StrictUndefined,
                       trim_blocks=True, lstrip_blocks=True)
-    env.filters.update(money=money, signed_money=signed_money, percent=percent, compact=compact, day=day, iso_day=iso_day, sort_mixed=sort_mixed, ago=ago, ahead=ahead,
+    env.filters.update(money=money, signed_money=signed_money, percent=percent, compact=compact, day=day, iso_day=iso_day, sort_mixed=sort_mixed, share=share, zip=zip, ago=ago, ahead=ahead,
                        tone=tone, plain=plain, spark=spark)
     env.globals.update(STAGES=STAGES, SOURCES=SOURCES, AGENTS=AGENTS, chart=line_chart)
     return env
@@ -239,6 +246,36 @@ class Desk:
         yearly = request.query_params.get("by") == "year"
         return self.page("financials.html", request, yearly=yearly,
                          c=found(q.accounts(s, request.path_params["ticker"].upper(), now, yearly=yearly)))
+
+    def outlook(self, request: Request, s: Session, now: datetime) -> Response:
+        ticker, asked = request.path_params["ticker"].upper(), request.query_params
+        found(s.query(Asset.id).filter(Asset.symbol == ticker).first())
+        period, trend = asked.get("ahead", "3m"), asked.get("trend") == "past"
+        period, typed = period if period in AHEAD else "3m", asked.get("price", "").strip()[:14]
+        shared = dict(ticker=ticker, company=q.names(s, [ticker])[ticker])
+        try:
+            series, notes = prepare({ticker: q.price_days(s, ticker, now)}, None)
+        except StrategyError as e:
+            return self.page("outlook.html", request, **shared, problem=str(e))
+        days = series[ticker]
+        last, problem = days[-1], None
+        if (now.astimezone(NEW_YORK).date() - last.day).days > LONGEST_GAP:
+            problem = f"The latest price is from {q.day_text(last.day)}, which is too old to look ahead from."
+        elif len(days) <= LEAST_DAYS:
+            problem = f"This needs more than {LEAST_DAYS} days of prices without a gap, and {len(days)} are stored."
+        if problem:
+            return self.page("outlook.html", request, **shared, problem=problem)
+        target = price_typed(typed)
+        o = outlook([d.close for d in days], AHEAD[period][1], trend=trend, seed=f"{ticker} {last.day}")
+
+        def look(**change) -> str:
+            shown = {"ahead": period, "trend": "past" if trend else "", "price": typed if target else ""} | change
+            return "?" + urlencode({k: v for k, v in shown.items() if v})
+
+        return self.page("outlook.html", request, **shared, problem=None, o=o, chart=fan(days, o), last=last.close, day=last.day, notes=notes,
+                         period=period, periods=AHEAD, trend=trend, look=look, typed=typed, target=target, wrong=bool(typed and not target),
+                         chance=chances(o, last.close, target) if target else None, futures=FUTURES,
+                         marks=[(title, n) for title, n in AHEAD.values() if n <= o.days])
 
     def watchlist(self, request: Request, s: Session, now: datetime) -> Response:
         return self.page("watchlist.html", request, watching=q.watchlist(s, now), alerts=q.alerts(s, now), day_shown=q.latest_day(s, now))
@@ -483,11 +520,8 @@ class Desk:
 
     def add_alert(self, request: Request) -> Response:
         form, now = request.state.form, datetime.now(UTC)
-        try:
-            price = float(form.get("price", "").strip().removeprefix("$").replace(",", ""))
-        except ValueError:
-            price = 0
-        if not 0 < price < 1e7:  # also refuses "nan"
+        price = price_typed(form.get("price", ""))
+        if price is None:
             raise HTTPException(400, "Write the price as a number, such as 45.50.")
         with self.write.begin() as s:
             ticker = self._listed(s, form.get("ticker", "").strip()[:60])
@@ -576,6 +610,7 @@ class Desk:
                 screen("/forecasts", self.forecasts), screen("/forecasts/{id:int}", self.forecast),
                 screen("/portfolio", self.portfolio), screen("/markets", self.markets),
                 screen("/company/{ticker}", self.company), screen("/company/{ticker}/financials", self.financials),
+                screen("/company/{ticker}/outlook", self.outlook),
                 screen("/watchlist", self.watchlist), button("/watchlist", self.watch), button("/alerts", self.add_alert),
                 button("/alerts/remove", self.remove_alert), screen("/screener", self.screener),
                 screen("/news", self.news), screen("/research", self.research),
@@ -611,6 +646,14 @@ class Desk:
         log.error("tables: %s", e)
         return self.page("message.html", request, 503, title="The database needs an update",
                          text="Run this command, then reload the page.", command="uv run desk init-db")
+
+
+def price_typed(text: str) -> float | None:
+    try:
+        price = float(text.strip().removeprefix("$").replace(",", ""))
+    except ValueError:
+        return None
+    return price if 0 < price < 1e7 else None  # also refuses "nan"
 
 
 def found(value):

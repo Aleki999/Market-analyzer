@@ -17,7 +17,7 @@
       cursor.hidden = false;
       cursor.style.left = `${x}%`;
       dot.style.top = `${top * main.offsetHeight / 100}px`;
-      label.textContent = `${figure.dataset.money === "1" ? money.format(value) : value}, ${dayName.format(new Date(day))}`;
+      label.textContent = `${figure.dataset.money === "1" ? money.format(value) : value}${day && `, ${dayName.format(new Date(day))}`}`;
       label.className = x > 70 ? "left" : x < 15 ? "right" : "";
     };
     plot.addEventListener("pointermove", (e) => {

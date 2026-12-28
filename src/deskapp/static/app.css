@@ -191,3 +191,5 @@ code{font:.9em ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;overflow-wra
 .rows pre,.chat pre{font-size:13px;color:var(--ink)}pre{font:14px/1.6 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
 @media(max-width:900px){nav[aria-label=Main] a[href="/strategies"]{display:none}}
 @media(max-width:640px){.heat th{padding:6px}.heat td{padding:10px 8px!important;font-size:14px}}
+.fan{fill:var(--c1);opacity:.13}.fan.inner{opacity:.2}.one.middle{stroke-dasharray:4 4}.legend i.swatch{height:14px;border:0;border-radius:4px;background:color-mix(in srgb,var(--c1) 16%,var(--bg))}.legend i.swatch.inner{background:color-mix(in srgb,var(--c1) 36%,var(--bg))}
+.now{position:absolute;top:0;bottom:0;border-left:1px dashed var(--quiet)}
