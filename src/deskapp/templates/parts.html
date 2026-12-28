@@ -11,6 +11,11 @@
   "news": "M4 5h13v14H6a2 2 0 0 1-2-2zM17 9h3v8a2 2 0 0 1-2 2M7.500 9h6M7.500 12.500h6M7.500 16h3.500",
   "strategies": "M4 19.500h16M5.500 15.500 9.500 10l4 3.500L19.500 5M15.500 5h4v4",
   "research": "M9.500 3.500h5M10.500 3.500v6L5 18.500a1.300 1.300 0 0 0 1.200 2h11.600a1.300 1.300 0 0 0 1.200-2l-5.500-9v-6M7.800 14.500h8.400",
+  "settings": "M4 7h9M17 7h3M4 17h3M11 17h9M15 4.800a2.200 2.200 0 1 0 0 4.400 2.200 2.200 0 0 0 0-4.400zM9 14.800a2.200 2.200 0 1 0 0 4.400 2.200 2.200 0 0 0 0-4.400z",
+  "calendar": "M4 6.500h16V20H4zM4 10.500h16M8.500 4v4M15.500 4v4M8 14h2M12 14h4M8 17h4",
+  "broker": "M9 4.500a3.200 3.200 0 1 0 0 6.400 3.200 3.200 0 0 0 0-6.400zM3.500 19.500v-1.500a4 4 0 0 1 4-4h2.500M13.500 20v-3M17 20v-5.500M20.500 20v-8M13 12.500l3-2.500 2 1 2.500-3",
+  "watchlist": "M6 3.500h12V20.500l-6-4-6 4zM9 8h6M9 11.500h6",
+  "up": "M6 14.500 12 8.500l6 6",
   "search": "M10.500 4a6.500 6.500 0 1 0 0 13 6.500 6.500 0 0 0 0-13zM15.300 15.300 20 20"} %}
 <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ paths[name] }}"/></svg>
 {% endmacro %}
@@ -81,7 +86,7 @@
 {% endmacro %}
 
 {% macro market_tabs(here) %}
-<nav class="ranges tabs slide" aria-label="Markets">{% for href, name in [("/markets", "Overview"), ("/watchlist", "Watchlist"), ("/screener", "Find stocks"), ("/world", "World"), ("/map", "Company map"), ("/takeovers", "Takeovers"), ("/other", "Crypto, gold and more"), ("/predictions", "Predictions")] if country not in ("ca", "crypto") or href == here or href not in ("/map", "/takeovers") %}<a href="{{ href }}"{% if href == here %} aria-current="page"{% endif %}>{{ name }}</a>{% endfor %}</nav>
+<nav class="ranges tabs slide" aria-label="Markets">{% for href, name in [("/explore", "Explore"), ("/markets", "Overview"), ("/watchlist", "Watchlist"), ("/screener", "Find stocks"), ("/world", "World"), ("/map", "Company map"), ("/takeovers", "Takeovers"), ("/other", "Crypto, gold and more"), ("/predictions", "Predictions")] if country not in ("ca", "crypto") or href == here or href not in ("/map", "/takeovers") %}<a href="{{ href }}"{% if href == here %} aria-current="page"{% endif %}>{{ name }}</a>{% endfor %}</nav>
 {% endmacro %}
 
 {% macro news_tabs(here) %}
@@ -324,4 +329,49 @@
 
 {% macro fear_parts(fear) %}
 <ul class="meters">{% for p in fear.parts %}<li><span>{{ p.name }}<small>{{ p.text }}</small></span><b class="num">{{ "–" if p.score is none else "%.0f"|format(p.score) }}</b>{% if p.score is not none %}<div class="meter"><i style="width:{{ p.score|round }}%"></i></div>{% endif %}</li>{% endfor %}</ul>
+{% endmacro %}
+
+{# --- Rows and cards that mix stocks, currencies, coins and rates, from `quotes`. The minus or plus says what the color says. #}
+
+{% macro badge(marks) %}<span class="badge{% if marks|length > 1 %} pair-of-marks{% endif %}" aria-hidden="true">{% for letters, tint in marks %}<i style="background:{{ tint }}"{% if letters|length > 2 %} class="long"{% endif %}>{{ letters }}</i>{% endfor %}</span>{% endmacro %}
+
+{% macro trace(values, tall=False) %}{% if values|length > 1 %}<span class="trace {{ "down" if values[-1] < values[0] else "up" }}{% if tall %} tall{% endif %}" aria-hidden="true"><svg class="under-it" viewBox="0 0 100 28" preserveAspectRatio="none"><path d="{{ values|spark_area }}"/></svg><svg viewBox="0 0 100 28" preserveAspectRatio="none"><path d="{{ values|spark }}"/></svg><i style="top:{{ values|spark_end }}%"></i></span>{% endif %}{% endmacro %}
+
+{% macro day_move(x) %}{% if x.day is not none %}<span class="move plain {{ x.day|tone }}">{{ x|moved }}{% if not x.code.startswith("RATE:") %} <b>{{ x.day|percent(2) }}</b>{% endif %}</span>{% endif %}{% endmacro %}
+
+{% macro quote_rows(rows, day_shown=None, editing=False, which="") %}
+<ul class="quotes">{% for x in rows %}<li{% if x.flagged is defined and x.flagged %} class="flagged"{% endif %}><a class="quote" href="{{ x.href }}">{{ badge(x.marks) }}
+<span class="grow"><b>{{ x.symbol }}{% if x.flagged is defined and x.flagged %}<span class="skip"> flagged</span>{% endif %}</b><small>{{ x.name }}</small>
+{% if x.forecast is defined and x.forecast %}<small class="note">{{ forecast_says(x.forecast) }}</small>{% endif %}
+{% if x.alerts is defined %}{% for a in x.alerts if a.hit %}{% if loop.first %}<small class="note">Alert: {{ "rose" if a.rises else "fell" }} to {{ a.price|price(a.ticker) }} on {{ a.hit.day|day }}</small>{% endif %}{% endfor %}{% endif %}</span>
+{{ trace(x["values"]) }}
+{% if x.alerts is defined and x.month is not none %}<span class="month num"><span class="move plain {{ x.month|tone }}">{{ x.month|percent }}</span><small>1 month</small></span>{% endif %}
+<span class="end num"><b>{{ x|quoted }}</b><small>{% if x.price is none %}No price yet{% else %}{{ day_move(x) }}{% if day_shown and x.on != day_shown %} <span class="on">{{ x.on|day }}</span>{% endif %}{% endif %}</small></span></a>
+{% if editing %}<div class="edit"><form method="post" action="/watchlist/flag">{{ kept(x.code, which) }}<input type="hidden" name="flagged" value="{{ 0 if x.flagged else 1 }}"><button class="small">{{ "Remove flag" if x.flagged else "Flag" }}<span class="skip"> {{ x.name }}</span></button></form>
+<form method="post" action="/watchlist">{{ kept(x.code, which) }}<input type="hidden" name="remove" value="1"><button class="small">Remove<span class="skip"> {{ x.name }}</span></button></form></div>{% endif %}</li>{% endfor %}</ul>
+{% endmacro %}
+
+{% macro kept(code, which) %}<input type="hidden" name="to" value="watchlist"><input type="hidden" name="ticker" value="{{ code }}"><input type="hidden" name="list" value="{{ which }}"><input type="hidden" name="edit" value="1">{% endmacro %}
+
+{% macro quote_groups(groups, day_shown=None, editing=False, which="") %}
+{% for key, title, rows in groups %}<h3 class="group">{{ title }}</h3>
+{{ quote_rows(rows, day_shown, editing, which) }}{% if key == "futures" %}<p class="quiet after">Shown through funds that hold them, because the app has no prices of futures themselves.</p>{% endif %}{% endfor %}
+{% endmacro %}
+
+{% macro quote_card(x) %}<li><a href="{{ x.href }}"><span class="name">{{ badge(x.marks) }}<b title="{{ x.name }}">{{ x.symbol[:3] ~ " / " ~ x.symbol[3:] if x.code.startswith("FX:") else x.name.split(" / ")[0] }}</b></span>
+<span class="value num">{{ x|quoted }}{% if not x.code.startswith("FX:") %} <small>{{ x.symbol }}</small>{% endif %}</span>
+<span class="num">{{ day_move(x) if x.code.startswith("RATE:") }}{% if not x.code.startswith("RATE:") and x.day is not none %}<span class="move plain {{ x.day|tone }}">{{ x.day|percent(2) }}</span>{% endif %} <small>on {{ x.on|day }}</small></span>{{ trace(x["values"]) }}</a></li>{% endmacro %}
+
+{% macro top_stories(items, about) %}
+<ul class="stories">{% for n in items %}<li><p class="by">{% for t in n.tickers[:2] if t in about %}<a href="/company/{{ t|urlencode }}" title="{{ about[t].name }}" aria-label="{{ about[t].name }}">{{ badge(about[t].marks) }}</a>{% endfor %}<span>{{ n.at|ago }} · {{ n.outlet }}</span>{{ tone_tag(n.sentiment) }}</p>
+{% if n.url %}<a class="headline" href="{{ n.url }}" target="_blank" rel="noopener noreferrer">{{ n.title }}</a>{% else %}<span class="headline">{{ n.title }}</span>{% endif %}</li>{% endfor %}</ul>
+{% endmacro %}
+
+{# The bar at the bottom with what was looked at last. It opens to a larger chart. #}
+{% macro price_bar(x) %}
+<div class="dock"><a class="round" href="/watchlist" aria-label="Watchlist">{{ icon("watchlist") }}</a>
+<details><summary>{{ badge(x.marks) }}<span class="grow"><b><span class="cut">{{ x.symbol }}</span> <span class="num">{{ x|quoted }}</span></b><small class="num">{% if x.code.startswith("RATE:") %}{{ day_move(x) }}{% elif x.day is not none %}<span class="move plain {{ x.day|tone }}">{{ x.day|percent(2) }}</span>{% endif %} on {{ x.on|day }}</small></span>{{ trace(x["values"][-30:]) }}{{ icon("up") }}</summary>
+<div class="opened"><p><b>{{ x.name }}</b></p>{{ trace(x["values"], tall=True) }}<p class="quiet">The past three months</p>
+{% if not x.code.startswith("RATE:") %}<p>{% for value, name in [(x.day, "1 day"), (x.week, "1 week"), (x.month, "1 month")] %}<span class="pair">{{ move(value) }} <span class="quiet">{{ name }}</span></span>{% endfor %}</p>{% endif %}
+<a class="more" href="{{ x.href }}">Open its page</a></div></details></div>
 {% endmacro %}

@@ -112,4 +112,4 @@ def test_notes(filled, settings):
     with filled() as s:
         note = s.scalars(select(Note).where(Note.ticker == "HVLC")).one()
     assert app.post("/notes/remove", data={"id": str(note.id)}, headers=HERE).headers["location"] == "/notes"
-    assert "Watch" not in app.get("/notes").text
+    assert "Watch &lt;costs&gt;" not in app.get("/notes").text

@@ -43,9 +43,9 @@
     const reply = await fetch(`/search.json?q=${encodeURIComponent(words)}`);
     if (!reply.ok || mine !== asked) return;
     const results = await reply.json();
-    list.replaceChildren(...results.map(({ticker, name}) => {
+    list.replaceChildren(...results.map(({ticker, name, href}) => {
       const item = document.createElement("li"), link = document.createElement("a"), code = document.createElement("small");
-      link.href = `/company/${encodeURIComponent(ticker)}`;
+      link.href = href ?? `/company/${encodeURIComponent(ticker)}`;
       code.textContent = ticker;
       link.append(name, code);
       item.append(link);
@@ -58,6 +58,13 @@
     if (e.key === "Escape") list.hidden = true;
     if (e.key === "/" && !e.target.closest("input, textarea")) { e.preventDefault(); input.focus(); }
   });
+
+  // The price bar closes on a press beside it, and with Escape.
+  const opened = document.querySelector(".dock details");
+  if (opened) {
+    document.addEventListener("click", (e) => { if (!opened.contains(e.target)) opened.open = false; });
+    opened.addEventListener("keydown", (e) => { if (e.key === "Escape") { opened.open = false; opened.querySelector("summary").focus(); } });
+  }
 
   // In the code box, Tab and Enter indent. Escape gives Tab its usual meaning back, so that the keyboard can leave.
   for (const box of document.querySelectorAll("[data-code]")) {
@@ -96,7 +103,7 @@
 
   // In a row that scrolls sideways, start at the chosen one.
   document.fonts.ready.then(() => {
-    for (const row of document.querySelectorAll(".slide")) {
+    for (const row of document.querySelectorAll(".slide, .kinds")) {
       const chosen = row.querySelector("[aria-current]");
       if (chosen) row.scrollLeft += chosen.getBoundingClientRect().left - row.getBoundingClientRect().left - 28;
     }

@@ -19,7 +19,9 @@ class Reached:
 
 
 def watched(session: Session) -> list[str]:
-    return list(session.scalars(select(Watched.ticker).order_by(Watched.added_at, Watched.id)))
+    """The listed companies and funds that the owner follows. Currencies, coins and the like have a code with a colon and are left out,
+    since nothing is collected for them alone and a coin's code can be another company's ticker."""
+    return list(session.scalars(select(Watched.ticker).where(~Watched.ticker.contains(":")).order_by(Watched.added_at, Watched.id)))
 
 
 def held_rows(session: Session) -> list[tuple[HoldingsImport, dict]]:

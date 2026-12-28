@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% import "parts.html" as ui with context %}
+{% block title %}{{ x.symbol }}{% endblock %}
+{% block main %}
+{% set rate = x.code.startswith("RATE:") %}
+<a class="back" href="/explore?type={{ x.group }}">{{ {"forex": "Forex", "bonds": "Bonds", "indices": "Indices"}[x.group] }}</a>
+<section class="hero">
+  <p class="label">{{ x.symbol }}</p>
+  <h1>{{ x.name }}</h1>
+  <div class="acts">{{ ui.watch_button(x.code, x.watched) }}</div>
+  {% if x.price is not none %}
+  <p class="big price num">{{ x|quoted }}</p>
+  <p class="under">{% if rate %}{{ ui.day_move(x) }} <span class="quiet">1 day</span>{% else %}{% for value, name in [(x.day, "1 day"), (x.week, "1 week"), (x.month, "1 month")] %}<span class="pair">{{ ui.move(value, 2) }} <span class="quiet">{{ name }}</span></span>{% endfor %}{% endif %}</p>
+  {% elif x.last %}<p class="notice">The latest value is from {{ x.last[0]|day }}. Newer ones haven't arrived.</p>{% endif %}
+  {% if x.old and x.price is not none %}<p class="notice">This value is from {{ x.on|day }}. Newer ones haven't arrived.</p>{% endif %}
+  {% if x.points|length > 1 %}{{ ui.line(x.points, x.name, money=False) }}{% else %}<p class="empty after">Too few values in this time.</p>{% endif %}
+  <nav class="ranges" aria-label="Time range">{% for key, (name, _) in ranges.items() %}<a href="?range={{ key }}"{% if key == period %} aria-current="true"{% endif %}>{{ name }}</a>{% endfor %}</nav>
+  {% if x.last %}<p class="quiet after">Value of {{ x.last[0]|day }}. Source: {{ x.source }}.</p>{% endif %}
+</section>
+{% if x.low is not none %}<dl class="figures grid"><div><dt>Range in the past year</dt><dd>{{ "%.4f"|format(x.low) if x.group == "forex" and x.low < 20 else "%.2f"|format(x.low) }} to {{ "%.4f"|format(x.high) if x.group == "forex" and x.low < 20 else "%.2f"|format(x.high) }}<small>daily values</small></dd></div></dl>{% endif %}
+{% endblock %}

@@ -97,8 +97,8 @@
 
 <div class="part" id="part-watch">
 <section>
-  <div class="head"><h2>Watchlist</h2><a href="/watchlist">{{ "All " ~ watching|length if watching else "Add" }}</a></div>
-  {% if watching %}{{ ui.stock_rows(watching[:12]) }}{% else %}<p class="empty">You don't follow any {{ KIND[country] }} company yet.</p>{% endif %}
+  <div class="head"><h2>Watchlist</h2><a href="/watchlist">{{ "Open" if groups else "Add" }}</a></div>
+  {% if groups %}{{ ui.quote_groups(groups) }}{% else %}<p class="empty">You don't follow any {{ KIND[country] }} company yet.</p>{% endif %}
 </section>
 </div>
 

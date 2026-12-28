@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% import "parts.html" as ui with context %}
+{% block title %}Settings{% endblock %}
+{% block main %}
+<h1>Settings</h1>
+<section><h2>Appearance</h2>
+<div class="setting"><div><b id="dark">Dark mode</b><p class="quiet">Kept in this browser, so your computer and phone can differ.</p></div>
+<form method="post" action="/settings" class="choices" role="group" aria-labelledby="dark"><input type="hidden" name="do" value="look">{% for key, name in looks.items() %}<button name="look" value="{{ key }}" aria-pressed="{{ "true" if key == dark_mode else "false" }}">{{ name }}</button>{% endfor %}</form></div>
+<div class="setting"><div><b id="pricebar">Price bar</b><p class="quiet">The bar at the bottom with the stock, coin or currency you looked at last.</p></div>
+<form method="post" action="/settings" class="choices" role="group" aria-labelledby="pricebar"><input type="hidden" name="do" value="bar">{% for key, name, on in [("off", "Off", not bar_on), ("on", "On", bar_on)] %}<button name="bar" value="{{ key }}" aria-pressed="{{ "true" if on else "false" }}">{{ name }}</button>{% endfor %}</form></div>
+</section>
+<section><h2>Other settings</h2>
+<ul class="list">{% for href, name, text in [("/goals", "Your goals", "How much risk you want, and what to prefer or avoid"), ("/broker", "Broker", "Read your Interactive Brokers account"),
+  ("/holdings", "What you own", "Import your holdings from a file"), ("/watchlist?edit=1", "Watchlist", "Flag or remove what you follow, and see your price alerts"), ("/research", "Research", "Run it, pause it, and see if every source delivers")] %}
+<li><a class="row" href="{{ href }}"><span class="grow"><b>{{ name }}</b><small>{{ text }}</small></span></a></li>{% endfor %}</ul></section>
+{% endblock %}

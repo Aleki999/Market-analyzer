@@ -4,18 +4,22 @@
 {% block main %}
 <h1>{{ "Watchlist" if country == "us" else KIND[country]|capitalize ~ " watchlist" }}</h1>
 {{ ui.market_tabs("/watchlist") }}
-<form method="post" action="/watchlist" class="inline add"><input type="hidden" name="to" value="watchlist"><label for="ticker">Add a company or fund</label>
-<span class="with"><input id="ticker" name="ticker" required maxlength="60" placeholder="{{ {"ca": "Such as RY.TO", "asia": "Such as TSM", "emerging": "Such as MELI", "crypto": "Such as COIN"}.get(country, "Ticker or name") }}" autocomplete="off"><button class="solid">Add</button></span></form>
-{% if watching %}
-<section>
-<div class="head"><h2>Companies you follow</h2>{% if day_shown %}<span class="quiet">Closing prices of {{ day_shown|day }}</span>{% endif %}</div>
-<ul class="list">{% for w in watching %}
-<li class="watch"><a class="row" href="/company/{{ w.ticker|urlencode }}"><span class="grow"><b>{{ w.name }}</b><small>{{ w.ticker }}{% if w.forecast %}. {{ ui.forecast_says(w.forecast) }}{% endif %}</small></span>
-<svg viewBox="0 0 100 28" preserveAspectRatio="none" aria-hidden="true"><path d="{{ w["values"]|spark }}"/></svg>
-<span class="end num">{{ w.price|price(w.ticker) }}<small>{{ ui.move(w.day) }} 1 day</small></span><span class="end num month">{{ ui.move(w.month) }}<small>1 month</small></span></a>
-<form method="post" action="/watchlist"><input type="hidden" name="to" value="watchlist"><input type="hidden" name="ticker" value="{{ w.ticker }}"><input type="hidden" name="remove" value="1"><button class="small" aria-label="Remove {{ w.name }}">Remove</button></form></li>{% endfor %}</ul>
+{% macro link(list, edit) %}/watchlist{% set q = {"list": list, "edit": edit}|dictsort|selectattr(1)|list %}{% if q %}?{{ q|urlencode }}{% endif %}{% endmacro %}
+<div class="listbar"><nav class="kinds" aria-label="List">{% for key, name in [("flagged", "Flagged"), ("", "Watchlist" if country == "us" else KIND[country]|capitalize), ("all", "All markets")] %}<a href="{{ link(key, "1" if editing else "") }}"{% if key == which %} aria-current="true"{% endif %}{% if key == "flagged" %} class="flag"{% endif %}>{{ name }}</a>{% endfor %}</nav>
+<div>{% if watching %}<a class="button small" href="{{ link(which, "" if editing else "1") }}">{{ "Done" if editing else "Edit" }}</a>{% endif %}<a class="button small" href="#add">Add</a></div></div>
+{% if groups %}
+<section class="tight">
+{{ ui.quote_groups(groups, day_shown, editing, which) }}
+{% if day_shown %}<p class="quiet after">Closing prices of {{ day_shown|day }}, unless another day is shown. Prices arrive once a day, after the market closes.</p>{% endif %}
 </section>
-{% else %}<p class="empty after">You don't follow any {{ KIND[country] ~ " " if country != "us" }}company yet. Add one here, or on its own page.</p>{% endif %}
+{% elif which == "flagged" %}<p class="empty after">Nothing is flagged. Press Edit in your watchlist to flag what matters most.</p>
+{% else %}<p class="empty after">You don't follow any{{ "thing" if country == "us" else " " ~ KIND[country] ~ " company" }} yet. Add one here, or on its own page.</p>
+{% if empty %}<form method="post" action="/watchlist" class="after"><input type="hidden" name="to" value="watchlist"><input type="hidden" name="start" value="1"><button class="solid">Start with the main markets</button></form>{% endif %}{% endif %}
+<section id="add"><h2>Add to your watchlist</h2>
+<form method="post" action="/watchlist" class="inline add tight"><input type="hidden" name="to" value="watchlist"><input type="hidden" name="list" value="{{ which }}"><label for="ticker">A stock, fund, coin or currency pair</label>
+<span class="with"><input id="ticker" name="ticker" required maxlength="60" placeholder="{{ {"ca": "Such as RY.TO", "asia": "Such as TSM", "emerging": "Such as MELI", "crypto": "Such as COIN or BTCUSD"}.get(country, "Such as AAPL or EURUSD") }}" autocomplete="off"><button class="solid">Add</button></span></form>
+<details class="offers"><summary>Pick from a list</summary>
+{% for title, some in offers if some %}<h3>{{ title }}</h3><form method="post" action="/watchlist" class="quick"><input type="hidden" name="to" value="watchlist"><input type="hidden" name="list" value="{{ which }}">{% for x in some %}<button name="ticker" value="{{ x.code }}">{{ x.name }}</button>{% endfor %}</form>{% endfor %}</details></section>
 <section><h2>Price alerts</h2>
 {% if alerts %}{{ ui.alert_list(alerts, "watchlist", named=True) }}{% else %}<p class="empty">No alerts. Open a company's page to set one.</p>{% endif %}
 <p class="quiet after">Prices arrive once a day, after the market closes. You also get a message when an alert is reached, if the background job is on.</p></section>

@@ -43,7 +43,7 @@ from tradingdesk.tables import (
 from tradingdesk.trading import account_now, market_now
 from tradingdesk.watching import held_rows, reached, restated, watched
 
-from . import alternatives, companymap, deals, events, fear, financials, views
+from . import alternatives, companymap, deals, events, fear, financials, instruments, views
 from . import holdings as own
 from . import options as own_options
 from .result_chart import result_chart
@@ -1081,19 +1081,34 @@ def alerts(session: Session, now: datetime, tickers: Iterable[str] | None = None
 
 
 def watchlist(session: Session, now: datetime, *, canadian: bool | None = None, region: str | None = None) -> list[Item]:
-    """What the owner follows, in all markets or in one."""
+    """The listings that the owner follows, in all markets or in one."""
     tickers = [t for t in watched(session) if (regions.belongs(t, region) if region else canadian in (None, canada.is_canadian(t)))]
-    named, prices = names(session, tickers), history(session, tickers, now.date() - timedelta(days=100), now)
-    waiting = defaultdict(list)
+    waiting, flags = defaultdict(list), flagged(session)
     for a in alerts(session, now, tickers):
         waiting[a.ticker].append(a)
     views = {t: next(iter(forecasts(session, now, ticker=x.us or t if (x := canada.find(t)) else t, limit=1)), None) for t in tickers}
-    found = []
-    for t in tickers:
-        rows = prices.get(t, [])
-        found.append(Item(ticker=t, name=named[t], price=rows[-1][1] if rows else None, on=rows[-1][0] if rows else None, day=change(rows, 1), month=change(rows, 20),
-                          values=[c for _, c in rows][-60:], alerts=waiting[t], forecast=views[t]))
-    return found
+    shown = quotes(session, tickers, now, own_names=True)
+    return [Item(**vars(shown[t]), ticker=t, alerts=waiting[t], forecast=views[t], flagged=t in flags) for t in tickers]
+
+
+def watched_codes(session: Session) -> set[str]:
+    return set(session.scalars(select(Watched.ticker)))
+
+
+def watches(session: Session, code: str) -> bool:
+    return code in watched_codes(session)
+
+
+def flagged(session: Session) -> set[str]:
+    return set(session.scalars(select(Watched.ticker).where(Watched.flagged)))
+
+
+def watched_others(session: Session, now: datetime, market: str | None = None) -> list[Item]:
+    """The currencies, coins, rates and indexes that the owner follows: all of them, or those that go with one of the app's markets."""
+    codes = [c for c in session.scalars(select(Watched.ticker).where(Watched.ticker.contains(":")).order_by(Watched.added_at, Watched.id))
+             if (x := instruments.OTHERS.get(c)) and (market in (None, "us") or (market == "ca" and "CAD" in x.symbol) or (market == "crypto" and x.group == "crypto"))]
+    shown, flags = quotes(session, codes, now), flagged(session)
+    return [Item(**vars(shown[c]), ticker=c, alerts=[], forecast=None, flagged=c in flags) for c in codes]
 
 
 def last_close(session: Session, ticker: str, now: datetime) -> float | None:
@@ -1249,6 +1264,80 @@ def canadian_economy(session: Session, now: datetime) -> list[Item]:
         move = change(dollar, 20)
         show("One US dollar", dollar, f"C${dollar[-1][1]:.4f}", "" if move is None else f"{100 * move:+.1f}% in a month")
     return found
+
+
+# --- anything with a price, for lists and cards that mix them
+
+
+def quotes(session: Session, codes: Iterable[str], now: datetime, *, own_names: bool = False) -> dict[str, Item]:
+    """The latest price, its moves and a small line for each code, with nothing in their place where no price is stored.
+    A fund that stands for an index or a commodity is called by that, unless `own_names` is set."""
+    codes = list(dict.fromkeys(codes))
+    listed = [c for c in codes if c not in instruments.OTHERS]
+    rows = history(session, listed, now.date() - timedelta(days=100), now) if listed else {}
+    rows |= _other_rows(session, [instruments.OTHERS[c] for c in codes if c in instruments.OTHERS], now.date() - timedelta(days=100), now)
+    named = names(session, listed)
+    kinds = dict(session.execute(select(Asset.symbol, Asset.kind).where(Asset.symbol.in_(listed))).all()) if listed else {}
+    found = {}
+    for c in codes:
+        x, days = instruments.OTHERS.get(c), rows.get(c, [])
+        fund = x is None and (listing.fund if (listing := canada.find(c)) else kinds.get(c) == "ETF")
+        name = x.name if x else named[c] if own_names else instruments.STANDS_FOR.get(c, named[c])
+        coin = c.startswith("COIN:")  # traded every day
+        found[c] = Item(code=c, symbol=x.symbol if x else c, name=name, group=x.group if x else instruments.group_of(c, fund), href=instruments.href(c), marks=instruments.marks(c, name, fund),
+                        price=days[-1][1] if days else None, on=days[-1][0] if days else None, gain=days[-1][1] - days[-2][1] if len(days) > 1 else None, day=change(days, 1),
+                        week=change(days, 7 if coin else 5), month=change(days, 30 if coin else 20), values=[v for _, v in days][-90 if coin else -60:])
+    return found
+
+
+def _other_rows(session: Session, wanted: Sequence[instruments.Instrument], since: date, now: datetime) -> dict[str, list[tuple[date, float]]]:
+    """Daily values of what isn't listed. A pair of currencies is worked out from both rates against the Canadian dollar."""
+    found = {}
+    if pairs := [x for x in wanted if x.code.startswith("FX:")]:
+        rates = _latest_values(session, "bank_of_canada", "cad_per", since, now)
+        for x in pairs:
+            ours, theirs = rates.get(x.symbol[:3], {}), rates.get(x.symbol[3:], {})
+            found[x.code] = [(d, v if x.symbol[3:] == "CAD" else v / theirs[d]) for d, v in sorted(ours.items()) if x.symbol[3:] == "CAD" or theirs.get(d)]
+    if coins_ := [x for x in wanted if x.group == "crypto"]:
+        closes = _latest_values(session, "massive_crypto", "crypto_close", since, now)
+        found |= {x.code: sorted(closes.get(x.code.removeprefix("COIN:"), {}).items()) for x in coins_}
+    if series := {x.series: x.code for x in wanted if x.series}:
+        known: dict[str, dict[date, float]] = defaultdict(dict)
+        for name, day, value in session.execute(select(Observation.series, Observation.period_end, Observation.value).where(
+                Observation.source == "fred", Observation.series.in_(series), Observation.period_end >= since, Observation.first_seen_at <= now)
+                .order_by(Observation.period_end, Observation.version)):
+            known[series[name]][day] = float(value)  # the last revision wins
+        found |= {code: list(days.items()) for code, days in known.items()}
+    return found
+
+
+def instrument(session: Session, symbol: str, period: str, now: datetime) -> Item | None:
+    """A page for a pair of currencies, a rate or an index. Coins have one of their own."""
+    x = instruments.find(symbol)
+    if x is None or x.group == "crypto":
+        return None
+    today = now.astimezone(NEW_YORK).date()
+    days = _other_rows(session, [x], today - timedelta(days=800), now).get(x.code, [])
+    year, shown = [v for d, v in days if d >= today - timedelta(days=365)], quotes(session, [x.code], now)[x.code]
+    return Item(**vars(shown), source=x.source, old=bool(days) and today - days[-1][0] > timedelta(days=14), last=days[-1] if days else None,
+                points=[(d, v) for d, v in days if d >= today - timedelta(days=RANGES[period][1])], low=min(year) if year else None, high=max(year) if year else None,
+                watched=watches(session, x.code))
+
+
+def explore(session: Session, kind: str, market: str, now: datetime) -> list[Item]:
+    """The cards of one kind of asset, those with a price of the last two weeks."""
+    today = now.astimezone(NEW_YORK).date()
+    funds = [t for t, x in canada.listings().items() if x.fund] if market == "ca" else [t for t, x in regions.listings(market).items() if x.fund] if market in regions.PLACES else list(SECTORS)
+    wanted = {
+        "indices": [*regions.HEADLINE[market], *(p.ticker for p in region_places(market, region_stocks(session, market, now)))] if market in ("asia", "emerging") else
+                   ["XIU.TO", "XIC.TO", canada.US_INDEX_FUND, "INDEX:VIX"] if market == "ca" else ["SPY", "DIA", "ONEQ", "QQQ", "IWM", "VTI", "INDEX:VIX"],
+        "funds": [t for t in funds if t not in instruments.STANDS_FOR],
+        "futures": list(instruments.FUTURES_FUNDS), "bonds": [c for c, x in instruments.OTHERS.items() if x.group == "bonds"] + list(instruments.BOND_FUNDS),
+        "forex": [c for c, x in instruments.OTHERS.items() if x.group == "forex"], "crypto": [c for c, x in instruments.OTHERS.items() if x.group == "crypto"]}[kind]
+    shown = quotes(session, wanted, now).values()
+    for q in shown:
+        q.name = SECTORS.get(q.code, q.name)
+    return [q for q in shown if q.on and today - q.on <= timedelta(days=14)]
 
 
 # --- Asia, emerging markets and crypto
