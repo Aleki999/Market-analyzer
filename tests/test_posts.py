@@ -1,6 +1,6 @@
 """The X feed: what a post is about, its cost, its alerts and what followed."""
 
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 import pytest
 from pydantic import ValidationError
@@ -85,7 +85,7 @@ def test_an_unknown_account_is_reported_and_not_paid_for_again(sessions, listed,
 def collected(market, listed, env, web, **changes):  # noqa: F811
     feed(web, **changes)
     go(market, listed, env, web, "x_breaking"), go(market, listed, env, web, "x_breaking")
-    posts.link(market, listed, NOW + timedelta(minutes=1))
+    posts.link(market, listed, datetime.now(UTC))
 
 
 def test_a_post_becomes_an_alert_without_its_text(market, listed, env, web):  # noqa: F811
@@ -112,7 +112,7 @@ def test_an_account_taken_off_the_list_is_left_out(market, listed, env, web):  #
     feed(web)
     go(market, listed, env, web, "x_breaking"), go(market, listed, env, web, "x_breaking")
     listed.monitor.x_accounts = {}
-    assert posts.link(market, listed, NOW + timedelta(minutes=1)) == 0
+    assert posts.link(market, listed, datetime.now(UTC)) == 0
 
 
 def test_accounts_are_few_and_in_one_group_each(settings):
