@@ -12,6 +12,7 @@ from pydantic import Field
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session, sessionmaker
 
+from tradingdesk import canada
 from tradingdesk.agents import AgentFailed, BudgetExceeded, Client, run_agent
 from tradingdesk.budget import NEW_YORK
 from tradingdesk.config import Env, Settings
@@ -26,6 +27,8 @@ from . import views
 
 log = logging.getLogger("deskapp")
 LONGEST_QUESTION = 1000
+CANADIAN = re.compile(r"canad|toronto|\btsx\b|\w\.to\b|\bcad\b|c\$", re.I)  # a question about Canadian stocks
+MOST_CANADIAN = 70  # stocks in the list to choose from
 
 
 class LookUp(Record):
@@ -118,7 +121,8 @@ def answer(sessions: sessionmaker[Session], settings: Settings, client: Client, 
     with sessions() as s:
         question = s.get_one(Question, question_id)
         text, before = question.text, earlier(s, question, rules.remembered)
-        records = standing(s, settings, now)
+        canadian = bool(CANADIAN.search(text) or any(CANADIAN.search(b["question"]) for b in before))
+        records = standing(s, settings, now) | (canadian_market(s, now) if canadian else {})
     evidence: list[int] = []
     for left in range(rules.rounds - 1, -1, -1):
         written: list[Reply] = []
@@ -141,7 +145,7 @@ def answer(sessions: sessionmaker[Session], settings: Settings, client: Client, 
                 return found | judged(s, result.output.views, written[0].views, records, text, now)
         with sessions() as s:
             for wish in result.output.look_up[:4]:
-                name, found, cited = look_up(s, settings, wish, now)
+                name, found, cited = look_up(s, settings, wish, now, canadian=canadian)
                 records[name] = found
                 evidence = list(dict.fromkeys([*cited, *evidence]))  # the newest wish first, since the list is cut
     raise AssertionError("the last round always answers or fails")
@@ -195,13 +199,13 @@ def judged(s: Session, found: list[View], written: list[View], records: dict, qu
         kept.append({
             "ticker": ticker, "company": company["company"], "call": view.call, "owned": bool(company.get("you_own")), "months": min(max(view.months, 1), 60),
             "sure": views.certainty(view.sure, company, sources), "why": why["points"], "against": against["points"], "changes_if": view.changes_if,
-            "price": company["price_usd"], "day": company["price_day"], "left_out": why["left_out"] + against["left_out"],
+            "price": views.price_of(company)[0], "currency": views.price_of(company)[1], "day": company["price_day"], "left_out": why["left_out"] + against["left_out"],
             "warnings": views.warnings(view.call, company, goals, today)})
     return {"views": kept, "refused_views": refused}
 
 
 SIZES = {"k": 1e3, "thousand": 1e3, "m": 1e6, "million": 1e6, "b": 1e9, "billion": 1e9, "t": 1e12, "trillion": 1e12}
-INDEXES = re.compile(r"S&P 500|Nasdaq 100|Russell 2000")
+INDEXES = re.compile(r"S&P 500|S&P/TSX 60|Nasdaq 100|Russell 2000")
 NUMBER = re.compile(r"\d[\d,]*(?:\.\d+)?(?:\s?(?:thousand|million|billion|trillion)\b|[KMBT]\b)?")
 
 
@@ -241,7 +245,7 @@ def standing(s: Session, settings: Settings, now: datetime) -> dict:
                     "changed": t.change, "companies": t.companies} for t in q.themes(s, now)],
         "forecasts": [brief(f) for f in q.forecasts(s, now, limit=40)]}
     if watching := q.watchlist(s, now):
-        records["watchlist"] = [{"ticker": w.ticker, "company": w.name, "price_usd": w.price, "past_day_pct": pct(w.day),
+        records["watchlist"] = [{"ticker": w.ticker, "company": w.name, in_currency("price", w.ticker): w.price, "past_day_pct": pct(w.day),
                                  "past_month_pct": pct(w.month)} for w in watching]
     if mood := q.market_fear(s, now):
         records["market_mood"] = {"fear_0_to_greed_100": mood.score, "in_words": mood.word, "a_week_ago": mood.week_ago,
@@ -272,6 +276,24 @@ def standing(s: Session, settings: Settings, now: datetime) -> dict:
     return records
 
 
+def in_currency(name: str, ticker: str) -> str:
+    return f"{name}_{canada.currency(ticker).lower()}"
+
+
+def canadian_market(s: Session, now: datetime) -> dict:
+    """What a question about Canada starts from: its economy, its index, and stocks to choose from."""
+    stocks = [x for x in q.canadian_stocks(s, now) if not x.fund]
+    chosen = sorted(stocks, key=lambda x: (-(x.value or 0), -(x.traded or 0), x.ticker))[:MOST_CANADIAN]
+    index = q.canadian_index_now(s, now)
+    return {"canadian_economy": [{"name": f.name, "value": f.value, "note": f.note, "date": f.day.isoformat()} for f in q.canadian_economy(s, now)],
+            "canadian_stocks": {
+                "about": f"{len(chosen)} of the {len(canada.listings())} Toronto listings that the app knows. The others can be looked up too, by name or ticker",
+                "index": index and {"name": index.name, "past_day_pct": pct(index.day), "past_month_pct": pct(index.month), "past_year_pct": pct(index.year)},
+                "stocks": [{"ticker": x.ticker, "company": x.name, "industry": x.industry, "past_month_pct": pct(x.month), "past_year_pct": pct(x.year),
+                            "price_to_profit": x.price_to_profit and round(x.price_to_profit, 1), "sales_growth_pct": pct(x.growth), "profit_of_sales_pct": pct(x.margin)}
+                           for x in chosen]}}
+
+
 def own(s: Session, now: datetime) -> dict | None:
     """The owner's real holdings as shares of the whole. Amounts, account names and notes stay out."""
     held = q.holdings(s, "CAD", now)
@@ -290,10 +312,14 @@ def brief(f) -> dict:
             "ahead_of_benchmark_so_far_pct": pct(f.lead)}
 
 
-def look_up(s: Session, settings: Settings, wish: LookUp, now: datetime) -> tuple[str, object, list[int]]:
+def look_up(s: Session, settings: Settings, wish: LookUp, now: datetime, *, canadian: bool = False) -> tuple[str, object, list[int]]:
     """The record's name, what it holds and the evidence behind it."""
     what = " ".join(wish.what.split())[:60]
     name = f"{wish.kind}: {what}".removesuffix(": ")
+    if wish.kind == "company":  # by name or bare ticker, the listing in the country that the question is about
+        match = q.search(s, what, limit=1, first="ca" if canadian else "us")
+        what = match[0].ticker if match else what
+        name = f"company: {what}" if canada.is_canadian(what) else name
     found = {"company": _company, "theme": _theme, "forecast": _forecast, "news": _news, "economy": _economy, "investments": _investments}[wish.kind](
         s, settings, what, now)
     return (name, "not found", []) if found is None else (name, *found)
@@ -305,9 +331,12 @@ def _company(s: Session, settings: Settings, what: str, now: datetime):
     if c is None:
         return None
     news = [n.id for n in c.news]
-    return about(s, c, now) | {"ticker": c.ticker, "company": c.name, "price_usd": c.price, "price_day": c.day and c.day.isoformat(),
-            "moves_pct": {k: pct(v) for k, v in c.moves}, "lowest_close_usd": c.low, "highest_close_usd": c.high,
-            "company_value_usd": c.value and round(c.value), "accounts_of_the_past_year": reported(c.ratios), "shares_bet_against_pct": c.short,
+    money, told = canada.currency(c.ticker).lower(), about(s, c, now)
+    if canada.is_canadian(c.ticker):
+        told |= {"listed_in": "Toronto, in Canadian dollars", "price_is_estimated": c.estimated, "us_listing": c.other}
+    return told | {"ticker": c.ticker, "company": c.name, f"price_{money}": c.price, "price_day": c.day and c.day.isoformat(),
+            "moves_pct": {k: pct(v) for k, v in c.moves}, f"lowest_close_{money}": c.low, f"highest_close_{money}": c.high,
+            f"company_value_{money}": c.value and round(c.value), "accounts_of_the_past_year": reported(c.ratios, c.reports_in), "shares_bet_against_pct": c.short,
             "linked_to": [{"theme": r.theme, "because": r.mechanism, "direction": "gains" if r.bullish else "loses"} for r in c.reasons],
             "ties": [{"kind": t.kind, "company": t.name} for t in c.ties],
             "forecasts": [brief(f) | {"case": f.summary} for f in c.forecasts], "news_evidence_ids": news}, news
@@ -321,6 +350,7 @@ def about(s: Session, c, now: datetime) -> dict:
         missing += [] if c.ratios.until else ["accounts"]
         missing += [] if e.collected else ["results days, insiders and large owners"]
         missing += [] if c.short is not None else ["bets against it"]
+        missing += ["dividends"] if canada.is_canadian(c.ticker) and not c.other else []
     if e.next:
         found["next_results_estimate"] = e.next.day.isoformat()
     if moves := [{"day": r.day.isoformat(), "price_move_pct": pct(r.move)} for r in e.results[:4] if r.move is not None]:
@@ -334,9 +364,9 @@ def about(s: Session, c, now: datetime) -> dict:
     closes = [d.close for d in c.days]
     if swings := own_options.swings(closes):
         found["yearly_swings_pct"] = pct(swings, 0)
-    if deal := next((d for d in q.takeovers(s, now) if any(p.ticker == c.ticker for p in d.companies)), None):
+    if deal := next((d for d in q.takeovers(s, now) if any(p.ticker == c.us for p in d.companies)), None):
         found["takeover"] = {"companies": [p.name for p in deal.companies], "stage": deal.stage, "last_filing": deal.last.date().isoformat()}
-    held = [r for r in q.holdings(s, "CAD", now).rows if c.ticker in (r.listed, r.ticker)]
+    held = [r for r in q.holdings(s, "CAD", now).rows if c.ticker in (r.listed, r.ticker) or (c.other and c.other == r.listed)]
     if held:
         cost = sum(r.cost for r in held if r.cost) if all(r.cost for r in held) else 0
         found["you_own"] = {"share_of_everything_pct": pct(sum(r.part or 0 for r in held)), "gain_pct": pct(sum(r.shown for r in held) / cost - 1) if cost else None}
@@ -345,13 +375,13 @@ def about(s: Session, c, now: datetime) -> dict:
     return found | {"not_collected": missing}
 
 
-def reported(r) -> dict | None:
+def reported(r, currency: str = "USD") -> dict | None:
     """What the company's own reports say, with percentages ready-made."""
     def rounded(value: float | None) -> float | None:
         return value if value is None else round(value, 1)
 
     return None if r.until is None else {
-        "year_until": r.until.isoformat(), "sales_usd": r.sales, "profit_usd": r.profit, "sales_growth_pct": pct(r.growth),
+        "year_until": r.until.isoformat(), f"sales_{currency.lower()}": r.sales, f"profit_{currency.lower()}": r.profit, "sales_growth_pct": pct(r.growth),
         "profit_of_sales_pct": pct(r.margin), "price_to_profit": rounded(r.price_to_profit), "price_to_sales": rounded(r.price_to_sales),
         "price_to_free_cash": rounded(r.price_to_cash), "debt_to_equity": rounded(r.debt_to_equity)}
 

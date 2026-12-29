@@ -70,7 +70,7 @@ class Fan:
     today: float  # where the futures begin, from the left in percent
 
 
-def fan(history: Sequence[Day], o: Outlook) -> Fan:
+def fan(history: Sequence[Day], o: Outlook, sign: str = "$") -> Fan:
     """The past price as a line, then the ranges as two bands and their middle."""
     past = history[-max(21, min(126, o.days)):]
     low, high = min(d.close for d in past), max(d.close for d in past)
@@ -86,8 +86,8 @@ def fan(history: Sequence[Day], o: Outlook) -> Fan:
 
     lines = [d.close for d in past] + [None] * o.days, [None] * begin + [v[2] for v in ranges]
     panel = Panel("Price", [("fan", band(0, 4)), ("fan inner", band(1, 3)), ("line", _line(lines[0], y)), ("one middle", _line(lines[1], y))],
-                  [(f"${t:,.0f}" if t >= 100 else f"${t:,.2f}", y.top(t)) for t in _ticks(y.low, y.high)])
-    data = [[d.day.isoformat(), f"${d.close:,.2f}", y.top(d.close)] for d in past]
-    data += [["", f"After {i} trading day{'s' if i > 1 else ''}: ${v[0]:,.2f} to ${v[4]:,.2f} in 9 of 10 futures", y.top(v[2])]
+                  [(f"{sign}{t:,.0f}" if t >= 100 else f"{sign}{t:,.2f}", y.top(t)) for t in _ticks(y.low, y.high)])
+    data = [[d.day.isoformat(), f"{sign}{d.close:,.2f}", y.top(d.close)] for d in past]
+    data += [["", f"After {i} trading day{'s' if i > 1 else ''}: {sign}{v[0]:,.2f} to {sign}{v[4]:,.2f} in 9 of 10 futures", y.top(v[2])]
              for i, v in enumerate(o.levels, 1)]
     return Fan(panel, json.dumps(data), round(100 * (begin + .5) / total, 2))

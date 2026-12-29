@@ -22,6 +22,7 @@ from .companies import TickerCheck, company_key
 from .config import Settings
 from .records import BreakingItem, BreakingReport
 from .tables import Asset, Bar, BreakingEvent, BreakingRead, Evidence, TradingHalt
+from .triage import FOR_THE_APP
 from .watching import followed
 
 OFFICIAL = ("filing", "macro")
@@ -152,7 +153,7 @@ def waiting(session: Session, settings: Settings, now: datetime) -> Sequence[Evi
     """What arrived lately and has not been looked at, newest first."""
     return session.scalars(select(Evidence).where(
         Evidence.first_seen_at > now - timedelta(hours=settings.monitor.max_age_hours), Evidence.first_seen_at <= now,
-        Evidence.backfilled.is_(False), Evidence.withdrawn_at.is_(None),
+        Evidence.backfilled.is_(False), Evidence.withdrawn_at.is_(None), Evidence.source.not_in(FOR_THE_APP),
         Evidence.kind.in_(("news", *OFFICIAL)) | (Evidence.source == "x_breaking"),
         ~select(BreakingRead.id).where(BreakingRead.evidence_id == Evidence.id).exists())
         .order_by(Evidence.first_seen_at.desc(), Evidence.id.desc())).all()

@@ -38,6 +38,14 @@ PRESETS = (
     ("Rising this month", {"month_min": "10", "value_min": "1", "traded_min": "5", "sort": "month"}),
     ("Fallen, but profitable", {"month_max": "-15", "margin_min": "5", "value_min": "1", "traded_min": "5", "sort": "month", "way": "up"}))
 
+# There are far fewer Canadian stocks, so these ask for less. Price-only ones also find companies that report in Canada alone.
+PRESETS_CANADA = (
+    ("Growing and profitable", {"growth_min": "10", "margin_min": "10", "sort": "growth"}),
+    ("Cheap for their profit", {"pe_max": "15", "sort": "price_to_profit", "way": "up"}),
+    ("Large companies", {"value_min": "50", "sort": "value"}),
+    ("Rising this month", {"month_min": "5", "sort": "month"}),
+    ("Fallen, but profitable", {"month_max": "-5", "margin_min": "5", "sort": "month", "way": "up"}))
+
 COLUMNS = (("price", "Price"), ("day", "1 day"), ("month", "1 month"), ("year", "1 year"), ("value", "Value"),
            ("price_to_profit", "To profit"), ("growth", "Sales growth"), ("margin", "Profit share"))
 

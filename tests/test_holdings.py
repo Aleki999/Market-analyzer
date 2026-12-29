@@ -65,7 +65,7 @@ def test_a_canadian_ticker_is_not_mistaken_for_an_american_one(sessions):
         s.add_all([Asset(symbol="T", name="AT&T Inc. Common Stock", kind="CS", first_seen_at=NOW), Asset(symbol="SHOP", name="Shopify Inc. Class A", kind="CS", first_seen_at=NOW)])
         rows, _, _ = holdings.read("Symbol,Name,Quantity,Market Price,Currency\nT,Telus Corp,1,20,CAD\nSHOP,Shopify Inc,1,150,CAD\nT,AT&T,1,25,USD\n", "CAD")
         queries.find_listings(s, rows)
-        assert [(r["listed"], r["same"]) for r in rows] == [(None, False), ("SHOP", False), ("T", True)]
+        assert [(r["listed"], r["same"]) for r in rows] == [("T.TO", True), ("SHOP.TO", True), ("T", True)]
         s.add(HoldingsImport(name="a", imported_at=NOW, day=NOW.date(), rows=rows[:1]))
         s.add(HoldingsImport(name="a", imported_at=NOW, day=NOW.date(), rows=rows[1:]))
         s.flush()
@@ -79,7 +79,7 @@ def test_holdings_use_our_newer_price_and_later_splits(filled):
         last = queries.last_close(s, "HVLC", NOW)
         assert (own.price, own.quantity, own.industry) == (last, 20, "Materials") and before.income > 0
         abroad = next(r for r in before.rows if r.ticker == "CNTR")
-        assert (abroad.price, abroad.listed, abroad.industry) == (162.75, None, "Not known")
+        assert (abroad.price, abroad.listed, abroad.industry) == (163.4, "CNTR.TO", "Industrials")
         file = s.scalars(select(HoldingsImport).where(HoldingsImport.name == "Questrade")).one()
         file.day = own.priced - timedelta(days=2)
         s.add(Observation(source="t", series="split", entity="HVLC", period_start=own.priced, period_end=own.priced, value=2, first_seen_at=NOW))

@@ -12,14 +12,14 @@
   <div><dt>Worth</dt><dd>{{ h.worth|money }}</dd></div>
   <div><dt>Gain against what you paid</dt><dd>{% if h.gain is none %}–{% else %}{{ h.gain|signed_money }}<small>{{ h.gain_pct|percent }}{% if h.without_cost %}, {{ h.without_cost }} not included{% endif %}</small>{% endif %}</dd></div>
   <div><dt>Cash</dt><dd>{{ h.cash|money }}</dd></div>
-  <div><dt>Dividends a year</dt><dd>{{ h.income|money }}<small>at the past year's rate, US listings only</small></dd></div>
+  <div><dt>Dividends a year</dt><dd>{{ h.income|money }}<small>at the past year's rate, where the app knows them</small></dd></div>
 </dl>
 <section><h2>Holdings</h2>{{ ui.holding_rows(h, shown_in) }}</section>
 <div class="split even"><section><h2>Industries</h2>{{ ui.shares_of(h.industries, "Share of each industry") }}</section>
 <section><h2>Currencies</h2>{{ ui.shares_of(h.currencies, "Share of each currency") }}</section></div>
 <section><h2>The next 30 days</h2>{% if h.coming %}<ul class="dates">{% for e in h.coming %}<li><time datetime="{{ e.day }}">{{ e.day|day }}</time><span>{{ e.name }}</span></li>{% endfor %}</ul>{% else %}<p class="empty">No results or dividends expected.</p>{% endif %}</section>
 {% if notes %}<section><h2>Your notes</h2><ul class="list notes">{% for n in notes %}<li><p class="written">{{ n.text }}</p><p class="quiet">{% if n.name %}{{ n.name }}, {% endif %}{{ n.at|day }}</p></li>{% endfor %}</ul></section>{% endif %}
-<p class="quiet after">US listings are priced at our latest close, the rest as in your files.{% if h.rates_day %} Exchange rates: Bank of Canada, {{ h.rates_day|day }}.{% endif %} Not a statement from your broker.</p>
+<p class="quiet after">Listings that the app has prices of are priced at the latest close, the rest as in your files.{% if h.rates_day %} Exchange rates: Bank of Canada, {{ h.rates_day|day }}.{% endif %} Not a statement from your broker.</p>
 {% else %}<p class="empty after">Import your holdings first.</p>{% endif %}
 </div>
 {% endblock %}

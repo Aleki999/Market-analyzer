@@ -28,6 +28,8 @@ TOO_BROAD = {*get_args(EventType), "economy", "market", "markets", "stock_market
              "dividends", "mergers_and_acquisitions", "acquisition", "acquisitions"}
 # Collected only for the breaking-news monitor. Tagging them too would cost more of the plan and tilt the signals.
 FOR_THE_MONITOR = ("headlines", "x_breaking")
+# Tagged for the app's Canadian side only. The research is about US listings, so whoever reads tags for it leaves these out.
+FOR_THE_APP = ("canadian_filings",)
 GIVE_UP_AFTER = 2  # bad replies about one item on its own
 
 
@@ -81,7 +83,7 @@ def waiting(session: Session, settings: Settings, as_of: datetime, days: int | N
 def known_topics(session: Session, settings: Settings, as_of: datetime) -> list[str]:
     """The configured topics, then the ones used most in the past 30 days."""
     name = func.unnest(Triage.topics).label("name")
-    used = select(name).where(Triage.seen_at <= as_of, Triage.seen_at > as_of - timedelta(days=30),
+    used = select(name).join(Evidence, Evidence.id == Triage.evidence_id).where(Evidence.source.not_in(FOR_THE_APP), Triage.seen_at <= as_of, Triage.seen_at > as_of - timedelta(days=30),
                               Triage.relevance > 0).subquery()
     recent = session.scalars(select(used.c.name).where(used.c.name.not_in(TOO_BROAD)).group_by(used.c.name)
                              .order_by(func.count().desc(), used.c.name).limit(80))
@@ -152,7 +154,7 @@ def _row(item: TriagedItem, evidence: Evidence, run_id: int, as_of: datetime, sy
 def followed_tickers(session: Session, settings: Settings, as_of: datetime) -> list[str]:
     """The watchlist, then the tickers named most in relevant items over the past 30 days."""
     name = func.unnest(Triage.tickers).label("name")
-    named = select(name).where(Triage.seen_at <= as_of, Triage.seen_at > as_of - timedelta(days=30),
+    named = select(name).join(Evidence, Evidence.id == Triage.evidence_id).where(Evidence.source.not_in(FOR_THE_APP), Triage.seen_at <= as_of, Triage.seen_at > as_of - timedelta(days=30),
                                Triage.relevance >= 2).subquery()
     top = session.scalars(select(named.c.name).group_by(named.c.name)
                           .order_by(func.count().desc(), named.c.name).limit(settings.signals.max_followed))

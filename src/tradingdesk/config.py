@@ -196,6 +196,11 @@ class MonitorConfig(Strict):
         return groups
 
 
+class CanadaConfig(Strict):
+    eodhd_calls_per_day: int = Field(ge=2)
+    history_days: int = Field(gt=0)
+
+
 class Settings(Strict):
     account: Account
     budget: Budget
@@ -222,6 +227,7 @@ class Settings(Strict):
     trading: TradingConfig
     broker: BrokerConfig
     ask: AskConfig
+    canada: CanadaConfig
     market_holidays: list[date]
     agents: dict[str, AgentConfig]
     prices: dict[str, ModelPrice]
@@ -237,6 +243,7 @@ class Env(BaseSettings):
     massive_api_key: SecretStr | None = None
     sec_user_agent: str | None = None
     fred_api_key: SecretStr | None = None
+    eodhd_api_key: SecretStr | None = None  # only for prices from Toronto itself
     x_bearer_token: SecretStr | None = None
     telegram_bot_token: SecretStr | None = None
     telegram_chat_id: str | None = None

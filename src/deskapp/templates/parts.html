@@ -81,7 +81,7 @@
 {% endmacro %}
 
 {% macro market_tabs(here) %}
-<nav class="ranges tabs slide" aria-label="Markets">{% for href, name in [("/markets", "Overview"), ("/watchlist", "Watchlist"), ("/screener", "Find stocks"), ("/world", "World"), ("/map", "Company map"), ("/takeovers", "Takeovers"), ("/other", "Crypto, gold and more"), ("/predictions", "Predictions")] %}<a href="{{ href }}"{% if href == here %} aria-current="page"{% endif %}>{{ name }}</a>{% endfor %}</nav>
+<nav class="ranges tabs slide" aria-label="Markets">{% for href, name in [("/markets", "Overview"), ("/watchlist", "Watchlist"), ("/screener", "Find stocks"), ("/world", "World"), ("/map", "Company map"), ("/takeovers", "Takeovers"), ("/other", "Crypto, gold and more"), ("/predictions", "Predictions")] if country == "us" or href == here or href not in ("/map", "/takeovers") %}<a href="{{ href }}"{% if href == here %} aria-current="page"{% endif %}>{{ name }}</a>{% endfor %}</nav>
 {% endmacro %}
 
 {% macro news_tabs(here) %}
@@ -112,7 +112,7 @@
 {% endmacro %}
 
 {% macro company_tabs(ticker, here) %}
-<nav class="ranges tabs" aria-label="Company">{% for tail, name in [("", "Overview"), ("/financials", "Accounts"), ("/events", "Events and owners"), ("/outlook", "Possible prices"), ("/options", "Options")] %}<a href="/company/{{ ticker|urlencode }}{{ tail }}"{% if tail == here %} aria-current="page"{% endif %}>{{ name }}</a>{% endfor %}</nav>
+<nav class="ranges tabs" aria-label="Company">{% for tail, name in [("", "Overview"), ("/financials", "Accounts"), ("/events", "Events and owners"), ("/outlook", "Possible prices"), ("/options", "Options")] if tail != "/options" or not ticker|is_canadian %}<a href="/company/{{ ticker|urlencode }}{{ tail }}"{% if tail == here %} aria-current="page"{% endif %}>{{ name }}</a>{% endfor %}</nav>
 {% endmacro %}
 
 {% macro watch_button(ticker, watched, to="company") %}
@@ -122,9 +122,9 @@
 
 {% macro alert_list(items, to, named=False) %}
 <ul class="list alerts">{% for a in items %}
-<li><div class="row"><span class="grow"><b>{% if named %}<a href="/company/{{ a.ticker|urlencode }}">{{ a.name }}</a> {% endif %}{% if a.hit %}{{ "Rose" if a.rises else "Fell" }} to {{ a.price|money }} on {{ a.hit.day|day }}{% else %}{{ "Rises" if a.rises else "Falls" }} to {{ a.price|money }}{% endif %}</b>
-<small>{% if a.hit %}The {{ "highest" if a.rises else "lowest" }} price that day was {{ a.hit.price|money }}{% else %}Not reached since {{ a.set_at|day }}{% endif %}</small></span>
-<form method="post" action="/alerts/remove"><input type="hidden" name="id" value="{{ a.id }}"><input type="hidden" name="to" value="{{ to }}"><button class="small" aria-label="Remove the alert at {{ a.price|money }}{% if named %} for {{ a.name }}{% endif %}">Remove</button></form></div></li>{% endfor %}</ul>
+<li><div class="row"><span class="grow"><b>{% if named %}<a href="/company/{{ a.ticker|urlencode }}">{{ a.name }}</a> {% endif %}{% if a.hit %}{{ "Rose" if a.rises else "Fell" }} to {{ a.price|price(a.ticker) }} on {{ a.hit.day|day }}{% else %}{{ "Rises" if a.rises else "Falls" }} to {{ a.price|price(a.ticker) }}{% endif %}</b>
+<small>{% if a.hit %}The {{ "highest" if a.rises else "lowest" }} price that day was {{ a.hit.price|price(a.ticker) }}{% else %}Not reached since {{ a.set_at|day }}{% endif %}</small></span>
+<form method="post" action="/alerts/remove"><input type="hidden" name="id" value="{{ a.id }}"><input type="hidden" name="to" value="{{ to }}"><button class="small" aria-label="Remove the alert at {{ a.price|price(a.ticker) }}{% if named %} for {{ a.name }}{% endif %}">Remove</button></form></div></li>{% endfor %}</ul>
 {% endmacro %}
 
 {% macro panel(p, kind) %}
@@ -135,7 +135,7 @@
 </div>
 {% endmacro %}
 
-{% macro stock_chart(c, label) %}
+{% macro stock_chart(c, label, ticker) %}
 <figure class="chart stock" data-chart data-slots>
   <div class="plot" aria-label="{{ label }}">
     {{ panel(c.price, "main") }}{{ panel(c.volume, "low") }}{% for p in c.more %}{{ panel(p, "mid") }}{% endfor %}
@@ -144,7 +144,7 @@
   <figcaption><span>{{ c.rows[0].day|day }}</span>{% if c.weekly %}<span>Each candle is one week</span>{% endif %}<span>{{ c.rows[-1].day|day }}</span></figcaption>
   <script type="application/json">{{ c.data|safe }}</script>
   <details class="rows"><summary>Show as a table</summary><div class="scroll"><table class="ohlc"><thead><tr><th>Day</th><th class="n">Open</th><th class="n">High</th><th class="n">Low</th><th class="n">Close</th><th class="n">Shares</th></tr></thead><tbody>
-  {% for d in c.rows|reverse %}<tr><td>{{ d.day|day }}</td>{% for v in (d.open, d.high, d.low, d.close) %}<td class="n">{{ v|money }}</td>{% endfor %}<td class="n">{{ d.volume|compact }}</td></tr>{% endfor %}
+  {% for d in c.rows|reverse %}<tr><td>{{ d.day|day }}</td>{% for v in (d.open, d.high, d.low, d.close) %}<td class="n">{{ v|price(ticker) }}</td>{% endfor %}<td class="n">{{ d.volume|compact }}</td></tr>{% endfor %}
   </tbody></table></div></details>
 </figure>
 {% endmacro %}
@@ -190,6 +190,30 @@
 <span class="end">{% if p.shown and p.shown.result.days %}{{ (p.shown.result.equity[-1])|money(False) }}<small>{{ move(p.shown.result.own.growth) }}</small>{% elif p.shown %}<span class="quiet">Waiting for its first day</span>{% elif p.last %}{{ run_says(p.last) }}{% endif %}</span></a></li>{% endfor %}</ul>
 {% endmacro %}
 
+{# What the switch at the top means on a page with one market at a time. #}
+{% macro by_hand(estimated) %}
+<p class="notice calm">{% if estimated %}Where a company is listed in the US too, its price here can be a close estimate: the US price in Canadian dollars at the Bank of Canada's rate of that day. Its own page says so. Check the price in Toronto with your broker before you trade. {% endif %}The app doesn't trade Canadian stocks, so you place these trades yourself.</p>
+{% endmacro %}
+
+{% macro estimates(estimated) %}{% if estimated %}<p class="quiet after">Some Canadian prices are close estimates from the US price. The company's page says which.</p>{% endif %}{% endmacro %}
+
+{# The stocks the owner really holds in one country, with what they are worth. #}
+{% macro owned(rows, whose) %}
+{% if rows %}<ul class="list">{% for r in rows %}<li><a class="row" href="/company/{{ r.listed|urlencode }}"><span class="grow"><b>{{ r.title }}</b><small>{{ r.listed }}</small></span><span class="end num">{{ r.shown|price(r.listed) }}{% if r.gain_pct is not none %}<small>{{ move(r.gain_pct) }}</small>{% endif %}</span></a></li>{% endfor %}</ul>
+<p class="quiet after">What each is worth now, and the gain against what you paid.</p>
+{% else %}<p class="empty">No {{ whose }} stocks yet. <a href="/holdings">Import your holdings</a> from a file to see them here.</p>{% endif %}
+{% endmacro %}
+
+{# The buttons above a deck. Each belongs to the .part with the id "part-" and its key. Without the script, the parts are stacked. #}
+{% macro sections(names) %}
+<nav class="parts" aria-label="Sections"><i class="pill" hidden></i>{% for key, name in names %}<a href="#part-{{ key }}">{{ name }}</a>{% endfor %}</nav>
+<noscript><style>.deck{display:block;overflow:visible}.part{min-height:0!important;margin-bottom:52px}</style></noscript>
+{% endmacro %}
+
+{% macro stock_rows(items) %}
+<ul class="list">{% for m in items %}<li><a class="row" href="/company/{{ m.ticker|urlencode }}"><span class="grow"><b>{{ m.name }}</b><small>{{ m.ticker }}</small></span><span class="end num">{{ m.price|price(m.ticker) }}<small>{{ move(m.day) }}</small></span></a></li>{% endfor %}</ul>
+{% endmacro %}
+
 {# What a story means for the companies in it, always with a word and a sign besides the color. #}
 {% macro tone_tag(sentiment) %}{% if sentiment and sentiment != "neutral" %}<span class="tone {{ sentiment }}">{{ {"bullish": "Bullish", "bearish": "Bearish", "mixed": "Mixed"}[sentiment] }}</span>{% endif %}{% endmacro %}
 
@@ -211,4 +235,54 @@
 <td class="n" data-l="Price">{% if r.kind == "cash" or r.price is none %}–{% else %}{{ "{:,.2f}".format(r.price) }} {{ r.currency }}<small>{{ r.priced|day }}</small>{% endif %}</td></tr>{% endfor %}
 </tbody></table></div>
 {% if h.missing %}<p class="notice">Not counted, because {{ "its" if h.missing|length == 1 else "their" }} value or exchange rate is missing: {{ h.missing|map(attribute="title")|join(", ") }}.</p>{% endif %}
+{% endmacro %}
+
+{# What Home shows for every market alike. #}
+{% macro research_status(d) %}
+  <p class="status {{ d.state }}"><a href="/research">
+  {%- if d.state == "working" %}Research is running{% if d.at %}, step {{ d.at }} of {{ d.steps|length }}{% endif %}
+  {%- elif d.state == "never" %}Run your first research
+  {%- elif d.state == "waiting" or d.state == "stopped" %}Research isn't finished yet
+  {%- elif d.state == "failed" %}The last research run didn't finish
+  {%- else %}Research finished {{ d.run.finished_at|ago }}{% endif %}{% if d.paused %}. Daily runs are paused{% endif -%}
+  </a></p>
+{% endmacro %}
+
+{% macro no_mood(mood, days) %}
+  <p class="under">{% if mood.unmarked %}The news of the past {{ days }} days isn't marked as bullish or bearish yet. News sorted from now on will be.{% elif mood.marked %}Only {{ mood.marked }} {{ "story" if mood.marked == 1 else "stories" }} from the past {{ days }} days so far, too few to say how the news leans.{% else %}No sorted news from the past {{ days }} days yet. It comes with the research.{% endif %}</p>
+{% endmacro %}
+
+{% macro marked_news(news, picked, days) %}
+  <nav class="ranges pick" aria-label="Sentiment">{% for key, name in [("", "All"), ("bullish", "Bullish"), ("bearish", "Bearish")] %}<a href="/{{ "?news=" ~ key if key }}#part-news"{% if key == picked %} aria-current="true"{% endif %}>{{ name }}</a>{% endfor %}</nav>
+  <div id="stories">{% if news %}{{ news_list(news) }}{% else %}<p class="empty">{{ ("None in the past %d days." if picked else "Nothing important in the past %d days.")|format(days) }}</p>{% endif %}</div>
+  <p class="quiet">Claude marks each story by what it means for the companies in it. That is the sentiment of the news, not a forecast.</p>
+{% endmacro %}
+
+{% macro to_watch(stocks) %}
+  {% if stocks %}<ul class="list watchfor">{% for x in stocks %}
+  <li><a class="row" href="/company/{{ x.ticker|urlencode }}"><span class="grow"><b>{{ x.name }} <em>{{ x.ticker }}</em></b>{% if x.held %}<small>{{ "In your practice account" if country == "us" else "You own it" }}</small>{% endif %}</span><span class="end num">{{ x.price|price(x.ticker) }}<small>{{ move(x.day) }}</small></span></a>
+  <ul class="reasons">{% for r in x.reasons %}<li>{{ tone_tag(r.tone) }}{% if r.href %}<a href="{{ r.href }}"{% if not r.href.startswith("/") %} target="_blank" rel="noopener noreferrer"{% endif %}>{{ r.text }}</a>{% else %}{{ r.text }}{% endif %}</li>{% endfor %}</ul></li>{% endfor %}</ul>
+  <p class="quiet after">Listed because of a forecast, a price alert or important news. It is no advice to buy or sell.</p>
+  {% else %}<p class="empty">No stock stands out. Forecasts, price alerts and important news bring stocks here.</p>{% endif %}
+{% endmacro %}
+
+{% macro trending(industries) %}
+  {% if industries %}<ul class="list industries">{% for x in industries[:6] %}<li><a class="row" href="/news?industry={{ x.key }}"><span class="grow"><b>{{ x.name }}</b><small>{{ x.count }} stories{% if x.change is not none %}, {% if x.change >= 0.02 %}a larger share than last week{% elif x.change <= -0.02 %}a smaller share than last week{% else %}much the same share as last week{% endif %}{% endif %}</small>{{ lean_bar(x.mood) }}</span>
+  <span class="end num">{{ move(x.week) }}<small>stocks, 5 days</small></span></a></li>{% endfor %}</ul>
+  {{ lean_key() }}
+  {% else %}<p class="empty">This needs at least 3 marked stories about an industry within a week.</p>{% endif %}
+{% endmacro %}
+
+{% macro fear_score(fear) %}
+    <h2>Fear and greed</h2>
+    {% if fear.score is not none %}
+    <p class="reading"><b class="num">{{ fear.score }}</b> {{ fear.word }}</p>
+    <div class="scale" role="img" aria-label="{{ fear.score }} on a scale from 0, extreme fear, to 100, extreme greed"><i></i><i></i><i></i><i></i><i></i><span style="left:{{ fear.score }}%"></span></div>
+    <p class="ends"><span>0, extreme fear</span><span>100, extreme greed</span></p>
+    {% if fear.week_ago is not none %}<p class="quiet">A week ago: {{ fear.week_ago }}, {{ fear.week_ago_word|lower }}</p>{% endif %}
+    {% else %}<p class="empty">Not enough recent data for a score yet.</p>{% endif %}
+{% endmacro %}
+
+{% macro fear_parts(fear) %}
+<ul class="meters">{% for p in fear.parts %}<li><span>{{ p.name }}<small>{{ p.text }}</small></span><b class="num">{{ "–" if p.score is none else "%.0f"|format(p.score) }}</b>{% if p.score is not none %}<div class="meter"><i style="width:{{ p.score|round }}%"></i></div>{% endif %}</li>{% endfor %}</ul>
 {% endmacro %}

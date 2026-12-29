@@ -1,0 +1,239 @@
+symbol,name,us,industry
+RY,Royal Bank of Canada,RY,financials
+TD,Toronto-Dominion Bank,TD,financials
+SHOP,Shopify,SHOP,technology
+ENB,Enbridge,ENB,energy
+BN,Brookfield Corporation,BN,financials
+BMO,Bank of Montreal,BMO,financials
+BNS,Bank of Nova Scotia,BNS,financials
+CM,Canadian Imperial Bank of Commerce,CM,financials
+CNQ,Canadian Natural Resources,CNQ,energy
+AEM,Agnico Eagle Mines,AEM,materials
+ABX,Barrick Mining,B,materials
+CP,Canadian Pacific Kansas City,CP,industrials
+CNR,Canadian National Railway,CNI,industrials
+MFC,Manulife Financial,MFC,financials
+SU,Suncor Energy,SU,energy
+TRP,TC Energy,TRP,energy
+CSU,Constellation Software,,technology
+ATD,Alimentation Couche-Tard,,consumer_staples
+WCN,Waste Connections,WCN,industrials
+TRI,Thomson Reuters,TRI,industrials
+WPM,Wheaton Precious Metals,WPM,materials
+FNV,Franco-Nevada,FNV,materials
+SLF,Sun Life Financial,SLF,financials
+NA,National Bank of Canada,,financials
+IFC,Intact Financial,,financials
+IMO,Imperial Oil,IMO,energy
+BAM,Brookfield Asset Management,BAM,financials
+DOL,Dollarama,,consumer_discretionary
+L,Loblaw Companies,,consumer_staples
+FFH,Fairfax Financial,,financials
+CCO,Cameco,CCJ,energy
+CVE,Cenovus Energy,CVE,energy
+NTR,Nutrien,NTR,materials
+K,Kinross Gold,KGC,materials
+PPL,Pembina Pipeline,PBA,energy
+CLS,Celestica,CLS,technology
+QSR,Restaurant Brands International,QSR,consumer_discretionary
+GWO,Great-West Lifeco,,financials
+POW,Power Corporation of Canada,,financials
+FTS,Fortis,FTS,utilities
+TECK-B,Teck Resources,TECK,materials
+T,Telus,TU,communication
+BCE,BCE,BCE,communication
+RCI-B,Rogers Communications,RCI,communication
+GIB-A,CGI,GIB,technology
+WN,George Weston,,consumer_staples
+MRU,Metro,,consumer_staples
+MG,Magna International,MGA,consumer_discretionary
+H,Hydro One,,utilities
+EMA,Emera,EMA,utilities
+TOU,Tourmaline Oil,,energy
+WSP,WSP Global,,industrials
+RBA,RB Global,RBA,industrials
+FM,First Quantum Minerals,,materials
+LUN,Lundin Mining,,materials
+IVN,Ivanhoe Mines,,materials
+PAAS,Pan American Silver,PAAS,materials
+AGI,Alamos Gold,AGI,materials
+LUG,Lundin Gold,,materials
+IMG,IAMGOLD,IAG,materials
+EQX,Equinox Gold,EQX,materials
+ELD,Eldorado Gold,EGO,materials
+HBM,Hudbay Minerals,HBM,materials
+BTO,B2Gold,BTG,materials
+OR,OR Royalties,OR,materials
+TFPM,Triple Flag Precious Metals,TFPM,materials
+FR,First Majestic Silver,AG,materials
+SSRM,SSR Mining,SSRM,materials
+OGC,OceanaGold,,materials
+TXG,Torex Gold Resources,,materials
+DPM,DPM Metals,,materials
+KNT,K92 Mining,,materials
+CS,Capstone Copper,,materials
+CIA,Champion Iron,,materials
+NXE,NexGen Energy,NXE,energy
+DML,Denison Mines,DNN,energy
+EFR,Energy Fuels,UUUU,energy
+WFG,West Fraser Timber,WFG,materials
+CCL-B,CCL Industries,,materials
+MX,Methanex,MEOH,materials
+CGG,China Gold International,,materials
+SVM,Silvercorp Metals,SVM,materials
+FVI,Fortuna Mining,FSM,materials
+EDR,Endeavour Silver,EXK,materials
+TKO,Trekor Metals,TGB,materials
+SKE,Skeena Resources,SKE,materials
+SEA,Seabridge Gold,SA,materials
+VZLA,Vizsla Silver,VZLA,materials
+LAC,Lithium Americas,LAC,materials
+LAR,Lithium Argentina,LAR,materials
+CAE,CAE,CAE,industrials
+AC,Air Canada,,industrials
+BBD-B,Bombardier,,industrials
+TIH,Toromont Industries,,industrials
+FTT,Finning International,,industrials
+ATRL,AtkinsRéalis,,industrials
+STN,Stantec,STN,industrials
+TFII,TFI International,TFII,industrials
+GFL,GFL Environmental,GFL,industrials
+CJT,Cargojet,,industrials
+BYD,Boyd Group Services,,consumer_discretionary
+RUS,Russel Metals,,industrials
+ARE,Aecon Group,,industrials
+BDT,Bird Construction,,industrials
+HPS-A,Hammond Power Solutions,,industrials
+ATS,ATS Corporation,ATS,industrials
+MDA,MDA Space,,industrials
+BLDP,Ballard Power Systems,BLDP,industrials
+EIF,Exchange Income Corporation,,industrials
+MTL,Mullen Group,,industrials
+OTEX,Open Text,OTEX,technology
+DSG,Descartes Systems Group,DSGX,technology
+KXS,Kinaxis,,technology
+BB,BlackBerry,BB,technology
+LSPD,Lightspeed Commerce,LSPD,technology
+TOI,Topicus.com,,technology
+LMN,Lumine Group,,technology
+ENGH,Enghouse Systems,,technology
+HUT,Hut 8,HUT,technology
+WELL,WELL Health Technologies,,health_care
+CSH-UN,Chartwell Retirement Residences,,health_care
+SIA,Sienna Senior Living,,health_care
+BHC,Bausch Health,BHC,health_care
+BLCO,Bausch + Lomb,BLCO,health_care
+CURA,Curaleaf,,health_care
+WEED,Canopy Growth,CGC,health_care
+TLRY,Tilray Brands,TLRY,health_care
+ACB,Aurora Cannabis,ACB,health_care
+EXE,Extendicare,,health_care
+CTC-A,Canadian Tire,,consumer_discretionary
+GIL,Gildan Activewear,GIL,consumer_discretionary
+ATZ,Aritzia,,consumer_discretionary
+GOOS,Canada Goose,GOOS,consumer_discretionary
+DOO,BRP,DOO,consumer_discretionary
+LNR,Linamar,,consumer_discretionary
+PBH,Premium Brands Holdings,,consumer_staples
+PET,Pet Valu,,consumer_discretionary
+MTY,MTY Food Group,,consumer_discretionary
+SAP,Saputo,,consumer_staples
+EMP-A,Empire Company,,consumer_staples
+MFI,Maple Leaf Foods,,consumer_staples
+NWC,The North West Company,,consumer_staples
+JWEL,Jamieson Wellness,,consumer_staples
+QBR-B,Quebecor,,communication
+CCA,Cogeco Communications,,communication
+AQN,Algonquin Power & Utilities,AQN,utilities
+CU,Canadian Utilities,,utilities
+ACO-X,ATCO,,utilities
+CPX,Capital Power,,utilities
+TA,TransAlta,TAC,utilities
+NPI,Northland Power,,utilities
+BLX,Boralex,,utilities
+BIP,Brookfield Infrastructure Partners,BIP,utilities
+BEP-UN,Brookfield Renewable Partners,BEP,utilities
+BEPC,Brookfield Renewable Corporation,BEPC,utilities
+BBUC,Brookfield Business Corporation,BBUC,industrials
+SPB,Superior Plus,,utilities
+ALA,AltaGas,,utilities
+KEY,Keyera,,energy
+GEI,Gibson Energy,,energy
+SOBO,South Bow,SOBO,energy
+WCP,Whitecap Resources,,energy
+OVV,Ovintiv,OVV,energy
+BTE,Baytex Energy,BTE,energy
+POU,Paramount Resources,,energy
+PEY,Peyto Exploration & Development,,energy
+FRU,Freehold Royalties,,energy
+PSK,PrairieSky Royalty,,energy
+TVE,Tamarack Valley Energy,,energy
+BIR,Birchcliff Energy,,energy
+VET,Vermilion Energy,VET,energy
+IPCO,International Petroleum Corporation,,energy
+PXT,Parex Resources,,energy
+SCR,Strathcona Resources,,energy
+TPZ,Topaz Energy,,energy
+EFX,Enerflex,EFXT,energy
+PD,Precision Drilling,PDS,energy
+IAG,iA Financial,,financials
+X,TMX Group,,financials
+ONEX,Onex,,financials
+IGM,IGM Financial,,financials
+EQB,EQB,,financials
+GSY,goeasy,,financials
+DFY,Definity Financial,,financials
+TSU,Trisura Group,,financials
+SII,Sprott,SII,financials
+CG,Centerra Gold,CGAU,materials
+FSV,FirstService,FSV,real_estate
+CIGI,Colliers International,CIGI,real_estate
+CAR-UN,Canadian Apartment Properties REIT,,real_estate
+REI-UN,RioCan REIT,,real_estate
+GRT-UN,Granite REIT,,real_estate
+DIR-UN,Dream Industrial REIT,,real_estate
+CHP-UN,Choice Properties REIT,,real_estate
+SRU-UN,SmartCentres REIT,,real_estate
+FCR-UN,First Capital REIT,,real_estate
+KMP-UN,Killam Apartment REIT,,real_estate
+BEI-UN,Boardwalk REIT,,real_estate
+HR-UN,H&R REIT,,real_estate
+CRT-UN,CT REIT,,real_estate
+AP-UN,Allied Properties REIT,,real_estate
+KEEL,Keel Infrastructure,KEEL,technology
+AYA,Aya Gold & Silver,AYA,materials
+ERO,Ero Copper,ERO,materials
+DCBO,Docebo,DCBO,technology
+ASTL,Algoma Steel,ASTL,materials
+NG,NovaGold Resources,NG,materials
+AAUC,Allied Gold,AAUC,materials
+CRON,Cronos Group,CRON,health_care
+GLXY,Galaxy Digital,GLXY,financials
+USA,Americas Gold and Silver,USAS,materials
+ASM,Avino Silver & Gold Mines,ASM,materials
+WRN,Western Copper and Gold,WRN,materials
+TMQ,Trilogy Metals,TMQ,materials
+SLI,Standard Lithium,SLI,materials
+GAU,Galiano Gold,GAU,materials
+PPTA,Perpetua Resources,PPTA,materials
+ALS,Altius Minerals,,materials
+XIU,iShares S&P/TSX 60 fund,,fund
+XIC,iShares Core S&P/TSX Composite fund,,fund
+XEQT,iShares Core Equity fund,,fund
+VEQT,Vanguard All-Equity fund,,fund
+XGRO,iShares Core Growth fund,,fund
+VGRO,Vanguard Growth fund,,fund
+VFV,Vanguard S&P 500 fund,,fund
+ZSP,BMO S&P 500 fund,,fund
+XUU,iShares Core US stocks fund,,fund
+XEF,iShares Core developed markets fund,,fund
+ZEB,BMO Equal Weight Banks fund,,fund
+XFN,iShares S&P/TSX Financials fund,,fund
+XEG,iShares S&P/TSX Energy fund,,fund
+XIT,iShares S&P/TSX Technology fund,,fund
+XGD,iShares S&P/TSX Gold fund,,fund
+XRE,iShares S&P/TSX Real Estate fund,,fund
+XEI,iShares S&P/TSX High Dividend fund,,fund
+VDY,Vanguard Canadian High Dividend fund,,fund
+ZAG,BMO Canadian Bonds fund,,fund
+XBB,iShares Core Canadian Bonds fund,,fund

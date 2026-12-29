@@ -1,4 +1,4 @@
-{% import "parts.html" as ui %}
+{% import "parts.html" as ui with context %}
 <!doctype html>
 <html lang="en">
 <head>
@@ -26,6 +26,7 @@
 </aside>
 <div class="body">
   <header class="top">
+    <nav class="switch" aria-label="Market">{% for key, name in MARKETS.items() %}<a href="{{ there[key] }}?market={{ key }}"{% if country == key %} aria-current="true"{% endif %}>{{ name }}</a>{% endfor %}</nav>
     <form class="search" action="/search" role="search">
       {{ ui.icon("search") }}
       <input id="search" name="q" type="search" placeholder="Search a company or ticker" aria-label="Search a company or ticker" autocomplete="off" maxlength="60">

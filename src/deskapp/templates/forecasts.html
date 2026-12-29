@@ -2,18 +2,19 @@
 {% import "parts.html" as ui with context %}
 {% block title %}Forecasts{% endblock %}
 {% block main %}
-<h1>Forecasts</h1>
+<h1>{{ "Forecasts for Canadian companies" if country == "ca" else "Forecasts" }}</h1>
 <p class="lede">Each one says whether a stock will do better or worse than its benchmark, and how likely that is. A second agent then argues against it. Forecasts can't be changed afterwards.</p>
+{% if country == "ca" %}<p class="notice calm">The daily research follows US listings, so these are about Canadian companies through their US shares. To hear about a stock that trades in Toronto alone, <a href="/ask">ask Claude</a>.</p>{% endif %}
 {% if forecasts %}
 <p class="key"><span><i class="own"></i>Forecast</span><span><i class="second"></i>Second opinion</span><span class="quiet">The line in the middle is a coin toss.</span></p>
 <ul class="list wide">
 {% for f in forecasts %}
   <li><a class="row forecast" href="/forecasts/{{ f.id }}">
-    <span class="grow"><b>{{ f.name }} <em>{{ f.ticker }}</em></b><small>{{ ui.forecast_says(f) }}</small></span>
+    <span class="grow"><b>{{ f.name }} <em>{{ f.ticker }}{% if f.ticker in toronto %}, {{ toronto[f.ticker] }}{% endif %}</em></b><small>{{ ui.forecast_says(f) }}</small></span>
     <span class="oddsbox">{{ ui.odds(f) }}</span>
     <span class="state">{{ ui.verdict(f) }}<small>{{ ui.so_far(f) }}</small></span>
   </a></li>
 {% endfor %}
 </ul>
-{% else %}<p class="empty">No forecasts yet. They follow once a theme has been traced to companies.</p>{% endif %}
+{% else %}<p class="empty">{% if country == "ca" %}No forecast is about a Canadian company at the moment.{% else %}No forecasts yet. They follow once a theme has been traced to companies.{% endif %}</p>{% endif %}
 {% endblock %}

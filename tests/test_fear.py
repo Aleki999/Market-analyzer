@@ -36,6 +36,15 @@ def test_calm_rising_market_is_greed_and_the_reverse_is_fear():
     assert scared.score < 25 and scared.word == "Extreme fear" and "below" in scared.parts[1].text
 
 
+def test_a_market_without_a_vix_is_read_from_prices():
+    down = series([100 * .99999 ** (i * i) for i in range(400)])
+    good, bad = fear.from_prices(DAY, UP, [UP] * 12, "Stocks"), fear.from_prices(DAY, down, [down] * 12, "Stocks")
+    assert good.score > bad.score and "12 of 12" in good.parts[2].text and "below" in bad.parts[1].text and good.daily is not None
+    assert fear.from_prices(DAY, UP, [UP] * 5, "Stocks").score is None and fear.from_prices(DAY + timedelta(days=8), UP, [UP] * 12, "Stocks") is None
+    later = [*UP, (DAY + timedelta(days=1), 9999)]
+    assert fear.price_parts(DAY, later, [later] * 12, "Stocks") == good.parts
+
+
 def test_words_change_at_their_limits():
     assert [fear.word(n) for n in (0, 24, 25, 45, 55, 75, 100)] == [
         "Extreme fear", "Extreme fear", "Fear", "Neutral", "Greed", "Extreme greed", "Extreme greed"]

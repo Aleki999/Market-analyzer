@@ -6,7 +6,7 @@
 <section class="hero"><p class="label">{{ ticker }}{% if fund %}, fund{% endif %}</p><h1>{{ company }}</h1>
 <div class="acts">{{ ui.watch_button(ticker, watched) }}</div>
 {{ ui.company_tabs(ticker, "/events") }}</section>
-{% if not e.collected and not fund %}<p class="empty after">{% if watched %}Results, insiders and owners arrive with the next daily collection, if the company reports to the SEC.{% else %}Add it to your watchlist to collect its results, insiders and owners.{% endif %}</p>{% endif %}
+{% if not e.collected and not fund %}<p class="empty after">{% if not in_us %}Results days, insiders and owners aren't available for companies that trade in Canada alone. You find reports on <a href="https://www.sedarplus.ca" target="_blank" rel="noopener noreferrer">SEDAR+</a> and insiders' trades on <a href="https://www.sedi.ca" target="_blank" rel="noopener noreferrer">SEDI</a>, the official registers.{% elif ticker|is_canadian %}Nothing is collected yet. Add it to your watchlist to collect what it files in the US. Many Canadian companies don't file results days or insiders' trades there. You find those on <a href="https://www.sedarplus.ca" target="_blank" rel="noopener noreferrer">SEDAR+</a> and <a href="https://www.sedi.ca" target="_blank" rel="noopener noreferrer">SEDI</a>, the official registers.{% else %}{% if watched %}Results, insiders and owners arrive with the next daily collection, if the company reports to the SEC.{% else %}Add it to your watchlist to collect its results, insiders and owners.{% endif %}{% endif %}</p>{% endif %}
 <div class="split">
 <div>
 {% if e.collected %}
@@ -29,10 +29,11 @@
 <section><h2>Dividends</h2>
 {% set d = e.dividends %}
 {% if d %}
-<p class="reading">{{ d.paid|money }} <span class="quiet">per share in the past year{% if d.of_price %}, {{ "%.1f%%"|format(100 * d.of_price) }} of the price{% endif %}</span></p>
-{% for c in d.coming %}<p class="after">Next: <b>{{ c.amount|money }}</b> for those who own it before {{ c.ex_day|day }}{% if c.pay_day %}, paid on {{ c.pay_day|day }}{% endif %}.</p>{% endfor %}
-{% if d.past %}<table class="after"><thead><tr><th scope="col">Own it before</th><th scope="col">Paid</th><th scope="col" class="n">Per share</th></tr></thead><tbody>{% for p in d.past %}<tr><td>{{ p.ex_day|day }}</td><td>{{ p.pay_day|day if p.pay_day else "–" }}</td><td class="n">{{ p.amount|money if p.currency == "USD" else "%.2f %s"|format(p.amount, p.currency) }}</td></tr>{% endfor %}</tbody></table>{% endif %}
-{% else %}<p class="empty">No dividend in the past year, or none collected yet.</p>{% endif %}
+<p class="reading">{{ d.paid|price(ticker) }} <span class="quiet">per share in the past year{% if d.of_price %}, {{ "%.1f%%"|format(100 * d.of_price) }} of the price{% endif %}</span></p>
+{% for c in d.coming %}<p class="after">Next: <b>{{ c.amount|price(ticker) }}</b> for those who own it before {{ c.ex_day|day }}{% if c.pay_day %}, paid on {{ c.pay_day|day }}{% endif %}.</p>{% endfor %}
+{% if d.past %}<table class="after"><thead><tr><th scope="col">Own it before</th><th scope="col">Paid</th><th scope="col" class="n">Per share</th></tr></thead><tbody>{% for p in d.past %}<tr><td>{{ p.ex_day|day }}</td><td>{{ p.pay_day|day if p.pay_day else "–" }}</td><td class="n">{{ p.amount|price(ticker) if p.currency == ("CAD" if ticker|is_canadian else "USD") else "%.2f %s"|format(p.amount, p.currency) }}</td></tr>{% endfor %}</tbody></table>{% endif %}
+{% if ticker|is_canadian %}<p class="quiet after">Dividends of its US listing at today's exchange rate, so each one can differ a little.</p>{% endif %}
+{% else %}<p class="empty">{{ "No dividend in the past year, or none collected yet." if in_us else "The app has no dividends of companies that trade in Canada alone." }}</p>{% endif %}
 </section>
 {% if e.collected %}<section><h2>Large owners</h2>
 {% if e.owners %}<ul class="list">{% for o in e.owners %}<li><a class="row" href="{{ o.url }}" target="_blank" rel="noopener noreferrer"><span class="grow"><b>{{ o.name }}</b><small>{{ "Wants a say in the company, " if o.active }}{{ o.day|day }}</small></span><span class="end num">{{ "%.1f%%"|format(o.percent) }}{% if o.shares %}<small>{{ o.shares|compact }} shares</small>{% endif %}</span></a></li>{% endfor %}</ul>

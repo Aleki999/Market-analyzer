@@ -4,17 +4,20 @@ Every function takes an open session and returns plain values for the templates.
 """
 
 import math
+import re
 import statistics
-from collections import defaultdict
+import unicodedata
+from collections import Counter, defaultdict
 from collections.abc import Iterable, Sequence
 from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace as Item
 from urllib.parse import quote, urlsplit
 
-from sqlalchemy import func, or_, select, text, true
+from sqlalchemy import ColumnElement, func, or_, select, text, true
 from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.orm import Session, aliased
 
+from tradingdesk import canada
 from tradingdesk import posts as x_posts
 from tradingdesk.aftermath import AFTER, known_at, moves, post_moves, score_posts, scores
 from tradingdesk.breaking import TYPES, halts as trading_halts, new_york_day, today as read_today
@@ -22,6 +25,7 @@ from tradingdesk.budget import NEW_YORK
 from tradingdesk.calendar import horizon_end, order_day
 from tradingdesk.chains import last_chain, live_themes
 from tradingdesk.collectors.base import new_york
+from tradingdesk.collectors.canada import ESTIMATED
 from tradingdesk.collectors.crypto import COINS
 from tradingdesk.collectors.world import ECONOMIES, INDICATORS, LANES
 from tradingdesk.config import Settings
@@ -93,7 +97,7 @@ def outlet(e: Evidence) -> str:
 
 def names(session: Session, tickers: Iterable[str]) -> dict[str, str]:
     found = dict(session.execute(select(Asset.symbol, Asset.name).where(Asset.symbol.in_(set(tickers)))).all())
-    return {t: short_name(found.get(t) or t) for t in tickers}
+    return {t: x.name if (x := canada.find(t)) else short_name(found.get(t) or t) for t in tickers}
 
 
 def short_name(name: str) -> str:
@@ -271,9 +275,12 @@ def broker(session: Session) -> list[BrokerReading]:
 
 
 def find_listings(session: Session, rows: Sequence[dict]) -> None:
-    """Adds which US listing each holding belongs to, so that its prices and figures can be shown."""
+    """Adds which listing each holding belongs to, so that its prices and figures can be shown."""
     known = dict(session.execute(select(Asset.symbol, Asset.name).where(Asset.symbol.in_({r["ticker"] for r in rows}))).all())
     for r in rows:
+        if listing := canada.held_as(r):
+            r["listed"], r["same"] = listing.symbol, True
+            continue
         name = known.get(r["ticker"])
         abroad = r["currency"] != "USD" or r["exchange"] in own.CANADIAN
         # The same letters can be another company in Canada: T is Telus there and AT&T here.
@@ -322,11 +329,14 @@ def holdings(session: Session, shown_in: str, now: datetime) -> Item:
             r.quantity *= ratio
             r.priced, r.price = prices[r.listed][-1]
             r.value = r.price * r.quantity
-        r.fund = r.kind == "fund" or kinds.get(r.listed) in ("ETF", "ETV", "ETN", "ETS", "FUND")
-        r.industry = "Cash" if r.kind == "cash" else "Funds" if r.fund else SECTORS.get(INDUSTRIES.get(own.industry(codes.get(r.listed))), "Not known") \
+        listing = canada.find(r.listed or "")
+        r.fund = r.kind == "fund" or (listing is not None and listing.fund) or kinds.get(r.listed) in ("ETF", "ETV", "ETN", "ETS", "FUND")
+        r.industry = "Cash" if r.kind == "cash" else "Funds" if r.fund else SECTORS.get(INDUSTRIES.get(
+            listing.industry if listing else own.industry(codes.get(r.listed))), "Not known") \
             if r.kind == "stock" else {"crypto": "Crypto", "option": "Options", "bond": "Bonds", "future": "Futures"}[r.kind]
-        rate = own.exchange_rate(rates, "USD", shown_in)
-        yearly = events.dividends(paid_out.get(r.listed, []), None, today) if r.same else None
+        paid_in = canada.currency(r.listed or "")
+        rate = own.exchange_rate(rates, paid_in, shown_in)
+        yearly = events.dividends(paid_out.get(r.listed, []), None, today, paid_in) if r.same else None
         r.income = yearly.paid * r.quantity * rate if yearly and rate else None
         income += r.income or 0
     found = own.total(rows, rates, shown_in)
@@ -471,7 +481,8 @@ RECORDS = {"account": ("Practice account", "/portfolio"), "risk": ("Risk", "/por
            "goals": ("Your goals", "/goals"), "goal_checks": ("Your goals", "/goals"), "themes": ("Themes", "/themes"),
            "forecasts": ("Forecasts", "/forecasts"), "broker": ("Interactive Brokers", "/broker"), "watchlist": ("Watchlist", "/watchlist"),
            "economy": ("The economy", "/markets"), "market_mood": ("Fear and volatility", "/"), "what_you_own": ("What you own", "/holdings"),
-           "investments": ("Crypto, gold and more", "/other")}
+           "investments": ("Crypto, gold and more", "/other"), "canadian_stocks": ("Canadian stocks", "/screener?market=ca"),
+           "canadian_economy": ("Canada's economy", "/markets?market=ca")}
 
 
 def chat(session: Session, chat_id: int, active: int | None) -> list[Item] | None:
@@ -491,21 +502,44 @@ def _points(session: Session, points: Iterable[dict]) -> list[Item]:
                  records=list(dict.fromkeys(filter(None, (_record(session, n) for n in p["records"]))))) for p in points]
 
 
-def past_views(session: Session, now: datetime, limit: int = 30) -> list[Item]:
-    """Earlier calls to buy or sell, with what the price did since. Of the same call on the same price day, one counts."""
+def past_views(session: Session, now: datetime, *, canadian: bool = False, limit: int = 30) -> list[Item]:
+    """Earlier calls to buy or sell in one market, with what the price did since. Of the same call on the same price day, one counts."""
     rows = session.execute(select(Question.id, Question.chat_id, Question.answer).where(
         Question.status == "answered", Question.asked_at > now - timedelta(days=400)).order_by(Question.id.desc()).limit(300)).all()
     given = {}
     for r in rows:
         for v in r.answer.get("views", []):
-            if v["call"] != "hold":
+            if v["call"] != "hold" and canada.is_canadian(v["ticker"]) == canadian:
                 given.setdefault((v["ticker"], v["day"]), (r.chat_id or r.id, v))
     given = list(given.values())[:limit]
     if not given:
         return []
-    closes = history(session, {MARKET, *(v["ticker"] for _, v in given)}, min(date.fromisoformat(v["day"]) for _, v in given), now)
-    return [Item(chat=chat_id, ticker=v["ticker"], name=v["company"], words=views.WORDS[v["call"], v["owned"]], since=after)
-            for chat_id, v in given if (after := views.since(v, closes.get(v["ticker"], []), closes.get(MARKET, [])))]
+    first = min(date.fromisoformat(v["day"]) for _, v in given)
+    closes = history(session, {v["ticker"] for _, v in given}, first, now)
+    index = canadian_index(session, first, now) if canadian else Item(name="S&P 500", closes=history(session, [MARKET], first, now).get(MARKET, []))
+    market, against = index.closes, index.name
+    return [Item(chat=chat_id, ticker=v["ticker"], name=v["company"], words=views.WORDS[v["call"], v["owned"]], since=after, against=against)
+            for chat_id, v in given if (after := views.since(v, closes.get(v["ticker"], []), market))]
+
+
+def canadian_views(session: Session, now: datetime, days: int = 60) -> list[Item]:
+    """Claude's latest view on each Canadian stock, newest first, with what the price did since."""
+    latest = {}
+    for r in session.scalars(select(Question).where(Question.status == "answered", Question.asked_at > now - timedelta(days=days))
+                             .order_by(Question.id.desc()).limit(300)):
+        for v in r.answer.get("views", []):
+            if canada.is_canadian(v["ticker"]):
+                latest.setdefault(v["ticker"], (r, v))
+    if not latest:
+        return []
+    closes = history(session, latest, now.date() - timedelta(days=days + 10), now)
+    found = []
+    for ticker, (r, v) in latest.items():
+        last = closes[ticker][-1][1] if ticker in closes else None
+        found.append(Item(ticker=ticker, name=v["company"], call=v["call"], words=views.WORDS[v["call"], v["owned"]], sure=v["sure"], months=v["months"],
+                          why=v["why"][0]["text"], price=v["price"], day=date.fromisoformat(v["day"]), last=last,
+                          since=last / v["price"] - 1 if last and v["price"] else None, chat=r.chat_id or r.id, at=r.asked_at))
+    return found
 
 
 def _record(session: Session, name: str) -> tuple[str, str] | None:
@@ -727,6 +761,16 @@ def market_fear(session: Session, now: datetime) -> Item | None:
                         list(funds.values()))
 
 
+def canadian_fear(session: Session, now: datetime) -> Item | None:
+    """How nervous Toronto is, from the index and the stocks themselves. There is no Canadian VIX that we may use."""
+    today = now.astimezone(NEW_YORK).date()
+    stocks = history(session, [t for t, x in canada.listings().items() if not x.fund], today - timedelta(days=110), now)
+    # Whichever of the two funds has the longer past, since Toronto's own may only have been collected for a while.
+    since = today - timedelta(days=800)
+    market = max(canadian_index(session, since, now).closes, history(session, [canada.INDEX_FUND], since, now).get(canada.INDEX_FUND, []), key=len)
+    return fear.from_prices(today, market, list(stocks.values()), "Canadian stocks")
+
+
 def movers(session: Session, now: datetime, count: int = 8) -> tuple[list[Item], list[Item]]:
     """The largest rises and falls of the latest day among stocks that trade enough to matter."""
     days = session.scalars(select(Bar.start).where(
@@ -746,7 +790,35 @@ def movers(session: Session, now: datetime, count: int = 8) -> tuple[list[Item],
             [Item(ticker=r.symbol, name=short_name(r.name or r.symbol), price=r.close, day=r.moved) for r in down if r.moved < 0])
 
 
-def search(session: Session, words: str, limit: int = 8) -> list[Item]:
+def search(session: Session, words: str, limit: int = 8, *, canadian: bool | None = None, first: str = "us") -> list[Item]:
+    """Listings by ticker or name. `canadian` leaves out one market, and `first` says whose matches come first."""
+    ours, theirs = [] if canadian is False else _search_canada(words), [] if canadian else _search_us(session, words, limit)
+    typed = words.strip().upper()
+    if first == "us" and ours and ours[0].ticker == typed:
+        first = "ca"
+    before, after = (ours, theirs) if first == "ca" else (theirs, ours)
+    return [*before[:max(1, limit - min(len(after), 3))], *after][:limit]
+
+
+def _plain(words: str) -> str:
+    return unicodedata.normalize("NFKD", words).encode("ascii", "ignore").decode().upper().strip()
+
+
+def _search_canada(words: str) -> list[Item]:
+    typed = _plain(words)
+    if not typed:
+        return []
+    symbol = re.sub(r"[. /]", "-", typed.removesuffix(canada.SUFFIX))
+    found = []
+    for i, x in enumerate(canada.listings().values()):
+        code, name = x.symbol.removesuffix(canada.SUFFIX), _plain(x.name)
+        exact = code == symbol
+        if exact or code.startswith(symbol) or name.startswith(typed) or f" {typed}" in name:
+            found.append(((not exact, not name.startswith(typed), i), Item(ticker=x.symbol, name=x.name)))
+    return [x for _, x in sorted(found, key=lambda f: f[0])]
+
+
+def _search_us(session: Session, words: str, limit: int) -> list[Item]:
     words = words.strip()
     if not words:
         return []
@@ -762,11 +834,13 @@ RANGES = {"1m": ("1 month", 31), "3m": ("3 months", 92), "1y": ("1 year", 366), 
 
 
 def company(session: Session, ticker: str, period: str, now: datetime) -> Item | None:
-    asset = session.scalar(select(Asset).where(Asset.symbol == ticker))
+    asset, listing = session.scalar(select(Asset).where(Asset.symbol == ticker)), canada.find(ticker)
     days = price_days(session, ticker, now)
     rows = [(d.day, d.close) for d in days]
-    if asset is None and not rows:
+    if asset is None and listing is None and not rows:
         return None
+    # The research and the news know a Canadian company by its US ticker.
+    us, other = (listing.us or ticker, listing.us) if listing else (ticker, (x := canada.of_us(ticker)) and x.symbol)
     short = {r.name: r for r in crowding(session, ticker, now)}
     since = now.date() - timedelta(days=RANGES[period][1])
     value = market_values(session, {ticker: rows[-1][1]}, now).get(ticker) if rows else None
@@ -774,7 +848,7 @@ def company(session: Session, ticker: str, period: str, now: datetime) -> Item |
                            .order_by(Bar.start.desc()).limit(1)).first()
     year = [c for d, c in rows if d >= now.date() - timedelta(days=365)]
     links = session.execute(select(ChainLink, Theme).join(Theme, Theme.id == ChainLink.theme_id).where(
-        ChainLink.ticker == ticker).order_by(ChainLink.id.desc())).all()
+        ChainLink.ticker == us).order_by(ChainLink.id.desc())).all()
     seen, reasons = set(), []
     for link, about in links:  # the newest trace of each theme
         if about.id not in seen:
@@ -782,18 +856,27 @@ def company(session: Session, ticker: str, period: str, now: datetime) -> Item |
             reasons.append(Item(theme_id=about.id, theme=about.name, product=link.product, mechanism=link.mechanism,
                                 bullish=link.direction == "bullish", hop=link.hop))
     ties = session.scalars(select(CompanyRelation).where(or_(
-        CompanyRelation.ticker == ticker, CompanyRelation.other_ticker == ticker))
+        CompanyRelation.ticker == us, CompanyRelation.other_ticker == us))
         .order_by(CompanyRelation.id.desc()).limit(40)).all()
     return Item(
-        ticker=ticker, name=short_name(asset.name if asset and asset.name else ticker), fund=bool(asset and asset.kind == "ETF"),
+        ticker=ticker, name=names(session, [ticker])[ticker], fund=is_fund(asset, listing), us=us, other=other, estimated=last is not None and last.feed == ESTIMATED,
+        reports_in=(told := reported(session, ticker, value, now)).currency,
         price=rows[-1][1] if rows else None, day=rows[-1][0] if rows else None, moves=[
             ("1 day", change(rows, 1)), ("1 week", change(rows, 5)), ("1 month", change(rows, 20))],
         days=days, since=since, traded=last and last.volume, low=min(year) if year else None, high=max(year) if year else None,
-        value=value, ratios=financials.ratios(company_facts(session, ticker, now), value, now.date()),
+        value=value, ratios=told.ratios,
         alerts=alerts(session, now, [ticker]), notes=notes(session, ticker), watched=ticker in watched(session), short=short["short_pct_of_shares"].value,
         short_day=short["short_pct_of_shares"].detail.get("settled"), reasons=reasons,
-        forecasts=forecasts(session, now, ticker=ticker, limit=10), news=news(session, now, ticker=ticker, limit=12),
-        ties=_ties(ties, ticker))
+        forecasts=forecasts(session, now, ticker=us, limit=10), news=news(session, now, ticker=ticker, limit=12),
+        ties=_ties(ties, us))
+
+
+def known(session: Session, ticker: str) -> bool:
+    return canada.find(ticker) is not None or session.scalar(select(Asset.id).where(Asset.symbol == ticker)) is not None
+
+
+def is_fund(asset: Asset | None, listing: canada.Listing | None) -> bool:
+    return listing.fund if listing else asset is not None and asset.kind == "ETF"
 
 
 def price_days(session: Session, ticker: str, now: datetime) -> list[Day]:
@@ -819,7 +902,11 @@ def _splits(session: Session, symbols: Iterable[str] | None, now: datetime) -> d
 
 def market_values(session: Session, prices: dict[str, float], now: datetime) -> dict[str, float]:
     """What each whole company costs: its price times its shares, restated for splits since they were counted."""
-    counts, splits = share_counts(session, now, prices if len(prices) < 100 else None), _splits(session, prices if len(prices) < 100 else None, now)
+    wanted = {*prices, *(x.us for t in prices if (x := canada.find(t)) and x.us)} if len(prices) < 100 else None
+    counts, splits = share_counts(session, now, wanted), _splits(session, wanted, now)
+    for t in prices:  # the same share in both countries, and the newer count of it
+        if (x := canada.find(t)) and x.us in counts and (t not in counts or counts[x.us][1] > counts[t][1]):
+            counts[t] = counts[x.us]
     return {t: price * counts[t][0] * math.prod(ratio for day, ratio in splits.get(t, []) if day > counts[t][1])
             for t, price in prices.items() if t in counts}
 
@@ -845,17 +932,41 @@ def _facts(session: Session, now: datetime, concepts: Iterable[str], tickers: It
     return found
 
 
+def canadian_facts(session: Session, now: datetime, tickers: Iterable[str] | None = None) -> dict[str, tuple[str, dict]]:
+    """What each Canadian company reported, with the currency of its newest accounts."""
+    query = select(Observation.entity, Observation.series, Observation.period_start, Observation.period_end, Observation.value).where(
+        Observation.source == "canadian_accounts", Observation.first_seen_at <= now, ~Observation.series.endswith(":shares"))
+    if tickers is not None:
+        query = query.where(Observation.entity.in_(tickers))
+    found: dict[str, dict[str, dict]] = {}
+    for ticker, series, start, end, value in session.execute(query.order_by(Observation.first_seen_at, Observation.id)):
+        name, currency = series.split(":")
+        found.setdefault(ticker, {}).setdefault(currency, {}).setdefault(name, {})[start, end] = float(value)
+    return {t: max(by.items(), key=lambda kv: (max(end for values in kv[1].values() for _, end in values), len(kv[1]))) for t, by in found.items()}
+
+
+def reported(session: Session, ticker: str, value: float | None, now: datetime) -> Item:
+    """A company's figures, their currency and its ratios. `value` is in the currency of the listing."""
+    if not canada.is_canadian(ticker):
+        facts = company_facts(session, ticker, now)
+        return Item(facts=facts, currency="USD", ratios=financials.ratios(facts, value, now.date()))
+    currency, facts = canadian_facts(session, now, [ticker]).get(ticker, ("CAD", {}))
+    rate = own.exchange_rate(exchange_rates(session, now)[0], "CAD", currency)
+    return Item(facts=facts, currency=currency, ratios=financials.ratios(facts, value * rate if value and rate else None, now.date()))
+
+
 def accounts(session: Session, ticker: str, now: datetime, *, yearly: bool) -> Item | None:
     """A company's accounts for its own page."""
-    asset = session.scalar(select(Asset).where(Asset.symbol == ticker))
-    if asset is None:
+    asset, listing = session.scalar(select(Asset).where(Asset.symbol == ticker)), canada.find(ticker)
+    if asset is None and listing is None:
         return None
-    facts, prices = company_facts(session, ticker, now), history(session, [ticker], now.date() - timedelta(days=30), now).get(ticker)
+    prices = history(session, [ticker], now.date() - timedelta(days=30), now).get(ticker)
     value = market_values(session, {ticker: prices[-1][1]}, now).get(ticker) if prices else None
-    ends, lines = financials.statement(facts, yearly=yearly)
+    told = reported(session, ticker, value, now)
+    ends, lines = financials.statement(told.facts, yearly=yearly)
     by_name = dict(lines)
-    return Item(ticker=ticker, name=short_name(asset.name or ticker), fund=asset.kind == "ETF", ends=ends, lines=lines, value=value,
-                price_day=prices[-1][0] if prices else None, ratios=financials.ratios(facts, value, now.date()),
+    return Item(ticker=ticker, name=names(session, [ticker])[ticker], fund=is_fund(asset, listing), ends=ends, lines=lines, value=value, reports_in=told.currency,
+                in_us=listing is None or listing.us is not None, price_day=prices[-1][0] if prices else None, ratios=told.ratios,
                 bars=[(name, by_name[name]) for name in ("Sales", "Net profit", "Free cash") if name in by_name],
                 watched=ticker in watched(session))
 
@@ -869,23 +980,29 @@ def _filings(session: Session, ticker: str, kind: str, now: datetime) -> list[It
 def _dividends(session: Session, tickers: Iterable[str], now: datetime) -> dict[str, list[Item]]:
     """Newest first, per ticker, in today's shares."""
     tickers, found = set(tickers), defaultdict(list)
-    splits = _splits(session, tickers, now)
-    for d in session.scalars(select(Dividend).where(Dividend.ticker.in_(tickers), Dividend.first_seen_at <= now).order_by(Dividend.ex_day.desc())):
+    here = {x.us: t for t in tickers if (x := canada.find(t)) and x.us}
+    wanted = {t for t in tickers if not canada.is_canadian(t)}
+    splits, rates = _splits(session, wanted | here.keys(), now), exchange_rates(session, now)[0] if here else {}
+    for d in session.scalars(select(Dividend).where(Dividend.ticker.in_(wanted | here.keys()), Dividend.first_seen_at <= now).order_by(Dividend.ex_day.desc())):
         ratio = math.prod(r for day, r in splits.get(d.ticker, ()) if day > d.ex_day)
-        found[d.ticker].append(Item(ex_day=d.ex_day, pay_day=d.pay_day, amount=float(d.amount) / ratio, currency=d.currency, a_year=d.a_year))
+        row = dict(ex_day=d.ex_day, pay_day=d.pay_day, a_year=d.a_year)
+        if d.ticker in wanted:
+            found[d.ticker].append(Item(**row, amount=float(d.amount) / ratio, currency=d.currency))
+        if d.ticker in here and (rate := own.exchange_rate(rates, d.currency, "CAD")):  # at today's rate
+            found[here[d.ticker]].append(Item(**row, amount=float(d.amount) / ratio * rate, currency="CAD"))
     return found
 
 
 def company_events(session: Session, ticker: str, now: datetime) -> Item:
-    today = now.astimezone(NEW_YORK).date()
-    past = events.reports([f.filed_at for f in _filings(session, ticker, "results", now)])
+    today, filer = now.astimezone(NEW_YORK).date(), (x.us or ticker) if (x := canada.find(ticker)) else ticker
+    past = events.reports([f.filed_at for f in _filings(session, filer, "results", now)])
     closes = history(session, [ticker], today - timedelta(days=800), now).get(ticker, [])
     for p in past:
         p.move = events.reaction(p, closes)
     return Item(results=past[:8], next=events.next_report(past, today), dividends=events.dividends(
-        _dividends(session, [ticker], now).get(ticker, []), closes[-1][1] if closes else None, today),
-        insiders=events.insiders(_filings(session, ticker, "insider", now), now), owners=events.owners(_filings(session, ticker, "owner", now)),
-        collected=session.scalar(select(CompanyEvent.id).where(CompanyEvent.ticker == ticker).limit(1)) is not None)
+        _dividends(session, [ticker], now).get(ticker, []), closes[-1][1] if closes else None, today, canada.currency(ticker)),
+        insiders=events.insiders(_filings(session, filer, "insider", now), now), owners=events.owners(_filings(session, filer, "owner", now)),
+        collected=session.scalar(select(CompanyEvent.id).where(CompanyEvent.ticker == filer).limit(1)) is not None)
 
 
 def takeovers(session: Session, now: datetime) -> list[Item]:
@@ -933,9 +1050,11 @@ def coming_events(session: Session, tickers: Iterable[str], now: datetime, days:
     """Expected results and ex-dividend days of the owner's companies, soonest first."""
     today, found, tickers = now.astimezone(NEW_YORK).date(), [], set(tickers)
     until, named, filed = today + timedelta(days=days), names(session, tickers), defaultdict(list)
+    here = {x.us: t for t in tickers if (x := canada.find(t)) and x.us}
     for ticker, at in session.execute(select(CompanyEvent.ticker, CompanyEvent.filed_at).where(
-            CompanyEvent.ticker.in_(tickers), CompanyEvent.kind == "results", CompanyEvent.first_seen_at <= now)):
-        filed[ticker].append(at)
+            CompanyEvent.ticker.in_(tickers | here.keys()), CompanyEvent.kind == "results", CompanyEvent.first_seen_at <= now)):
+        for t in {ticker} & tickers | {here.get(ticker)} - {None}:
+            filed[t].append(at)
     for ticker, times in filed.items():
         due = events.next_report(events.reports(times), today)
         if due and due.day <= until:
@@ -956,17 +1075,18 @@ def alerts(session: Session, now: datetime, tickers: Iterable[str] | None = None
     return sorted(shown, key=lambda a: a.hit is None)
 
 
-def watchlist(session: Session, now: datetime) -> list[Item]:
-    tickers = watched(session)
+def watchlist(session: Session, now: datetime, *, canadian: bool | None = None) -> list[Item]:
+    """What the owner follows, in both markets or in one."""
+    tickers = [t for t in watched(session) if canadian in (None, canada.is_canadian(t))]
     named, prices = names(session, tickers), history(session, tickers, now.date() - timedelta(days=100), now)
     waiting = defaultdict(list)
     for a in alerts(session, now, tickers):
         waiting[a.ticker].append(a)
-    views = {t: next(iter(forecasts(session, now, ticker=t, limit=1)), None) for t in tickers}
+    views = {t: next(iter(forecasts(session, now, ticker=x.us or t if (x := canada.find(t)) else t, limit=1)), None) for t in tickers}
     found = []
     for t in tickers:
         rows = prices.get(t, [])
-        found.append(Item(ticker=t, name=named[t], price=rows[-1][1] if rows else None, day=change(rows, 1), month=change(rows, 20),
+        found.append(Item(ticker=t, name=named[t], price=rows[-1][1] if rows else None, on=rows[-1][0] if rows else None, day=change(rows, 1), month=change(rows, 20),
                           values=[c for _, c in rows][-60:], alerts=waiting[t], forecast=views[t]))
     return found
 
@@ -1012,6 +1132,120 @@ def all_stocks(session: Session, now: datetime) -> list[Item]:
             for t, price in prices.items() for r in [financials.ratios(facts.get(t, {}), values.get(t), today)]]
 
 
+# --- Canada
+
+
+def canadian_index(session: Session, since: date, now: datetime) -> Item:
+    """What Canadian stocks did in Canadian dollars: Toronto's own index fund, or else the fund of Canadian stocks in the US."""
+    own_fund = history(session, [canada.INDEX_FUND], since, now).get(canada.INDEX_FUND, [])
+    if own_fund and now.date() - own_fund[-1][0] <= timedelta(days=7) and own_fund[0][0] - since <= timedelta(days=7):
+        return Item(name="S&P/TSX 60", ticker=canada.INDEX_FUND, closes=own_fund)
+    rates = _latest_values(session, "bank_of_canada", "cad_per", since, now).get("USD", {})
+    closes = history(session, [canada.US_INDEX_FUND], since, now).get(canada.US_INDEX_FUND, [])
+    return Item(name="Canadian stocks", ticker=canada.US_INDEX_FUND, closes=[(d, c * rates[d]) for d, c in closes if d in rates])
+
+
+def canadian_index_now(session: Session, now: datetime) -> Item | None:
+    """The index for a tile: its last value, its moves and a small line."""
+    index = canadian_index(session, now.date() - timedelta(days=380), now)
+    if not (rows := index.closes) or now.date() - rows[-1][0] > timedelta(days=14):
+        return None
+    return Item(name=index.name, ticker=index.ticker, on=rows[-1][0], day=change(rows, 1), month=change(rows, 20), year=change(rows, 250), values=[v for _, v in rows[-60:]])
+
+
+def canadian_links(session: Session, now: datetime) -> list[Item]:
+    """Companies of the live themes that are also listed in Toronto."""
+    found = {}
+    for t in themes(session, now):
+        for k in (c.links if (c := chain(session, t.id, now)) else []):
+            if k.ticker and (listing := canada.of_us(k.ticker)):
+                found.setdefault(listing.symbol, Item(ticker=listing.symbol, name=listing.name, theme_id=t.id, theme=t.name, mechanism=k.mechanism, bullish=k.bullish))
+    return list(found.values())
+
+
+def canadian_stamp(session: Session, now: datetime) -> tuple:
+    """Changes when a figure of `canadian_stocks` could have."""
+    return now.astimezone(NEW_YORK).date(), session.scalar(select(func.max(Observation.id))), session.scalar(select(func.max(Bar.id)))
+
+
+def canadian_stocks(session: Session, now: datetime) -> list[Item]:
+    """Every Canadian stock and fund with a price, with what the screener compares. A price older than two weeks is left out."""
+    everything, today = canada.listings(), now.astimezone(NEW_YORK).date()
+    closes = history(session, everything, today - timedelta(days=380), now)
+    closes = {t: rows for t, rows in closes.items() if today - rows[-1][0] <= timedelta(days=14)}
+    last = {t: rows[-1][1] for t, rows in closes.items()}
+    traded, estimated = defaultdict(list), set()
+    for symbol, amount, feed in session.execute(select(Bar.symbol, Bar.close * Bar.volume, Bar.feed).where(
+            Bar.symbol.in_(closes), Bar.timeframe == "1Day", Bar.first_seen_at <= now, Bar.start > now - timedelta(days=30))):
+        traded[symbol].append(amount)
+        if feed == ESTIMATED:
+            estimated.add(symbol)
+    values, facts, rates = market_values(session, last, now), canadian_facts(session, now), exchange_rates(session, now)[0]
+    found = []
+    for t, rows in closes.items():
+        x, (currency, reported_) = everything[t], facts.get(t, ("CAD", {}))
+        rate, value = own.exchange_rate(rates, "CAD", currency), values.get(t)
+        r = financials.ratios(reported_, value * rate if value and rate else None, today)
+        found.append(Item(
+            ticker=t, name=x.name, us=x.us, industry=x.industry, fund=x.fund, price=last[t], on=rows[-1][0], value=value, estimated=t in estimated,
+            traded=statistics.fmean(traded[t]) if traded[t] else None, day=change(rows, 1), week=change(rows, 5), month=change(rows, 20), quarter=change(rows, 63),
+            year=change(rows, 250), **{k: getattr(r, k) for k in ("sales", "profit", "growth", "margin", "price_to_profit")}))
+    return found
+
+
+def canadian_day(stocks: Sequence[Item]) -> date | None:
+    """The day that most prices are from. Toronto has holidays of its own."""
+    return Counter(x.on for x in stocks).most_common(1)[0][0] if stocks else None
+
+
+def canadian_movers(stocks: Sequence[Item], count: int = 8) -> tuple[list[Item], list[Item]]:
+    on = canadian_day(stocks)
+    known = [x for x in stocks if x.on == on and x.day and not x.fund and x.price >= 2 and (x.traded or 0) >= 1_000_000]
+    return sorted((x for x in known if x.day > 0), key=lambda x: -x.day)[:count], sorted((x for x in known if x.day < 0), key=lambda x: x.day)[:count]
+
+
+def canadian_industries(stocks: Sequence[Item]) -> list[Item]:
+    """How the middle stock of each industry did. Three stocks are the least that say something."""
+    found = []
+    for key in INDUSTRIES:
+        some = [x for x in stocks if x.industry == key and x.month is not None and x.day is not None]
+        if len(some) >= 3:
+            found.append(Item(key=key, name=SECTORS[INDUSTRIES[key]], count=len(some), day=statistics.median(x.day for x in some), week=statistics.median(w) if len(w := [x.week for x in some if x.week is not None]) >= 3 else None, month=statistics.median(x.month for x in some)))
+    return sorted(found, key=lambda i: -i.month)
+
+
+def canadian_economy(session: Session, now: datetime) -> list[Item]:
+    """Rates and prices from the Bank of Canada, and what a US dollar costs."""
+    today = now.astimezone(NEW_YORK).date()
+    figures = {name: sorted(_latest_values(session, "canadian_economy", name, today - timedelta(days=430), now).get("", {}).items())
+               for name in ("policy_rate", "prime_rate", "mortgage_5_years", "consumer_prices", "core_inflation", "commodities")}
+    dollar = sorted(_latest_values(session, "bank_of_canada", "cad_per", today - timedelta(days=60), now).get("USD", {}).items())
+    found = []
+
+    def show(name: str, rows: list, value: str, note: str, oldest: int = 21) -> None:
+        if today - rows[-1][0] <= timedelta(days=oldest):  # an old figure is left out
+            found.append(Item(name=name, value=value, note=note, day=rows[-1][0]))
+
+    for key, name in (("policy_rate", "Bank of Canada's interest rate"), ("prime_rate", "Banks' prime rate"), ("mortgage_5_years", "Mortgage for 5 years")):
+        if rows := figures[key]:
+            before = next(((d, v) for d, v in reversed(rows) if v != rows[-1][1]), None)
+            since = next((d for d, _ in rows if before and d > before[0]), None)
+            show(name, rows, f"{rows[-1][1]:.2f}%", f"was {before[1]:.2f}% until {since:%B %Y}" if before else "unchanged for a year")
+    if rows := figures["consumer_prices"]:
+        year_ago = dict(rows).get(rows[-1][0].replace(year=rows[-1][0].year - 1))
+        if year_ago:
+            show("Consumer prices", rows, f"{100 * (rows[-1][1] / year_ago - 1):+.1f}%", "over a year", 75)
+    if rows := figures["core_inflation"]:
+        show("Underlying inflation", rows, f"{rows[-1][1]:+.1f}%", "over a year, the middle of all price changes", 75)
+    if rows := figures["commodities"]:
+        move = change(rows, 4)
+        show("Canada's commodities", rows, "–" if move is None else f"{100 * move:+.1f}%", "in 4 weeks")
+    if dollar:
+        move = change(dollar, 20)
+        show("One US dollar", dollar, f"C${dollar[-1][1]:.4f}", "" if move is None else f"{100 * move:+.1f}% in a month")
+    return found
+
+
 def _ties(rows: Sequence[CompanyRelation], ticker: str) -> list[Item]:
     """Each tie once, seen from this company. A supplier's customer is, from the other side, a buyer."""
     mirror = {"supplier": "customer", "customer": "supplier"}
@@ -1033,13 +1267,18 @@ KINDS = {"news": "News", "filing": "Company filings", "macro": "Government"}
 
 def news(session: Session, now: datetime, *, ticker: str | None = None, kind: str | None = None, important: bool = False,
          before: int | None = None, sentiment: str | None = None, industry: str | None = None, topic: str | None = None,
-         limit: int = 40) -> list[Item]:
+         canadian: bool | None = None, limit: int = 40) -> list[Item]:
     """Collected items, newest first, without near-copies. Social posts are only ever counted, never shown."""
     query = select(Evidence, Triage).outerjoin(Triage, Triage.evidence_id == Evidence.id).where(
         Evidence.kind.in_([kind] if kind in KINDS else list(KINDS)), Evidence.duplicate_of.is_(None),
         Evidence.first_seen_at <= now)
     if ticker:
-        query = query.where(or_(Evidence.tickers.contains([ticker]), Triage.tickers.contains([ticker])))
+        listing = canada.find(ticker)
+        codes = [ticker, *([listing.us] if listing and listing.us else [])]
+        query = query.where(or_(Evidence.tickers.overlap(codes), Triage.tickers.overlap(codes),
+                                *([Evidence.title.regexp_match(_named([listing]))] if listing and _named([listing]) else [])))
+    if canadian is not None:
+        query = query.where(in_country(canadian))
     if important:
         query = query.where(Triage.relevance == 3)
     if sentiment:
@@ -1054,6 +1293,26 @@ def news(session: Session, now: datetime, *, ticker: str | None = None, kind: st
     return [Item(id=e.id, title=e.title, url=web_link(e.url), outlet=outlet(e), at=e.published_at or e.first_seen_at,
                  tickers=list(dict.fromkeys(t.tickers if t else e.tickers))[:4], important=bool(t and t.relevance == 3),
                  kind=KINDS[e.kind], sentiment=t and t.sentiment) for e, t in rows]
+
+
+def in_country(canadian: bool) -> ColumnElement[bool]:
+    """Items for one side of the app. News that names Canada belongs to both, but what only Canadian sources say to one."""
+    if not canadian:
+        return Evidence.source.not_in(CANADIAN_SOURCES)
+    everything = canada.listings().values()
+    codes = [code for x in everything for code in (x.symbol, x.us) if code]
+    return or_(Evidence.source.in_(CANADIAN_SOURCES), Evidence.tickers.overlap(codes), Triage.tickers.overlap(codes),
+               Evidence.title.regexp_match(rf"\y(Canad|Toronto|Ottawa|TSX|Alberta|Ontario|Quebec|Québec)|{_named(everything)}"))
+
+
+CANADIAN_SOURCES = ("canadian_filings", "bank_of_canada")
+ORDINARY_WORDS = {"Metro"}  # company names that would find other things
+
+
+def _named(some: Iterable[canada.Listing]) -> str:
+    """Finds the names of companies without a US ticker in a title, as a pattern for Postgres."""
+    words = [re.escape(x.name) for x in some if not x.us and not x.fund and x.name not in ORDINARY_WORDS]
+    return rf"\y({'|'.join(words)})\y" if words else ""
 
 
 def breaking_events(session: Session, now: datetime, *, since: datetime, confirmed: bool = False, limit: int | None = None) -> list[Item]:

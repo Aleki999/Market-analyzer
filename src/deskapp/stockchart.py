@@ -137,7 +137,7 @@ def _boxes(tops: Sequence[tuple[int, float, float]], count: int, share: float = 
                    for i, a, b in tops)
 
 
-def stock_chart(history: Sequence[Day], since: date, candles: bool, extras: Sequence[str]) -> StockChart | None:
+def stock_chart(history: Sequence[Day], since: date, candles: bool, extras: Sequence[str], sign: str = "$") -> StockChart | None:
     """`history` goes further back than `since`, so that averages are complete from the first day shown."""
     first = next((i for i, d in enumerate(history) if d.day >= since), len(history))
     shown = list(history[first:])
@@ -159,7 +159,7 @@ def stock_chart(history: Sequence[Day], since: date, candles: bool, extras: Sequ
     used = [x for d in drawn for x in ((d.low, d.high) if candles else (d.close,))]
     used += [x for v in lines.values() for x in v if x is not None] + [x for b in band if b for x in b]
     y = _Scale(min(used), max(used))
-    price = Panel("Price", ticks=[(f"${t:,.0f}" if t >= 100 else f"${t:,.2f}", y.top(t)) for t in _ticks(y.low, y.high)])
+    price = Panel("Price", ticks=[(f"{sign}{t:,.0f}" if t >= 100 else f"{sign}{t:,.2f}", y.top(t)) for t in _ticks(y.low, y.high)])
     if any(band):
         spots = [(i, b) for i, b in enumerate(band) if b]
         step = WIDTH / len(drawn)
@@ -195,8 +195,8 @@ def stock_chart(history: Sequence[Day], since: date, candles: bool, extras: Sequ
             more.append(Panel("Trend change (MACD)", [("one", _line(gap, scale)), ("two", _line(signal, scale))], [("0", scale.top(0))]))
         else:
             short.append("macd")
-    data = [[d.day.isoformat(), (f"Open ${d.open:,.2f}, high ${d.high:,.2f}, low ${d.low:,.2f}, close ${d.close:,.2f}" if candles
-                                 else f"${d.close:,.2f}"), y.top(d.close)] for d in drawn]
+    data = [[d.day.isoformat(), (f"Open {sign}{d.open:,.2f}, high {sign}{d.high:,.2f}, low {sign}{d.low:,.2f}, close {sign}{d.close:,.2f}" if candles
+                                 else f"{sign}{d.close:,.2f}"), y.top(d.close)] for d in drawn]
     return StockChart(price, volume, more, json.dumps(data), drawn, weekly, short)
 
 

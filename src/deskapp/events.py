@@ -46,11 +46,11 @@ def reaction(report: Item, closes: Sequence[tuple[date, float]]) -> float | None
     return closes[after][1] / closes[after - 1][1] - 1
 
 
-def dividends(rows: Sequence[Item], price: float | None, today: date) -> Item | None:
+def dividends(rows: Sequence[Item], price: float | None, today: date, currency: str = "USD") -> Item | None:
     """`rows` have ex_day, pay_day, amount in today's shares, currency and a_year, newest first."""
     if not rows:
         return None
-    past = [r for r in rows if today - timedelta(days=365) < r.ex_day <= today and r.currency == "USD"]
+    past = [r for r in rows if today - timedelta(days=365) < r.ex_day <= today and r.currency == currency]
     paid = sum(r.amount for r in past)
     return Item(coming=[r for r in rows if r.ex_day > today][::-1], past=[r for r in rows if r.ex_day <= today][:8], paid=paid,
                 of_price=paid / price if paid and price else None)

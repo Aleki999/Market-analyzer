@@ -91,6 +91,11 @@ collectors:
   massive_short_interest: {interval_minutes: 720, quiet_hours: 600, lookback_days: 120}
   # Last, because the first run fetches one day per call and takes about 15 minutes.
   massive_prices: {interval_minutes: 180, quiet_hours: 110, lookback_days: 100}
+  # After the US prices, which most Canadian prices are worked out from.
+  canadian_prices: {interval_minutes: 180, quiet_hours: 130, lookback_days: 800}
+  canadian_accounts: {interval_minutes: 4320, lookback_days: 1}
+  canadian_filings: {interval_minutes: 360, quiet_hours: 200, lookback_days: 30}
+  canadian_economy: {interval_minutes: 720, lookback_days: 1}
   # Off until the owner has described this use to X and set a spending limit. See README.
   x: {enabled: false, interval_minutes: 60, quiet_hours: 24, lookback_days: 1}
   # For the breaking-news monitor, which runs them much more often than this. See `monitor` below.
@@ -246,6 +251,11 @@ ask:
   max_evidence: 40
   text_chars: 2500
   remembered: 6
+
+# The Canadian stocks are listed in canada.csv. Add or remove them there.
+canada:
+  eodhd_calls_per_day: 20   # of your EODHD plan. The free one has 20, too few for all stocks each day
+  history_days: 365         # how far back the first prices of a stock reach. The free plan has one year
 
 agents:
   triage: {model: claude-haiku-5-5, effort: low, max_tokens: 8000}

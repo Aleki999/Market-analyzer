@@ -19,6 +19,7 @@ from .records import MacroReport
 from .records import Theme as ThemeRecord
 from .stages import research_and_write
 from .tables import CalendarEvent, Evidence, Observation, Signal, Theme, ThemeUpdate, Triage
+from .triage import FOR_THE_APP
 
 MAX_THEMES = 8
 SAME_NAME = 90
@@ -99,7 +100,7 @@ def top_evidence(session: Session, settings: Settings, since: datetime, now: dat
     return list(session.scalars(
         select(Evidence.id).join(Triage, Triage.evidence_id == Evidence.id).where(
             Triage.relevance >= 2, Triage.manipulation_risk != "high", Triage.seen_at <= now,
-            Evidence.kind != "social", Evidence.duplicate_of.is_(None),
+            Evidence.kind != "social", Evidence.source.not_in(FOR_THE_APP), Evidence.duplicate_of.is_(None),
             Evidence.first_seen_at > since, Evidence.first_seen_at <= now)
         .order_by(Triage.relevance.desc(), Triage.real_world_action.desc(),
                   Evidence.first_seen_at.desc(), Evidence.id.desc())

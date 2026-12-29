@@ -1,14 +1,15 @@
 {% extends "base.html" %}
 {% import "parts.html" as ui with context %}
 {% block title %}{{ c.name }}, accounts{% endblock %}
-{% macro dollars(v) %}{% if v is none %}–{% else %}{{ "−" if v < 0 }}${{ v|abs|compact }}{% endif %}{% endmacro %}
+{% set own = {"CAD": "C$", "USD": "US$" if c.ticker|is_canadian else "$"}.get(c.reports_in, c.reports_in ~ " ") %}
+{% macro dollars(v, sign=own) %}{% if v is none %}–{% else %}{{ "−" if v < 0 }}{{ sign }}{{ v|abs|compact }}{% endif %}{% endmacro %}
 {% macro times(v) %}{{ "%.1f"|format(v) if v is not none else "–" }}{% endmacro %}
 {% block main %}
 <section class="hero"><p class="label">{{ c.ticker }}{% if c.fund %}, fund{% endif %}</p><h1>{{ c.name }}</h1>
 <div class="acts">{{ ui.watch_button(c.ticker, c.watched) }}</div>
 {{ ui.company_tabs(c.ticker, "/financials") }}</section>
 {% if not c.lines %}
-<p class="empty after">{% if c.fund %}Funds don't report sales or profit.{% else %}No accounts are collected for it yet. {% if c.watched %}They arrive with the next daily collection, if the company reports to the SEC in US dollars.{% else %}Add it to your watchlist to collect them, if the company reports to the SEC in US dollars.{% endif %}{% endif %}</p>
+<p class="empty after">{% if c.fund %}Funds don't report sales or profit.{% elif not c.in_us %}Its accounts aren't available here. It trades in Canada alone, and Canada has no free source that a program may read. You find its reports on <a href="https://www.sedarplus.ca" target="_blank" rel="noopener noreferrer">SEDAR+</a>, the official register.{% elif c.ticker|is_canadian %}No accounts are collected for it yet. They come from its reports to the SEC, every few days.{% else %}No accounts are collected for it yet. {% if c.watched %}They arrive with the next daily collection, if the company reports to the SEC in US dollars.{% else %}Add it to your watchlist to collect them, if the company reports to the SEC in US dollars.{% endif %}{% endif %}</p>
 {% else %}
 {% set r = c.ratios %}
 <section><div class="head"><h2>The past year</h2>{% if r.until %}<span class="quiet">Twelve months to {{ r.until|day }}</span>{% endif %}</div>
@@ -16,7 +17,7 @@
 <dl class="figures grid measures">
 <div><dt>Sales</dt><dd>{{ dollars(r.sales) }}<small>{% if r.growth is not none %}{{ r.growth|percent }} on the year before{% endif %}</small></dd></div>
 <div><dt>Net profit</dt><dd>{{ dollars(r.profit) }}<small>{% if r.margin is not none %}{{ "%.1f%%"|format(100 * r.margin) }} of sales{% endif %}</small></dd></div>
-<div><dt>Company value</dt><dd>{{ dollars(c.value) }}<small>{% if c.value %}at the price of {{ c.price_day|day }}{% else %}share count or price not collected{% endif %}</small></dd></div>
+<div><dt>Company value</dt><dd>{{ dollars(c.value, c.ticker|dollars) }}<small>{% if c.value %}at the price of {{ c.price_day|day }}{% else %}share count or price not collected{% endif %}</small></dd></div>
 </dl></section>
 <section><h2>What you pay for it</h2>
 <dl class="figures grid measures">
@@ -34,7 +35,7 @@
 <div class="scroll"><table class="results"><thead><tr><th scope="col">{{ "Year to" if yearly else "Three months to" }}</th>{% for e in c.ends %}<th scope="col" class="n">{{ e.strftime("%b %Y") }}</th>{% endfor %}</tr></thead><tbody>
 {% for name, values in c.lines %}<tr><th scope="row">{{ name }}</th>{% for v in values %}<td class="n">{{ dollars(v) }}</td>{% endfor %}</tr>{% endfor %}
 </tbody></table></div>{% else %}<p class="empty">No {{ "full years" if yearly else "quarters" }} are collected.</p>{% endif %}
-<p class="quiet after">From the company's reports to the SEC. Some quarters are worked out as the difference between two reported periods. A dash means that the company didn't report the figure under its usual name.</p>
+<p class="quiet after">From the company's reports to the SEC{{ ", in US dollars. The ratios convert its value at the current rate" if c.ticker|is_canadian and c.reports_in == "USD" }}. Some quarters are worked out as the difference between two reported periods. A dash means that the company didn't report the figure under its usual name.</p>
 </section>
 {% endif %}
 {% endblock %}
