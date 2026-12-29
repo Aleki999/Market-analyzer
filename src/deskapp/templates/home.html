@@ -51,6 +51,10 @@
 
 <div class="split homegrid">
 <div>
+{% if fresh %}<section>
+  <div class="head"><h2>Breaking news</h2><a href="/news/breaking">All breaking news</a></div>
+  {{ ui.breaking_list(fresh) }}
+</section>{% endif %}
 <section>
   <div class="head"><h2>News that matters</h2><a href="/news">All news</a></div>
   <nav class="ranges pick" aria-label="Sentiment">{% for key, name in [("", "All"), ("bullish", "Bullish"), ("bearish", "Bearish")] %}<a href="/{{ "?news=" ~ key if key }}#news"{% if key == picked %} aria-current="true"{% endif %}>{{ name }}</a>{% endfor %}</nav>

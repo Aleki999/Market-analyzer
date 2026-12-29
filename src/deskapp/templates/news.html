@@ -3,6 +3,7 @@
 {% block title %}News{% endblock %}
 {% block main %}
 <h1>News</h1>
+{{ ui.news_tabs("/news") }}
 <nav class="ranges" aria-label="Filter">
   <a href="/news"{% if not kind and not important and not tone and not about %} aria-current="true"{% endif %}>Everything</a>
   <a href="/news?only=important"{% if important %} aria-current="true"{% endif %}>Important</a>

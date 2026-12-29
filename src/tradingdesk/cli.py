@@ -30,6 +30,7 @@ from .goals import current_goals, with_goals
 from .health import check_health, coverage, due, erase_old_posts
 from .http import SourceError
 from .macro import MacroError, macro, outlets
+from .monitor import MonitorBusy, monitor
 from .paper import PaperError, only_one, open_halts, positions, pull_kill_switch, reset_kill_switch, settle
 from .plan import PlanClaude, PlanUnavailable
 from .records import SmokeReport
@@ -622,6 +623,26 @@ def run_tick():
             pass  # already printed, and a failing source is no failure of this job
 
 
+@app.command("monitor")
+def run_monitor(minutes: Annotated[float, typer.Option(min=0, help="How long to watch. 0 looks at everything once.")] = 55):
+    """Watch for breaking news and send alerts. It never trades. The background job starts it again and again."""
+    env, settings = Env(), load_settings()
+    if not settings.monitor.enabled:
+        typer.echo("Turned off: monitor.enabled is false in config/settings.yaml.")
+        return
+    if not schedule.online() or not schedule.start_database(env.database_url.get_secret_value(), open_docker=False):
+        typer.echo("No internet connection, or the database isn't running.", err=True)
+        raise typer.Exit(1)
+    if settings.monitor.keep_awake:
+        schedule.stay_awake()
+    try:
+        monitor(open_database(), settings, env, open_claude=open_claude, send=lambda message: send_alert(env, message),
+                minutes=minutes, say=lambda line: typer.echo(f"{datetime.now(NEW_YORK):%b %d %H:%M} {line}"))
+    except MonitorBusy:
+        if minutes == 0:
+            typer.echo("The monitor is already running in the background.")
+
+
 @app.command("schedule")
 def run_schedule(action: Annotated[str, typer.Argument(help="on, off, pause, unpause or status")] = "status"):
     """Turn the background jobs on or off, or pause only the daily research."""
@@ -633,6 +654,8 @@ def run_schedule(action: Annotated[str, typer.Argument(help="on, off, pause, unp
             typer.echo("Paused. Data is still collected." if action == "pause" else "The daily research goes on.")
         elif action == "status":
             typer.echo("The background jobs are " + ("on." if schedule.is_on() else "off."))
+            if schedule.is_on() and not schedule.is_on(("monitor",)):
+                typer.echo("The breaking-news monitor is not among them yet: run `desk schedule on` again.")
             show_today(full=False)
         else:
             raise typer.BadParameter("choose on, off, pause, unpause or status")

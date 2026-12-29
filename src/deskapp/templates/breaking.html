@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% import "parts.html" as ui with context %}
+{% block title %}Breaking news{% endblock %}
+{% block main %}
+<h1>News</h1>
+{{ ui.news_tabs("/news/breaking") }}
+{% if not b.on %}<p class="notice">The monitor is turned off: <code>monitor.enabled</code> is false in <code>config/settings.yaml</code>.</p>
+{% elif not b.running %}<p class="notice">{% if b.at %}The monitor last looked {{ b.at|ago }} and isn't running now.{% else %}The monitor hasn't run yet.{% endif %} It works in the background while this computer is awake, once you have run <code>uv run desk schedule on</code>.</p>
+{% else %}<p class="lede">Watching. Last look {{ b.at|ago }}.{% if b.arrived %} Today {{ "{:,}".format(b.arrived) }} {{ "item" if b.arrived == 1 else "items" }} came in, Claude read {{ b.by_claude }} and you got {{ b.alerts }} {{ "alert" if b.alerts == 1 else "alerts" }}.{% endif %}</p>
+{% if b.problem %}<p class="notice">{{ b.problem }}</p>{% endif %}{% endif %}
+<div class="split"><div>
+<section><h2>Confirmed</h2>
+{% if b.confirmed %}{{ ui.breaking_list(b.confirmed) }}{% else %}<p class="empty">Nothing yet. News appears here when an official source has it, or two outlets report it in their own words.</p>{% endif %}</section>
+{% if b.alone %}<section><h2>Only one source</h2><p class="quiet">You get no alert for these. They may be wrong.</p>{{ ui.breaking_list(b.alone) }}</section>{% endif %}
+</div><div class="rail">
+<section><h2>Was the news worth following?</h2>
+{% if b.record %}<div class="scroll"><table><thead><tr><th>Kind of news</th>{% for n in b.after %}<th class="n">{{ n }} {{ "day" if n == 1 else "days" }}</th>{% endfor %}</tr></thead><tbody>
+{% for g in b.record %}<tr><td>{{ g.name }}</td>{% for n in b.after %}<td class="n">{% if n in g.scores %}{% set x = g.scores[n] %}{{ ui.move(x.lead) }}<small>{{ (x.right * x.count)|round|int }} of {{ x.count }} right</small>{% else %}–{% endif %}</td>{% endfor %}</tr>{% endfor %}
+</tbody></table></div>
+<p class="quiet">The average gain over the S&amp;P 500 from following the news of the past {{ b.days }} days, after costs, from the first opening or closing price after it was known. Right means the stock beat the market after good news or lagged it after bad news. Fewer than 20 cases say little.</p>
+{% else %}<p class="empty">This fills up by itself, from the day after the first piece of news.</p>{% endif %}</section>
+<section><h2>How it works</h2>
+<p class="quiet">Rules drop most items. Claude reads the rest and says what each means for the stock. Alerts go {{ "to Telegram" if phone else "to this computer's notifications" }}, at most {{ limit }} a day, for confirmed news that could move a stock by several percent, and for smaller news about companies you follow or own. Nothing is bought or sold.</p>
+{% if b.dropped %}<details><summary>What the rules dropped today</summary><ul class="meters">{% for why, n in b.dropped %}<li><span>{{ why|capitalize }}</span><b class="num">{{ "{:,}".format(n) }}</b></li>{% endfor %}</ul></details>{% endif %}</section>
+</div></div>
+{% endblock %}

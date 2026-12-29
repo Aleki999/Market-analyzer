@@ -23,15 +23,15 @@ On the API, to see the spending cap work, set `daily_cap_usd` to `0.01` in `conf
 ## Let it run by itself
 
 ```sh
-uv run desk schedule on       # start both background jobs, on a Mac
+uv run desk schedule on       # start the background jobs, on a Mac
 uv run desk schedule          # are they on, and how far is today's run?
 uv run desk today --full      # the same, with everything each step wrote
 uv run desk daily --now       # do the whole research now, also on a weekend
 uv run desk schedule pause    # stop the daily research but keep collecting. `unpause` goes on
-uv run desk schedule off      # stop both jobs
+uv run desk schedule off      # stop them all
 ```
 
-One job collects data every few minutes. The other does the research once a day when the market is open, from 06:30 New York time: triage, signals, macro, chains, company data, candidates, annual reports and forecasts. The hours and other settings are under `daily` in `config/settings.yaml`.
+One job collects data every few minutes. The second watches for [breaking news](#watch-for-breaking-news). The third does the research once a day when the market is open, from 06:30 New York time: triage, signals, macro, chains, company data, candidates, annual reports and forecasts. The hours and other settings are under `daily` in `config/settings.yaml`.
 
 - **Sleep:** nothing runs while the Mac sleeps. The research starts when it wakes, until 21:00, and goes on with the step where it stopped. While it works, the Mac does not fall asleep by itself, but closing the lid still does it.
 - **Docker:** the research opens Docker Desktop if it is closed. Collecting never does, so quitting Docker pauses it.
@@ -39,7 +39,7 @@ One job collects data every few minutes. The other does the research once a day 
 - **Messages:** at the end you get the new themes and forecasts. You also hear when a day could not be finished or you have to sign in again.
 - **Trades:** simulated trades are left out until you set `trade: true` under `daily`. The first one opens the account with `paper_equity_usd`, so choose that amount before.
 
-On Linux, `desk schedule on` prints the two lines to add with `crontab -e`.
+On Linux, `desk schedule on` prints the lines to add with `crontab -e`.
 
 ## Open the app
 
@@ -84,6 +84,7 @@ Tests need stored prices. The first run fetches about 70 trading days, so load a
 | Collector | What it saves | What you need in `.env` |
 |---|---|---|
 | `massive_news`, `massive_prices`, `massive_splits`, `massive_dividends`, `massive_tickers`, `massive_shares`, `massive_short_interest` | News, daily prices of all US stocks, splits, dividends, the list of tickers, short interest | `MASSIVE_API_KEY` ([free](https://massive.com/stocks), end-of-day, personal use) |
+| `sec_breaking`, `headlines`, `trading_halts`, `x_breaking` | Fast sources of the breaking-news monitor | `SEC_USER_AGENT` for the first, `X_BEARER_TOKEN` for the last. The last is off |
 | `sec_market` | Sales, profit, equity and share counts of every company that reports to the SEC, for the stock search | `SEC_USER_AGENT` |
 | `sec_events` | Results days, insiders' trades and large owners of the companies you follow or research | `SEC_USER_AGENT` |
 | `bank_of_canada` | Daily exchange rates in Canadian dollars | nothing |
@@ -123,6 +124,48 @@ Alerts go to Telegram if its two settings are filled in, and otherwise appear as
 **GDELT has holes.** Whole days are missing from its data, and its daily total swings several-fold. Compare a topic by its share of all articles, and don't read a missing day as zero.
 
 **History is marked.** Rows loaded for a past period carry the time they became public and `backfilled = true`. All other rows carry the time this program first saw them.
+
+## Watch for breaking news
+
+```sh
+uv run desk init-db                 # once after the update
+uv run desk schedule on             # again after the update, so that the monitor joins the other background jobs
+uv run desk monitor --minutes 0     # or look once by hand
+```
+
+The monitor looks at fast sources all day and sends an alert when something important is confirmed. It never trades. Each item goes through these steps:
+
+1. **Listen:** new 8-K filings at the SEC every minute, announcements by the FDA, FTC, White House, central banks and others every few minutes, and headlines from GDELT's worldwide list every 5 minutes. At night and on weekends it looks every 15 minutes. GDELT lists articles 15 minutes to a few hours after they appear, so filings are the fast part.
+2. **Filter:** plain rules drop most items: old, copied or routine ones, and companies that trade less than $5 million a day unless you follow or own them.
+3. **Read:** the small Claude model reads what is left, at most 150 items a day on your plan. It says which stocks are affected, in which direction and how much. Code checks its quotes, numbers and tickers.
+4. **Confirm:** an official source is enough. Otherwise two outlets must report it in their own words. The rest is shown in the app without an alert.
+5. **Alert:** by Telegram, or as a Mac notification if that isn't set up. At most 15 a day, for news that could move a stock by several percent, and for smaller news about companies you follow or own.
+
+**The track record** is under News, Breaking news in the app. It compares each stock with the S&P 500 1, 5 and 20 trading days later, starting from the first opening or closing price after the news was confirmed, with costs taken off. The free prices come once a day, so it can't show what happened within minutes.
+
+The limits, words and kinds of filing are under `monitor` in `config/settings.yaml`. Everything needs `SEC_USER_AGENT` and `MASSIVE_API_KEY`. Nothing runs while the Mac sleeps. `keep_awake: true` stops it from falling asleep by itself, which drains the battery if it isn't plugged in.
+
+**The X feed** is under News, X feed in the app. It follows the accounts you pick, in four groups: crypto, futures, stocks and options. Plain rules link each post to the coins, futures, stocks or options it names, and you get an alert with a link to the post. Posts never count as a confirmation, are never shown to Claude, and their text is never shown in the app, because X limits how it may be shown elsewhere.
+
+It is off until you do this:
+
+1. Open a developer account at X, describe this use, and set a spending limit there.
+2. Add `X_BEARER_TOKEN` to `.env`.
+3. List accounts by market under `monitor.x_accounts`, at most 20 in all.
+4. Set `x_breaking` to `enabled: true` under `collectors`.
+
+It asks for new posts every minute, day and night, instead of using X's live stream, because a stream bills whatever it delivers. `monitor.x_daily_post_cap` can't be passed: 200 posts are $1 a day at $0.005 a post. `x_alerts_per_day` and `x_alert_markets` limit the alerts.
+
+The feed also shows which accounts were right, 1, 5 and 20 days later. Not every market can be measured equally well:
+
+| Market | Measured by |
+|---|---|
+| Stocks | The stock against the S&P 500 |
+| Crypto | The coin's own price, for the ten coins of `massive_crypto` |
+| Futures | A fund that follows the same price, such as USO for oil |
+| Options | The stock only, since there are no past prices of option contracts |
+
+**Trading halts** come from [Nasdaq's free feed](https://www.nasdaqtrader.com/Trader.aspx?id=TradeHaltRSS), which covers all US exchanges. An alert says when trading in the stock was stopped. Using the feed means accepting [its terms](https://www.nasdaqtrader.com/content/administrationsupport/agreementstrading/THRSSFeedTermsCond.pdf).
 
 ## Find what is growing
 

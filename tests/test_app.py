@@ -23,7 +23,7 @@ from tradingdesk.tables import Bar, DailyRun, DailyStep, Observation, Theme
 
 NOW = datetime.now(UTC)
 TODAY = NOW.astimezone(NEW_YORK).date()
-SCREENS = ["/", "/themes", "/forecasts", "/portfolio", "/ask", "/goals", "/broker", "/watchlist", "/screener", "/screener?pe_max=30&sort=month&way=up", "/markets", "/news", "/news?kind=filing&only=important", "/?news=bearish",
+SCREENS = ["/", "/themes", "/forecasts", "/portfolio", "/ask", "/goals", "/broker", "/watchlist", "/screener", "/screener?pe_max=30&sort=month&way=up", "/markets", "/news", "/news/breaking", "/news/x", "/news/x?market=options", "/news?kind=filing&only=important", "/?news=bearish",
            "/news?tone=bullish&industry=industrials", "/news?topic=grid_spending&before=9", "/news?industry=nonsense&tone=x",
            "/research", "/strategies", "/strategies/new?example=dip&ticker=QQQ", "/search?q=grid", "/holdings", "/holdings?in=USD", "/holdings/report", "/notes", "/world", "/map", "/map?company=NGTX", "/map?theme=2", "/takeovers", "/takeovers?price=48&offer=50&before=40&until=2999-01-01", "/other", "/predictions?topic=politics"]
 HERE = {"origin": "http://127.0.0.1"}

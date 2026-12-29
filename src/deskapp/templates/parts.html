@@ -84,6 +84,20 @@
 <nav class="ranges tabs slide" aria-label="Markets">{% for href, name in [("/markets", "Overview"), ("/watchlist", "Watchlist"), ("/screener", "Find stocks"), ("/world", "World"), ("/map", "Company map"), ("/takeovers", "Takeovers"), ("/other", "Crypto, gold and more"), ("/predictions", "Predictions")] %}<a href="{{ href }}"{% if href == here %} aria-current="page"{% endif %}>{{ name }}</a>{% endfor %}</nav>
 {% endmacro %}
 
+{% macro news_tabs(here) %}
+<nav class="ranges tabs" aria-label="News">{% for href, name in [("/news", "All news"), ("/news/breaking", "Breaking news"), ("/news/x", "X feed")] %}<a href="{{ href }}"{% if href == here %} aria-current="page"{% endif %}>{{ name }}</a>{% endfor %}</nav>
+{% endmacro %}
+
+{# Breaking news. It names what the news means, since "unclear" has no color. #}
+{% macro breaking_list(items) %}
+<ul class="news">{% for e in items %}
+  <li><div>{% if e.direction == "unclear" %}<span class="tone">Unclear</span>{% else %}{{ tone_tag(e.direction) }}{% endif %}<span class="title">{{ e.headline }}</span>
+  <p>{{ e.kind }}, {{ e.at|ago }}. {% if e.by == "official" %}Official source{% elif e.by == "outlets" %}Reported separately by several outlets{% else %}One source only{% endif %}: {% for r in e.reports[:4] %}{% if r.url %}<a href="{{ r.url }}" target="_blank" rel="noopener noreferrer">{{ r.outlet }}</a>{% else %}{{ r.outlet }}{% endif %}{{ ", " if not loop.last }}{% endfor %}{% if e.told %} <b>Alert sent</b>{% endif %}</p>
+  {% if e.halted %}<p>Trading in the stock was stopped {{ e.halted|ago }}.</p>{% endif %}
+  {% if e.move is defined and e.move %}<p>{% if e.move.before is not none %}By the {{ "opening" if e.move.at_open else "close" }} on {{ e.move.start|day }} it had moved {{ move(e.move.before) }}. {% endif %}{% for n, (own, market) in e.move.after.items() %}{{ "After" if loop.first else "after" }} {{ n }} {{ "day" if n == 1 else "days" }} {{ move(own) }}, the market {{ market|percent }}{{ "; " if not loop.last }}{% endfor %}</p>{% endif %}</div>
+  <div class="chips"><a class="chip" href="/company/{{ e.ticker|urlencode }}">{{ e.ticker }}</a></div></li>{% endfor %}</ul>
+{% endmacro %}
+
 {% macro portfolio_tabs(here) %}
 <nav class="ranges tabs" aria-label="Portfolio">{% for href, name in [("/portfolio", "Practice account"), ("/holdings", "What you own"), ("/notes", "Notes")] %}<a href="{{ href }}"{% if href == here %} aria-current="page"{% endif %}>{{ name }}</a>{% endfor %}</nav>
 {% endmacro %}

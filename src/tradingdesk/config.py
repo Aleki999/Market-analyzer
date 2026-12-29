@@ -3,10 +3,10 @@
 import os
 from datetime import date, time
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, SecretStr
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ROOT = Path(os.environ.get("TRADINGDESK_ROOT", Path(__file__).resolve().parents[2]))
@@ -158,6 +158,44 @@ class AskConfig(Strict):
     remembered: int = Field(ge=0, le=20)  # earlier questions of the same chat
 
 
+MARKETS = ("crypto", "futures", "stocks", "options")
+Market = Literal["crypto", "futures", "stocks", "options"]
+MOST_X_ACCOUNTS = 20  # as many as fit into one question to X
+
+
+class MonitorConfig(Strict):
+    enabled: bool
+    keep_awake: bool
+    seconds: dict[str, Annotated[int, Field(ge=60)]]
+    quiet_seconds: int = Field(ge=60)
+    max_age_hours: float = Field(gt=0, le=24)
+    words: list[str] = Field(min_length=1)
+    common_names: list[str]
+    filing_items: list[str]
+    min_dollar_volume: float = Field(ge=0)
+    min_price: float = Field(ge=0)
+    headlines_per_hour: int = Field(gt=0)
+    items_per_day: int = Field(ge=0)
+    batch_size: int = Field(gt=0, le=20)
+    text_chars: int = Field(gt=0)
+    same_event_hours: float = Field(gt=0)
+    alerts_per_day: int = Field(ge=0)
+    x_accounts: dict[Market, list[Annotated[str, Field(pattern=r"^\w{1,15}$")]]]
+    x_daily_post_cap: int = Field(ge=0)
+    x_alert_markets: list[Market]
+    x_alerts_per_day: int = Field(ge=0)
+
+    @field_validator("x_accounts")
+    @classmethod
+    def _each_once(cls, groups: dict) -> dict:
+        everyone = [a.lower() for accounts in groups.values() for a in accounts]
+        if len(everyone) > MOST_X_ACCOUNTS:
+            raise ValueError(f"at most {MOST_X_ACCOUNTS} accounts in all")
+        if len(set(everyone)) < len(everyone):
+            raise ValueError("an account can be in one group only")
+        return groups
+
+
 class Settings(Strict):
     account: Account
     budget: Budget
@@ -169,6 +207,7 @@ class Settings(Strict):
     collectors: dict[str, CollectorConfig]
     feeds: dict[str, str]
     news: NewsConfig
+    monitor: MonitorConfig
     x_daily_post_cap: int = Field(ge=0)
     social_text_days: int = Field(gt=0)
     benchmarks: list[str]

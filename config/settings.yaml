@@ -93,6 +93,11 @@ collectors:
   massive_prices: {interval_minutes: 180, quiet_hours: 110, lookback_days: 100}
   # Off until the owner has described this use to X and set a spending limit. See README.
   x: {enabled: false, interval_minutes: 60, quiet_hours: 24, lookback_days: 1}
+  # For the breaking-news monitor, which runs them much more often than this. See `monitor` below.
+  sec_breaking: {interval_minutes: 30, lookback_days: 1}
+  headlines: {interval_minutes: 30, lookback_days: 1}
+  trading_halts: {interval_minutes: 30, lookback_days: 1}  # free. Nasdaq forbids changing or misrepresenting it
+  x_breaking: {enabled: false, interval_minutes: 30, lookback_days: 1}  # off for the same reasons as x
 
 # Only publishers that allow automated reading. Newspapers and press-release wires mostly don't.
 feeds:
@@ -114,6 +119,47 @@ news:
   stories_per_hour: 15      # each costs a little of the Claude plan to tag
   hacker_news_points: 150
 
+# Breaking news: `desk monitor` watches these sources all day and sends alerts. It never trades.
+monitor:
+  enabled: true
+  keep_awake: false         # true keeps a Mac from falling asleep by itself, all day
+  # Seconds between looks at each source on weekdays from 6:00 to 22:00 New York time, when the SEC takes
+  # filings. At other times every source but x_breaking waits quiet_seconds.
+  seconds: {sec_breaking: 60, trading_halts: 60, official_feeds: 180, government: 600, headlines: 300, x_breaking: 60}
+  quiet_seconds: 900
+  max_age_hours: 6          # older news is no longer breaking
+  # Plain rules drop most items before Claude reads any. These words must be in the title of a news story,
+  # or near the top of an SEC filing of a vague kind. * stands for any ending.
+  words: [acquire*, acquisition, merger, merge, takeover, buyout, to buy, "bid for", tender offer, go private, spin off,
+          bankruptcy, chapter 11, default*, restructuring, layoffs, job cuts, recall*, halt*, suspend*, shut down, shutdown,
+          approv*, reject*, clinical hold, trial, breakthrough, contract, awarded, order*, partnership, investigat*, probe,
+          subpoena*, indict*, lawsuit, sues, sued, fraud, short seller, restate*, delist*, breach, ransomware, cyberattack, hacked,
+          outage, resign*, steps down, ousted, new ceo, names ceo, raises guidance, cuts guidance, raises outlook, cuts outlook,
+          raises forecast, cuts forecast, profit warning, warns, guidance, strike, explosion, fire, tariff*, sanction*, ban*,
+          export, shortage, sold out, record orders, stake, activist, buyback, soar*, surge*, plunge*, tumble*, jump*, sink*, crash*]
+  # Company names that are also ordinary words. They count only in titles that don't capitalize every word.
+  common_names: [block, target, gap, match, unity, progressive, snap, strategy, open, key, visa, root, toast, square, ball, best buy,
+                 first solar, general, enterprise, compass, summit, beyond, frontier, dollar general, southern, travelers, principal,
+                 sunrise, bumble, rocket, joint, ally, energy transfer, news, nice, sea, grab, wise, life time, carnival]
+  # Kinds of SEC filing (form 8-K) that are always read. The SEC's own names, or part of them.
+  filing_items: [Entry into a Material Definitive Agreement, Termination of a Material Definitive Agreement,
+                 Bankruptcy or Receivership, Cybersecurity Incidents, Completion of Acquisition, Triggering Events,
+                 Exit or Disposal, Material Impairments, Notice of Delisting, Non-Reliance, Changes in Control]
+  min_dollar_volume: 5000000   # companies that trade less than this a day are left out, unless you follow them
+  min_price: 1
+  headlines_per_hour: 20    # stories kept from GDELT's list
+  items_per_day: 150        # read by Claude at most. They use your plan
+  batch_size: 6
+  text_chars: 3500
+  same_event_hours: 24      # reports about one company in one direction within this time belong together
+  alerts_per_day: 15
+  # X accounts for the X feed, without the @, at most 20 in all. The group says how to read a post: $CL is oil
+  # under futures and Colgate under stocks. Accounts under options are read as talking about options.
+  x_accounts: {crypto: [], futures: [], stocks: [], options: []}
+  x_daily_post_cap: 200     # $0.005 a post, so $1 a day at most, on top of x_daily_post_cap
+  x_alert_markets: [crypto, futures, stocks, options]  # posts about these send an alert
+  x_alerts_per_day: 40
+
 x_daily_post_cap: 500       # $0.005 a post, so $2.50 a day at most
 social_text_days: 7         # then the text is erased; counts and ids stay
 
@@ -125,7 +171,8 @@ triage:
   skip_titles: [Agency Information Collection Activities, Paperwork Reduction Act, Marine Mammal,
                 Endangered Species, Fisheries of the, Fishery Management Council, Sunshine Act Meeting,
                 Investor Notice, Investor Alert, Shareholder Alert, Lead Class Action, Lead Plaintiff,
-                Shareholders with Losses, Investors with Substantial Losses]
+                Shareholders with Losses, Investors with Substantial Losses, Class Action Lawsuit Alert,
+                Class Action Lawsuit Filed, Trial Lawyers, Trial Attorneys, Trial Counsel]
 
 signals:
   baseline_days: 30         # what today is compared with
@@ -202,6 +249,7 @@ ask:
 
 agents:
   triage: {model: claude-haiku-5-5, effort: low, max_tokens: 8000}
+  breaking: {model: claude-haiku-5-5, effort: low, max_tokens: 6000}
   # The macro job runs two agents. The first may search the web, the second only writes.
   macro_research: {model: claude-opus-5-6, effort: medium, max_tokens: 12000,
                    web: {searches: 6, pages: 8, page_tokens: 5000}}

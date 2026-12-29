@@ -54,8 +54,8 @@ def filings(ctx: Context) -> None:
             _save_filing(ctx, http, accession, cik, tickers)
 
 
-def _latest(ctx: Context, http: Http):
-    for form in FORMS:
+def _latest(ctx: Context, http: Http, forms: tuple[str, ...] = FORMS):
+    for form in forms:
         for page in range(MAX_PAGES):
             feed = feedparser.parse(http.get("https://www.sec.gov/cgi-bin/browse-edgar", params={
                 "action": "getcurrent", "type": form, "owner": "include", "output": "atom",
@@ -63,7 +63,7 @@ def _latest(ctx: Context, http: Http):
             if feed.bozo and not feed.entries:
                 raise SourceError(f"SEC list of {form} filings could not be read")
             for entry in feed.entries:
-                if entry.tags[0].term.removesuffix("/A") in FORMS:
+                if entry.tags[0].term.removesuffix("/A") in forms:
                     found = re.search(r"/data/(\d+)/\d+/([\d-]{20})-index", entry.link)
                     yield found[2], int(found[1])
             if len(feed.entries) < PAGE or datetime.fromisoformat(feed.entries[-1].updated) < ctx.since:

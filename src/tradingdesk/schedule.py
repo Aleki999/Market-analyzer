@@ -1,4 +1,4 @@
-"""Puts the two background jobs on this computer: launchd on a Mac, cron lines elsewhere."""
+"""Puts the background jobs on this computer: launchd on a Mac, cron lines elsewhere."""
 
 import os
 import plistlib
@@ -15,7 +15,8 @@ from sqlalchemy.exc import OperationalError
 
 from .config import ROOT
 
-EVERY = {"tick": 300, "daily": 300}  # seconds between checks. launchd never runs a job twice at once
+EVERY = {"tick": 300, "daily": 300, "monitor": 60}  # seconds between checks. launchd never runs a job twice at once
+RESEARCH = ("tick", "daily")
 LABEL = "local.market-analyzer.{}"
 AGENTS = Path.home() / "Library/LaunchAgents"
 LOGS = Path.home() / "Library/Logs/market-analyzer"
@@ -44,7 +45,7 @@ def turn_on() -> str:
         raise ScheduleError("uv was not found")
     if not on_mac():
         lines = [f"{when} cd {ROOT} && {uv} run desk {name}" for name, when in (
-            ("tick", "*/5 * * * *"), ("daily", "*/5 * * * *"))]
+            ("tick", "*/5 * * * *"), ("daily", "*/5 * * * *"), ("monitor", "* * * * *"))]
         return "This is not a Mac. Add these lines with `crontab -e`:\n" + "\n".join(lines)
     if any(ROOT.is_relative_to(Path.home() / folder) for folder in PROTECTED):
         raise ScheduleError(f"macOS keeps background jobs out of {', '.join(PROTECTED)}. Move the project folder "
@@ -78,9 +79,9 @@ def turn_off() -> str:
     return "Off. Nothing runs by itself any more."
 
 
-def is_on() -> bool:
+def is_on(names: tuple[str, ...] = RESEARCH) -> bool:
     return on_mac() and all(subprocess.run(["launchctl", "print", f"gui/{os.getuid()}/{LABEL.format(name)}"],
-                                           capture_output=True).returncode == 0 for name in EVERY)
+                                           capture_output=True).returncode == 0 for name in names)
 
 
 # --- what a background job needs before it can start
