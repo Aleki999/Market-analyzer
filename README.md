@@ -55,8 +55,12 @@ The app shows the daily overview, themes and their company chains, forecasts wit
 
 **Five markets:** the switch at the top chooses whether Home, Markets, Forecasts, News, the watchlist, the stock search and Ask show the US, Canada, Asia, emerging markets or crypto. See [Canadian stocks](#canadian-stocks) and [Asia, emerging markets and crypto](#asia-emerging-markets-and-crypto).
 
+**Settings** has dark mode (on, off, or the same as your device) and a switch for the price bar, which shows at the bottom what you looked at last. Both are kept in the browser. After an update that changes the database, the app asks you to run `uv run desk init-db`.
+
 **Markets** also holds your watchlist and a stock search:
 
+- **Explore** is the first page under Markets: shortcuts to news, dates and your broker account, one kind of asset at a time (indices, stocks, funds, futures, forex, bonds, crypto) with small charts, and the top stories. Indices and futures are shown through funds that follow them, currencies are the Bank of Canada's daily averages, and everything is updated once a day.
+- **The watchlist** is grouped the same way. Besides stocks and funds it takes coins and currency pairs, such as `BTCUSD` and `EURUSD`, the VIX and US yields. Press Edit to flag or remove something. Flagged shows what you flagged in every market.
 - **Watchlist and price alerts:** follow companies and get a message when a price is reached. Prices arrive once a day, so an alert is checked against each day's highest and lowest price. The message comes from the background job, but the app shows reached alerts without it. The app's watchlist only adds company accounts and share counts. The `watchlist` in `config/settings.yaml` is the one that steers the research.
 - **Charts:** candles, averages, Bollinger bands, RSI and MACD on every company page. The 200-day average needs 200 trading days of prices, and the first run fetches about 70. Load more once with `uv run desk collect massive_prices --since 2025-12-01T00:00-05:00`, which takes about an hour on the free plan.
 - **Accounts:** sales, profit, cash and debt by quarter or year, and what the price is worth against them.

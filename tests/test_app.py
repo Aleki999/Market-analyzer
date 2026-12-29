@@ -27,6 +27,9 @@ SCREENS = ["/", "/themes", "/forecasts", "/portfolio", "/ask", "/goals", "/broke
            "/news?tone=bullish&industry=industrials", "/news?topic=grid_spending&before=9", "/news?industry=nonsense&tone=x",
            "/research", "/strategies", "/strategies/new?example=dip&ticker=QQQ", "/search?q=grid", "/holdings", "/holdings?in=USD", "/holdings/report", "/notes", "/world", "/map", "/map?company=NGTX", "/map?theme=2", "/takeovers", "/takeovers?price=48&offer=50&before=40&until=2999-01-01", "/other", "/predictions?topic=politics"]
 SCREENS += [f"{path}{'&' if '?' in path else '?'}market=ca" for path in ("/", "/markets", "/watchlist", "/screener", "/screener?month_min=1&sort=month", "/news", "/forecasts", "/ask", "/search?q=bank")]
+SCREENS += [f"/explore?market={m}&type={kind}" for m in ("ca", "asia", "emerging", "crypto") for kind in ("indices", "stocks", "funds")]
+SCREENS += [f"/explore?type={kind}" for kind in ("indices", "stocks", "funds", "futures", "forex", "bonds", "crypto", "nonsense")]
+SCREENS += ["/settings", "/quote/EURUSD", "/quote/vix?range=1y", "/quote/US10Y", "/watchlist?list=all&edit=1", "/watchlist?list=flagged", "/search?q=euro"]
 SCREENS += ["/?market=us"]
 HERE = {"origin": "http://127.0.0.1"}
 WAIT = (sys.executable, "-c", "import time; time.sleep(60)")

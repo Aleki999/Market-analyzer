@@ -86,9 +86,9 @@
 
 <div class="part" id="part-watch">
 <section>
-  <div class="head"><h2>Watchlist</h2><a href="/watchlist">{{ "All " ~ watching|length if watching else "Add" }}</a></div>
-  {% if watching %}<ul class="list">{% for w in watching[:12] %}<li><a class="row" href="/company/{{ w.ticker|urlencode }}"><span class="grow"><b>{{ w.name }}</b>{% for a in w.alerts if a.hit %}{% if loop.first %}<small>Alert: {{ "rose" if a.rises else "fell" }} to {{ a.price|money }} on {{ a.hit.day|day }}</small>{% endif %}{% endfor %}</span><span class="end num">{{ w.price|money }}<small>{{ ui.move(w.day) }}</small></span></a></li>{% endfor %}</ul>
-  {% else %}<p class="empty">You don't follow any US company yet.</p>{% endif %}
+  <div class="head"><h2>Watchlist</h2><a href="/watchlist">{{ "Open" if groups else "Add" }}</a></div>
+  {% if groups %}{{ ui.quote_groups(groups) }}
+  {% else %}<p class="empty">You don't follow anything yet.</p>{% endif %}
 </section>
 </div>
 

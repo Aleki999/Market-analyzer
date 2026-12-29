@@ -607,13 +607,14 @@ class OwnerGoals(Base):
 
 
 class Watched(Base):
-    """A company or fund the owner follows in the app. Its accounts are collected, but the daily research isn't told."""
+    """What the owner follows in the app. The accounts of companies are collected, but the daily research isn't told."""
 
     __tablename__ = "watched"
     __table_args__ = (UniqueConstraint("ticker"),)
 
-    ticker: Mapped[str]
+    ticker: Mapped[str]  # or a code with a colon for what isn't listed, such as FX:EURUSD
     added_at: Mapped[datetime]
+    flagged: Mapped[bool] = mapped_column(server_default=false())
 
 
 class HoldingsImport(Base):

@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% import "parts.html" as ui with context %}
+{% block title %}Explore{% endblock %}
+{% block main %}
+<h1>{{ "Explore" if country == "us" else "Explore " ~ {"ca": "Canada", "asia": "Asia", "emerging": "emerging markets", "crypto": "crypto"}[country] }}</h1>
+{{ ui.market_tabs("/explore") }}
+<nav class="shortcuts" aria-label="Shortcuts">{% for href, icon, name in [("/news", "news", "News"), ("/#part-dates", "calendar", "Calendar"), ("/broker", "broker", "Broker")] %}<a href="{{ href }}">{{ ui.icon(icon) }}{{ name }}</a>{% endfor %}</nav>
+<nav class="kinds" aria-label="Kind of asset">{% for key, name in kinds.items() %}<a href="?type={{ key }}"{% if key == kind %} aria-current="true"{% endif %}>{{ name }}</a>{% endfor %}</nav>
+{% if kind == "stocks" %}
+{% if up or down %}<div class="split even movers">{% for title, rows in [("Largest rises", up), ("Largest falls", down)] %}<section><h2>{{ title }}</h2>{% if rows %}{{ ui.quote_rows(rows, day_shown) }}{% else %}<p class="empty">None that day.</p>{% endif %}</section>{% endfor %}</div>
+<p class="quiet after">Closing prices of {{ day_shown|day }}, of stocks that trade enough to matter. <a href="/screener">Find stocks</a> searches all of them.</p>
+{% else %}<p class="empty after">No prices of stocks yet. They come with the daily collection.</p>{% endif %}
+{% elif cards %}
+<ul class="cardrow{% if cards|length < 4 %} few{% endif %}">{% for x in cards %}{{ ui.quote_card(x) }}{% endfor %}</ul>
+<p class="quiet after">{{ {"indices": "Each index is shown through a fund that follows it, so the price is the fund's. The VIX is the index itself.",
+  "futures": "Shown through funds that hold them, because the app has no prices of futures themselves.",
+  "forex": "Currencies are the Bank of Canada's daily averages, for information and not to trade at.",
+  "bonds": "Yields are the Federal Reserve's, from FRED. The others are funds that hold the bonds.",
+  "crypto": "Prices at midnight UTC, from Massive.", "funds": "Prices of the funds themselves."}[kind] }} Prices arrive once a day. The lines show the past three months.</p>
+{% else %}<p class="empty after">{{ {"crypto": "No coin prices yet. They need a free Massive key with its free currencies plan.", "forex": "No exchange rates yet. They come with the daily collection and need no key."}.get(kind, "No recent prices here yet. They come with the daily collection.") }}</p>{% endif %}
+<section><div class="head"><h2><a class="plain-link" href="/news">Top stories</a></h2><a href="/news">All news</a></div>
+{% if stories %}{{ ui.top_stories(stories, about) }}{% else %}<p class="empty">No stories yet. They come with the research.</p>{% endif %}</section>
+{% endblock %}

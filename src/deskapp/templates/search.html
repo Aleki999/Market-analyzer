@@ -2,6 +2,6 @@
 {% block title %}Search{% endblock %}
 {% block main %}
 <h1>Results for “{{ words }}”</h1>
-{% if results %}<ul class="list wide">{% for r in results %}<li><a class="row" href="/company/{{ r.ticker|urlencode }}"><span class="grow"><b>{{ r.name }}</b><small>{{ r.ticker }}</small></span></a></li>{% endfor %}</ul>
+{% if results or others %}<ul class="list wide">{% for x in others %}<li><a class="row" href="{{ x.href }}"><span class="grow"><b>{{ x.name }}</b><small>{{ x.symbol }}</small></span></a></li>{% endfor %}{% for r in results %}<li><a class="row" href="/company/{{ r.ticker|urlencode }}"><span class="grow"><b>{{ r.name }}</b><small>{{ r.ticker }}</small></span></a></li>{% endfor %}</ul>
 {% else %}<p class="empty">No stock or fund that the app knows matches that. It knows all US listings, and about 240 of the largest in Toronto.</p>{% endif %}
 {% endblock %}

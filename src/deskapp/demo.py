@@ -474,6 +474,14 @@ def _figures(s: Session, now: datetime) -> None:
         for on, number in ((day, value), (day - timedelta(days=step), before), (day - timedelta(days=365), value / 1.027)):
             s.add(Observation(source="fred", series=series, period_start=on, period_end=on, value=number,
                               first_seen_at=now - timedelta(days=2)))
+    rng = random.Random(5)
+    for series in ("DGS10", "DGS2", "DTWEXBGS"):  # the days before, for their charts
+        value, step = FIGURES[series][1], .3 if series == "DTWEXBGS" else .03
+        for back in range(5, 330):
+            day = now.date() - timedelta(days=back)
+            value += rng.gauss(0, step)
+            if day.weekday() < 5:
+                s.add(Observation(source="fred", series=series, period_start=day, period_end=day, value=round(value, 2), first_seen_at=now - timedelta(days=2)))
     today = now.astimezone(NEW_YORK).date()
     for ahead, name in ((2, "Pending home sales"), (4, "Weekly jobless claims"), (9, "Jobs report"), (12, "Consumer prices")):
         s.add(CalendarEvent(source="sample", name=name, day=today + timedelta(days=ahead), first_seen_at=now - timedelta(days=9)))
@@ -544,8 +552,8 @@ def _holdings(s: Session, days: list[date], now: datetime) -> None:
     for back in range(600):
         if (day := now.date() - timedelta(days=back)).weekday() < 5:
             s.add_all(Observation(source="bank_of_canada", series="cad_per", entity=c, period_start=day, period_end=day, first_seen_at=now - timedelta(days=back),
-                                  value=round(v * (1 + .03 * math.sin(back / 60 + i)), 4)) for i, (c, v) in enumerate(
-                                      {"USD": 1.37, "EUR": 1.6, "GBP": 1.83, "JPY": .0091, "CNY": .193, "MXN": .0745, "INR": .0162, "KRW": .00098, "BRL": .25, "ZAR": .078, "HKD": .176, "SGD": 1.06}.items()))
+                                  value=round(v * (1 + .03 * math.sin(back / 60 + i) + .004 * math.sin(back * 1.7 + i * i)), 6)) for i, (c, v) in enumerate(
+                                      {"USD": 1.37, "EUR": 1.6, "GBP": 1.83, "JPY": .0091, "CNY": .193, "MXN": .0745, "INR": .0162, "KRW": .00098, "BRL": .25, "ZAR": .078, "HKD": .176, "SGD": 1.06, "AUD": .9, "CHF": 1.71}.items()))
     s.flush()
     first = """Account Name,Symbol,Exchange,Name,Security Type,Quantity,Market Price,Market Price Currency,Book Value (CAD),Market Value,Market Value Currency
 TFSA,NGTX,NYSE,Northgrid Transformers,EQUITY,40,88.10,USD,3650,3524,USD
@@ -665,6 +673,14 @@ def _other(s: Session, days: list[date], now: datetime) -> None:
                           first_seen_at=start + timedelta(hours=16)))
             if before:
                 price /= 1 + follows * (stocks[start] / stocks[before] - 1) + rng.gauss(.0002, .006)
+    for fund, name, price, follows in (("DIA", "Dow 30 fund", 486, .8), ("ONEQ", "Nasdaq Composite fund", 92, 1.2), ("VTI", "Whole market fund", 337, 1)):
+        s.add(Asset(symbol=fund, name=name, kind="ETF", exchange="XNYS", first_seen_at=now))
+        starts = sorted(stocks)
+        for start, before in zip(starts[::-1], [*starts[-2::-1], None]):
+            s.add(Bar(symbol=fund, timeframe="1Day", feed="US", start=start, open=price, high=price * 1.004, low=price * .996, close=round(price, 2), volume=5e6,
+                      first_seen_at=start + timedelta(hours=16)))
+            if before:
+                price /= 1 + follows * (stocks[start] / stocks[before] - 1) + rng.gauss(0, .002)
     known = {t: name for t, name in s.query(Asset.symbol, Asset.name)}
     s.add_all(Asset(symbol=fund, name=f"{name} fund", kind="ETF", exchange="XNYS", first_seen_at=now) for fund, (name, _) in FUNDS_HELD.items() if fund not in known)
 
@@ -682,6 +698,8 @@ def _other(s: Session, days: list[date], now: datetime) -> None:
 def _watchlist(s: Session, days: list[date], now: datetime) -> None:
     set_at = new_york(days[-15], 20)
     s.add_all(Watched(ticker=t, added_at=set_at + timedelta(minutes=i)) for i, t in enumerate(("NGTX", "MDWL", "CELL", "XLU")))
+    s.add_all(Watched(ticker=t, added_at=set_at + timedelta(hours=1, minutes=i), flagged=t in ("SPY", "FX:USDCAD", "COIN:BTC")) for i, t in enumerate(
+        ("SPY", "QQQ", "INDEX:VIX", "GLD", "USO", "FX:USDCAD", "FX:EURUSD", "FX:USDJPY", "RATE:US10Y", "COIN:BTC", "COIN:ETH")))
     for ticker, rises, times in (("NGTX", True, 1.04), ("CELL", False, .7), ("MDWL", True, 1.5)):
         close = s.query(Bar.close).filter(Bar.symbol == ticker, Bar.start == new_york(days[-15])).scalar()
         s.add(PriceAlert(ticker=ticker, rises=rises, price=round(close * times, 2), set_at=set_at, told_at=now if ticker == "NGTX" else None))

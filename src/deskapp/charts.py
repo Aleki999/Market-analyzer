@@ -61,3 +61,15 @@ def spark(values: Sequence[float]) -> str:
     low, high = min(values), max(values)
     return "M" + "L".join(f"{100 * i / (len(values) - 1):.1f} {26 - 24 * (v - low) / (high - low or 1):.1f}"
                           for i, v in enumerate(values))
+
+
+def spark_area(values: Sequence[float]) -> str:
+    """The surface below a tiny line."""
+    line = spark(values)
+    return f"{line}L100 28L0 28Z" if line else ""
+
+
+def spark_end(values: Sequence[float]) -> float:
+    """How far below the top a tiny line ends, in percent."""
+    low, high = min(values), max(values)
+    return round(100 * (26 - 24 * (values[-1] - low) / (high - low or 1)) / 28, 1)
