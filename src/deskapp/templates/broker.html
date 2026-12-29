@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% import "parts.html" as ui with context %}
+{% block title %}Interactive Brokers{% endblock %}
+{% block main %}
+<a class="back" href="/portfolio">Portfolio</a>
+<h1>Interactive Brokers</h1>
+<p class="lede">See your account here. The app only reads it: it can't place, change or cancel an order.</p>
+{% if problem %}<p class="notice" role="alert">{{ problem }}</p>{% endif %}
+<form method="post" action="/broker" class="read"><button class="solid"{% if demo %} disabled{% endif %}>Read my account</button>{% if demo %}<span class="quiet">Off with sample data.</span>{% endif %}</form>
+{% for r in readings %}
+<section>
+  <div class="head"><h2>{{ "Practice account" if r.practice else "Account" }} ending in {{ r.account }}</h2><span class="quiet">Read {{ r.read_at|ago }}</span></div>
+  <dl class="figures grid"><div><dt>Value</dt><dd>{{ r.currency }} {{ "{:,.2f}".format(r.equity) }}</dd></div><div><dt>Cash</dt><dd>{{ r.currency }} {{ "{:,.2f}".format(r.cash) }}</dd></div></dl>
+  {% if r.positions %}<div class="scroll after"><table class="stack"><thead><tr><th>Holding</th><th class="n">Value</th><th class="n">Gain</th><th class="n">Price</th><th class="n">Paid</th></tr></thead><tbody>
+  {% for p in r.positions %}<tr><td>{% if p.kind == "STK" %}<a href="/company/{{ p.ticker|urlencode }}"><b>{{ p.ticker }}</b></a>{% else %}<b>{{ p.ticker }}</b>{% endif %}<small>{{ "%g"|format(p.quantity) }} in {{ p.currency }}{% if p.kind != "STK" %}, {{ {"OPT": "option", "FUT": "future", "CASH": "currency", "BOND": "bond", "FUND": "fund", "CRYPTO": "crypto"}.get(p.kind, p.kind) }}{% endif %}</small></td>
+  {% for label, key in [("Value", "value"), ("Gain", "gain"), ("Price", "price"), ("Paid", "paid")] %}<td class="n" data-l="{{ label }}">{% if p[key] is none %}–{% elif key == "gain" %}<span class="move {{ "up" if p.gain > 0 else "down" if p.gain < 0 }}">{{ "{:,.2f}".format(p.gain|abs) }}</span>{% else %}{{ "{:,.2f}".format(p[key]) }}{% endif %}</td>{% endfor %}</tr>{% endfor %}
+  </tbody></table></div>{% else %}<p class="empty after">Nothing is held in it.</p>{% endif %}
+</section>
+{% endfor %}
+<section>
+  <h2>How to connect</h2>
+  <ol class="how">
+    <li><b>Open an account</b>Interactive Brokers needs an IBKR Pro account for this. A practice account comes with an approved account, and its help pages say the real one has to be funded first.</li>
+    <li><b>Install Trader Workstation or IB Gateway</b>Sign in there. Your password stays in their program and never reaches this app.</li>
+    <li><b>Allow the connection</b>In Trader Workstation, open Global Configuration, then API, then Settings. Tick Enable ActiveX and Socket Clients, and leave Read-Only API ticked.</li>
+    <li><b>Come back and press Read my account</b>The app looks for the program at its usual ports ({{ ports|join(", ") }}). It has to be open each time.</li>
+  </ol>
+  <p class="quiet">In Canada, Interactive Brokers doesn't accept orders from other programs for stocks on Canadian exchanges. The rule is about orders, not about looking at your account.</p>
+</section>
+{% endblock %}

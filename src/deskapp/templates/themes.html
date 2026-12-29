@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% import "parts.html" as ui with context %}
+{% block title %}Themes{% endblock %}
+{% block main %}
+<h1>Themes</h1>
+<p class="lede">Changes in the world that could move groups of companies, most important first. The best time to notice one is while it is still emerging.</p>
+{% if themes %}
+<ul class="cards">
+{% for t in themes %}
+  <li><a class="card" href="/themes/{{ t.id }}">
+    <div class="meta">{{ ui.stage(t.stage) }}{{ ui.direction(t.direction) }}</div>
+    <h2>{{ t.name }}</h2>
+    <p>{{ t.summary }}</p>
+    <p class="quiet foot"><span>First seen {{ t.first|day }}</span><span>{{ (100 * t.confidence)|round|int }}% sure</span>{% if t.companies %}<span>{{ t.companies|length }} companies</span>{% else %}<span>Not traced to companies yet</span>{% endif %}</p>
+  </a></li>
+{% endfor %}
+</ul>
+{% else %}<p class="empty">No themes yet. They appear after the first full research run.</p>{% endif %}
+{% endblock %}

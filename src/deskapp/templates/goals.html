@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block title %}Your goals{% endblock %}
+{% macro field(name, label, help, unit="", mode="decimal") %}
+{% set value = typed.get(name, "") if typed else g[name] %}
+<div class="field"><label for="{{ name }}">{{ label }}</label>
+<span class="with"><input id="{{ name }}" name="{{ name }}" inputmode="{{ mode }}" value="{{ "" if value is none else value|join(", ") if value is iterable and value is not string else "%g"|format(value) if value is number else value }}" aria-describedby="{{ name }}-help"{% if name in problems %} aria-invalid="true"{% endif %}>{{ unit }}</span>
+<small id="{{ name }}-help">{% if name in problems %}<b class="wrong">{{ problems[name] }}</b> {% endif %}{{ help }}</small></div>
+{% endmacro %}
+{% block main %}
+<a class="back" href="/portfolio">Portfolio</a>
+<h1>Your goals</h1>
+<p class="lede">Everything is optional. Your goals apply to practice trades from the next trading step on.</p>
+{% if saved %}<p class="saved" role="status">Saved.</p>{% endif %}
+{% if problems %}<p class="notice" role="alert">Nothing was saved yet. Check the marked fields.</p>{% endif %}
+<form method="post" action="/goals" class="goals">
+<fieldset><legend>Rules the app enforces</legend>
+<p class="quiet">They can make the safety limits stricter, but never looser.</p>
+{{ field("max_position_pct", "Most in one company", "The safety limit is %g%%."|format(limits.max_position_pct), "%") }}
+{{ field("min_cash_pct", "Least to keep in cash", "The safety limit is %g%%."|format(100 - limits.max_invested_pct), "%") }}
+{{ field("max_drawdown_pct", "Largest fall you accept", "New trades stop when the account is this far below its highest value. The safety limit is %g%%."|format(limits.kill_switch_drawdown_pct), "%") }}
+{{ field("never_buy", "Companies never to buy", "Tickers, separated by commas.", mode="text") }}
+</fieldset>
+<fieldset><legend>Preferences the agents read</legend>
+<p class="quiet">The portfolio manager and the answers under Ask take these into account. They are not guarantees.</p>
+{% set risk = typed.get("risk") if typed else g.risk %}
+<div class="field"><label for="risk">Risk</label><select id="risk" name="risk">{% for value, label in [("", "No preference"), ("cautious", "Cautious"), ("balanced", "Balanced"), ("bold", "Bold")] %}<option value="{{ value }}"{% if (risk or "") == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
+{{ field("target_return_pct", "Return you hope for", "A year. A higher goal needs more risk.", "%") }}
+{{ field("years", "How long you can wait", "Until you need the money.", "years") }}
+{{ field("prefer", "Industries you prefer", "Separated by commas.", mode="text") }}
+{{ field("avoid", "Industries to avoid", "Separated by commas.", mode="text") }}
+<div class="field"><label for="notes">Anything else</label><textarea id="notes" name="notes" rows="3" maxlength="1000">{{ typed.get("notes", "") if typed else g.notes }}</textarea></div>
+</fieldset>
+<button class="solid">Save goals</button>
+</form>
+{% endblock %}

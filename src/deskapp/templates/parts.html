@@ -1,0 +1,200 @@
+{% macro mark() %}<svg class="mark" viewBox="0 0 28 28" aria-hidden="true"><rect width="28" height="28" rx="8"/><path d="M7 18.5l4.6-5 3.6 3L21 9.5"/></svg>{% endmacro %}
+
+{% macro icon(name) %}
+{% set paths = {
+  "home": "M3.5 10.5 12 4l8.5 6.5V20h-6v-5.5h-5V20h-6z",
+  "themes": "M4 17c3 0 3-5 6-5s3 5 6 5 2.500-4 4.500-5M4 10c3 0 3-4 6-4s3 4 6 4 2.500-3 4.500-3.500",
+  "forecasts": "M12 3.500a8.500 8.500 0 1 0 8.500 8.500M12 8a4 4 0 1 0 4 4M12 12l8-8M16.500 3.500V7.500H20.500",
+  "portfolio": "M12 3.500V12h8.500A8.500 8.500 0 1 1 12 3.500zM15.500 4.200A8.500 8.500 0 0 1 19.800 8.500H15.500z",
+  "ask": "M4 5.5h16v11h-9L6.500 20v-3.500H4zM8 9.500h8M8 12.700h5",
+  "markets": "M4 20V11M9.300 20V5M14.600 20v-7M20 20V8",
+  "news": "M4 5h13v14H6a2 2 0 0 1-2-2zM17 9h3v8a2 2 0 0 1-2 2M7.500 9h6M7.500 12.500h6M7.500 16h3.500",
+  "strategies": "M4 19.500h16M5.500 15.500 9.500 10l4 3.500L19.500 5M15.500 5h4v4",
+  "research": "M9.500 3.500h5M10.500 3.500v6L5 18.500a1.300 1.300 0 0 0 1.200 2h11.600a1.300 1.300 0 0 0 1.200-2l-5.500-9v-6M7.800 14.500h8.400",
+  "search": "M10.500 4a6.500 6.500 0 1 0 0 13 6.500 6.500 0 0 0 0-13zM15.300 15.300 20 20"} %}
+<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ paths[name] }}"/></svg>
+{% endmacro %}
+
+{# A change with an arrow, so that color is never the only sign. #}
+{% macro move(value, digits=1) %}<span class="move {{ value|tone }}">{{ value|percent(digits) }}</span>{% endmacro %}
+
+{% macro stage(name) %}
+{% set order = ["emerging", "building", "crowded", "fading"] %}
+<span class="stage" title="Stages: emerging, building, crowded, fading">{% for s in order %}<i{% if s == name %} class="on"{% endif %}></i>{% endfor %}<b>{{ STAGES[name] }}</b></span>
+{% endmacro %}
+
+{% macro direction(name) %}<span class="dir {{ name }}">{{ {"bullish": "Should rise", "bearish": "Should fall", "mixed": "Winners and losers", "no_view": "No view"}[name] }}</span>{% endmacro %}
+
+{% macro line(points, label, money=True, reference=None, reference_name="") %}
+{% set c = chart(points, reference) %}
+{% if c %}
+<figure class="chart" data-chart data-money="{{ 1 if money else 0 }}">
+  <div class="plot">
+    <svg viewBox="0 0 1000 300" preserveAspectRatio="none" role="img" aria-label="{{ label }}"><path class="area" d="{{ c.area }}"/><path class="line" d="{{ c.line }}"/></svg>
+    {% for value, top in c.ticks %}<span class="tick" style="top:{{ top|round(2) }}%"><em>{{ "$" if money }}{{ "{:,.0f}".format(value) if value >= 100 else "{:,.2f}".format(value) }}</em></span>{% endfor %}
+    {% if c.baseline is not none %}<span class="base" style="top:{{ c.baseline|round(2) }}%"><em>{{ reference_name }}</em></span>{% endif %}
+    <span class="cursor" hidden><i></i><b></b></span>
+  </div>
+  <figcaption><span>{{ c.start|day }}</span><span>{{ c.end|day }}</span></figcaption>
+  <script type="application/json">{{ c.data|safe }}</script>
+  <details class="rows"><summary>Show as a table</summary><div class="scroll"><table><thead><tr><th>Day</th><th class="n">Value</th></tr></thead><tbody>
+  {% for d, v in c.rows|reverse %}<tr><td>{{ d|day }}</td><td class="n">{{ v|money if money else v }}</td></tr>{% endfor %}
+  </tbody></table></div></details>
+</figure>
+{% endif %}
+{% endmacro %}
+
+{% macro claims(items) %}
+<ul class="claims">
+{% for c in items %}
+  <li><p>{{ c.statement }}</p>
+  <blockquote>{{ c.quote }}</blockquote>
+  <cite>{% if c.url %}<a href="{{ c.url }}" target="_blank" rel="noopener noreferrer">{{ c.outlet }}</a>{% else %}{{ c.outlet }}{% endif %}, {{ c.at|day }}</cite></li>
+{% endfor %}
+</ul>
+{% endmacro %}
+
+{% macro forecast_says(f) %}
+{%- if f.stance == "no_view" %}No view either way{% else %}{{ "Beats" if f.stance == "bullish" else "Lags" }} {{ f.versus }} over {{ f.horizon_days }} trading days{% endif -%}
+{% endmacro %}
+
+{% macro odds(f) %}
+{% if f.stance != "no_view" %}
+<div class="odds" role="img" aria-label="Forecast {{ (100 * f.probability)|round|int }} percent{% if f.review %}, second opinion {{ (100 * f.review.adjusted_probability)|round|int }} percent{% endif %}">
+  <span class="half"></span>
+  <i class="own" style="left:{{ 100 * f.probability }}%"></i>
+  {% if f.review %}<i class="second" style="left:{{ 100 * f.review.adjusted_probability }}%"></i>{% endif %}
+</div>
+{% endif %}
+{% endmacro %}
+
+{% macro verdict(f) %}
+{%- if f.stance == "no_view" %}<span class="tag">No view</span>
+{%- elif not f.review %}<span class="tag">Not reviewed yet</span>
+{%- else %}<span class="tag {{ f.review.verdict }}">{{ {"pass": "Passed review", "weaken": "Weakened in review", "reject": "Rejected in review"}[f.review.verdict] }}</span>{% endif -%}
+{% endmacro %}
+
+{% macro so_far(f) %}
+{%- if f.stance == "no_view" %}<span class="quiet">Nothing to score</span>
+{%- elif f.lead is none %}<span class="quiet">Too early to say</span>
+{%- else %}<span class="move {{ "up" if f.right else "down" }} plain">{{ "Right so far" if f.right else "Wrong so far" }}</span> <span class="quiet">{{ f.lead|percent }} against {{ f.benchmark }}, day {{ f.days }} of {{ f.horizon_days }}</span>{% endif -%}
+{% endmacro %}
+
+{% macro market_tabs(here) %}
+<nav class="ranges tabs slide" aria-label="Markets">{% for href, name in [("/markets", "Overview"), ("/watchlist", "Watchlist"), ("/screener", "Find stocks"), ("/world", "World"), ("/map", "Company map"), ("/takeovers", "Takeovers"), ("/other", "Crypto, gold and more"), ("/predictions", "Predictions")] %}<a href="{{ href }}"{% if href == here %} aria-current="page"{% endif %}>{{ name }}</a>{% endfor %}</nav>
+{% endmacro %}
+
+{% macro portfolio_tabs(here) %}
+<nav class="ranges tabs" aria-label="Portfolio">{% for href, name in [("/portfolio", "Practice account"), ("/holdings", "What you own"), ("/notes", "Notes")] %}<a href="{{ href }}"{% if href == here %} aria-current="page"{% endif %}>{{ name }}</a>{% endfor %}</nav>
+{% endmacro %}
+
+{% macro shares_of(parts, label) %}
+<ul class="meters" aria-label="{{ label }}">{% for p in parts %}<li><span>{{ p.name }}</span><span class="num">{{ "%.1f"|format(100 * p.part) }}% <small>{{ p.value|money(False) }}</small></span><div class="meter"><i style="width:{{ [100 * p.part, 0]|max|round(1) }}%"></i></div></li>{% endfor %}</ul>
+{% endmacro %}
+
+{% macro note_list(items, to, named=False) %}
+<ul class="list notes">{% for n in items %}<li><p class="written">{{ n.text }}</p><div class="noted"><span class="quiet">{% if named %}{% if n.ticker %}<a href="/company/{{ n.ticker|urlencode }}">{{ n.name }}</a>, {% endif %}{% endif %}{{ n.at|ago }}</span>
+<form method="post" action="/notes/remove"><input type="hidden" name="id" value="{{ n.id }}"><input type="hidden" name="to" value="{{ to }}"><button class="small">Remove</button></form></div></li>{% endfor %}</ul>
+{% endmacro %}
+
+{% macro company_tabs(ticker, here) %}
+<nav class="ranges tabs" aria-label="Company">{% for tail, name in [("", "Overview"), ("/financials", "Accounts"), ("/events", "Events and owners"), ("/outlook", "Possible prices"), ("/options", "Options")] %}<a href="/company/{{ ticker|urlencode }}{{ tail }}"{% if tail == here %} aria-current="page"{% endif %}>{{ name }}</a>{% endfor %}</nav>
+{% endmacro %}
+
+{% macro watch_button(ticker, watched, to="company") %}
+<form method="post" action="/watchlist"><input type="hidden" name="ticker" value="{{ ticker }}"><input type="hidden" name="to" value="{{ to }}">
+{% if watched %}<input type="hidden" name="remove" value="1">{% endif %}<button>{{ "Remove from watchlist" if watched else "Add to watchlist" }}</button></form>
+{% endmacro %}
+
+{% macro alert_list(items, to, named=False) %}
+<ul class="list alerts">{% for a in items %}
+<li><div class="row"><span class="grow"><b>{% if named %}<a href="/company/{{ a.ticker|urlencode }}">{{ a.name }}</a> {% endif %}{% if a.hit %}{{ "Rose" if a.rises else "Fell" }} to {{ a.price|money }} on {{ a.hit.day|day }}{% else %}{{ "Rises" if a.rises else "Falls" }} to {{ a.price|money }}{% endif %}</b>
+<small>{% if a.hit %}The {{ "highest" if a.rises else "lowest" }} price that day was {{ a.hit.price|money }}{% else %}Not reached since {{ a.set_at|day }}{% endif %}</small></span>
+<form method="post" action="/alerts/remove"><input type="hidden" name="id" value="{{ a.id }}"><input type="hidden" name="to" value="{{ to }}"><button class="small" aria-label="Remove the alert at {{ a.price|money }}{% if named %} for {{ a.name }}{% endif %}">Remove</button></form></div></li>{% endfor %}</ul>
+{% endmacro %}
+
+{% macro panel(p, kind) %}
+<div class="panel {{ kind }}"{% if kind != "main" %} role="img" aria-label="{{ p.label }}"{% endif %}>
+<svg viewBox="0 0 1000 300" preserveAspectRatio="none" aria-hidden="true">{% for name, path in p.shapes %}<path class="{{ name }}" d="{{ path }}"/>{% endfor %}</svg>
+{% for text, top in p.ticks %}<span class="tick" style="top:{{ top }}%"><em>{{ text }}</em></span>{% endfor %}
+{% if kind != "main" %}<span class="name">{{ p.label }}</span>{% endif %}
+</div>
+{% endmacro %}
+
+{% macro stock_chart(c, label) %}
+<figure class="chart stock" data-chart data-slots>
+  <div class="plot" aria-label="{{ label }}">
+    {{ panel(c.price, "main") }}{{ panel(c.volume, "low") }}{% for p in c.more %}{{ panel(p, "mid") }}{% endfor %}
+    <span class="cursor" hidden><i></i><b></b></span>
+  </div>
+  <figcaption><span>{{ c.rows[0].day|day }}</span>{% if c.weekly %}<span>Each candle is one week</span>{% endif %}<span>{{ c.rows[-1].day|day }}</span></figcaption>
+  <script type="application/json">{{ c.data|safe }}</script>
+  <details class="rows"><summary>Show as a table</summary><div class="scroll"><table class="ohlc"><thead><tr><th>Day</th><th class="n">Open</th><th class="n">High</th><th class="n">Low</th><th class="n">Close</th><th class="n">Shares</th></tr></thead><tbody>
+  {% for d in c.rows|reverse %}<tr><td>{{ d.day|day }}</td>{% for v in (d.open, d.high, d.low, d.close) %}<td class="n">{{ v|money }}</td>{% endfor %}<td class="n">{{ d.volume|compact }}</td></tr>{% endfor %}
+  </tbody></table></div></details>
+</figure>
+{% endmacro %}
+
+{% macro news_list(items) %}
+<ul class="news">
+{% for n in items %}
+  <li><div>{{ tone_tag(n.sentiment) }}{% if n.url %}<a class="title" href="{{ n.url }}" target="_blank" rel="noopener noreferrer">{{ n.title }}</a>{% else %}<span class="title">{{ n.title }}</span>{% endif %}
+  <p>{{ n.outlet }}, {{ n.at|ago }}{% if n.important %} <b>Important</b>{% endif %}</p></div>
+  <div class="chips">{% for t in n.tickers[:4] %}<a class="chip" href="/company/{{ t|urlencode }}">{{ t }}</a>{% endfor %}</div></li>
+{% endfor %}
+</ul>
+{% endmacro %}
+
+{# What the money grew to, next to holding the same stocks. #}
+{% macro result_chart(c, label) %}
+<figure class="chart stock" data-chart data-slots>
+  <p class="legend"><span><i></i>Strategy</span><span><i class="other"></i>Simply holding</span></p>
+  <div class="plot" aria-label="{{ label }}">{{ panel(c.panel, "main") }}<span class="cursor" hidden><i></i><b></b></span></div>
+  <figcaption><span>{{ c.rows[0][0]|day }}</span><span>{{ c.rows[-1][0]|day }}</span></figcaption>
+  <script type="application/json">{{ c.data|safe }}</script>
+  <details class="rows"><summary>Show as a table</summary><div class="scroll"><table><thead><tr><th>Day</th><th class="n">Strategy</th><th class="n">Holding</th></tr></thead><tbody>
+  {% for d, a, b in c.rows|reverse %}<tr><td>{{ d|day }}</td><td class="n">{{ a|money }}</td><td class="n">{{ b|money }}</td></tr>{% endfor %}
+  </tbody></table></div></details>
+</figure>
+{% endmacro %}
+
+{% macro choice(values) %}{% for name, value in values.items() %}{{ name }} {{ value }}{{ ", " if not loop.last }}{% endfor %}{% endmacro %}
+
+{% macro run_says(run) %}
+{%- if run.status == "working" %}Working…{% elif run.status == "stopped" %}Cut off when the app closed{% elif run.status == "failed" %}<span class="wrong">Didn't work</span>
+{%- else %}{{ move(run.result.own.growth) }} <span class="quiet">holding {{ run.result.hold.growth|percent }}</span>{% endif -%}
+{% endmacro %}
+
+{% macro strategy_trades(trades) %}
+<div class="scroll"><table class="stack"><thead><tr><th>Stock</th><th>Bought</th><th>Sold</th><th class="n">Gain</th></tr></thead><tbody>
+{% for t in trades %}<tr><td><b>{{ t.ticker }}</b></td><td data-l="Bought">{{ t.bought|iso_day }}</td><td data-l="Sold">{{ t.sold|iso_day if t.sold else "still held" }}</td><td class="n" data-l="Gain">{{ move(t.gain_pct) }}<small>{{ t.gain|signed_money }}</small></td></tr>{% endfor %}
+</tbody></table></div>
+{% endmacro %}
+
+{% macro practice_list(items, named=True) %}
+<ul class="list">{% for p in items %}<li><a class="row" href="/strategies/practice/{{ p.id }}"><span class="grow"><b>{{ p.name if named else p.tickers|join(", ") }}</b><small>{% if named %}{{ p.tickers|join(", ") }}, {% endif %}{% if p.ended_on %}stopped {{ p.ended_on|day }}{% else %}from {{ p.begins|day }}{% endif %}</small></span>
+<span class="end">{% if p.shown and p.shown.result.days %}{{ (p.shown.result.equity[-1])|money(False) }}<small>{{ move(p.shown.result.own.growth) }}</small>{% elif p.shown %}<span class="quiet">Waiting for its first day</span>{% elif p.last %}{{ run_says(p.last) }}{% endif %}</span></a></li>{% endfor %}</ul>
+{% endmacro %}
+
+{# What a story means for the companies in it, always with a word and a sign besides the color. #}
+{% macro tone_tag(sentiment) %}{% if sentiment and sentiment != "neutral" %}<span class="tone {{ sentiment }}">{{ {"bullish": "Bullish", "bearish": "Bearish", "mixed": "Mixed"}[sentiment] }}</span>{% endif %}{% endmacro %}
+
+{% macro lean_bar(m) %}<span class="lean" role="img" aria-label="{{ m.up }} bullish, {{ m.other }} neutral or mixed, {{ m.down }} bearish">{% for name, n in [("up", m.up), ("other", m.other), ("down", m.down)] if n %}<i class="{{ name }}" style="flex:{{ n }}"></i>{% endfor %}</span>{% endmacro %}
+
+{% macro lean_key() %}<p class="leankey"><span><i class="up"></i>Bullish</span><span><i class="other"></i>Neutral or mixed</span><span><i class="down"></i>Bearish</span></p>{% endmacro %}
+
+{% macro leaning(m, what) %}
+<div class="leaning">{{ lean_bar(m) }}
+<p class="leankey"><span><i class="up"></i><b>{{ m.up }}</b> bullish</span><span><i class="other"></i><b>{{ m.other }}</b> neutral or mixed</span><span><i class="down"></i><b>{{ m.down }}</b> bearish</span></p>
+<p class="quiet">Of {{ m.marked }} {{ what }}{% if m.unmarked %}. {{ m.unmarked }} more {{ "isn't" if m.unmarked == 1 else "aren't" }} marked{% endif %}</p></div>
+{% endmacro %}
+
+{% macro holding_rows(h, shown_in) %}
+<div class="scroll"><table class="stack"><thead><tr><th>Holding</th><th class="n">Value</th><th class="n">Part</th><th class="n">Gain</th><th class="n">Price</th></tr></thead><tbody>
+{% for r in h.rows %}<tr><td>{% if r.listed %}<a href="/company/{{ r.listed|urlencode }}"><b>{{ r.title }}</b></a>{% else %}<b>{{ r.title }}</b>{% endif %}<small>{% if r.kind != "cash" %}{{ "{:,.4f}".format(r.quantity).rstrip("0").rstrip(".") }} {{ r.ticker }}, {% endif %}{{ r.account or r.place }}</small></td>
+<td class="n" data-l="Value">{{ r.shown|money }}</td><td class="n" data-l="Part">{% if r.part is none %}–{% else %}{{ "%.1f"|format(100 * r.part) }}%{% endif %}</td>
+<td class="n" data-l="Gain">{% if r.gain is none %}–{% else %}{{ move(r.gain_pct) if r.gain_pct is not none }}<small>{{ r.gain|signed_money }}</small>{% endif %}</td>
+<td class="n" data-l="Price">{% if r.kind == "cash" or r.price is none %}–{% else %}{{ "{:,.2f}".format(r.price) }} {{ r.currency }}<small>{{ r.priced|day }}</small>{% endif %}</td></tr>{% endfor %}
+</tbody></table></div>
+{% if h.missing %}<p class="notice">Not counted, because {{ "its" if h.missing|length == 1 else "their" }} value or exchange rate is missing: {{ h.missing|map(attribute="title")|join(", ") }}.</p>{% endif %}
+{% endmacro %}

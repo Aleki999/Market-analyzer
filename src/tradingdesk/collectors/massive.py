@@ -15,7 +15,8 @@ from sqlalchemy.dialects.postgresql import insert
 from ..budget import NEW_YORK
 from ..companies import chain_tickers
 from ..http import Http, SourceError
-from ..tables import Asset, Bar, Observation
+from ..tables import Asset, Bar, Dividend, Observation
+from ..watching import followed
 from .base import Context, collector, new_york
 
 BASE = "https://api.massive.com"
@@ -99,6 +100,20 @@ def splits(ctx: Context) -> None:
             for s in page)
 
 
+@collector("massive_dividends", "massive_api_key")
+def dividends(ctx: Context) -> None:
+    """Cash dividends of every stock and fund. Announced ones can lie in the future.
+
+    Docs: https://massive.com/docs/rest/stocks/corporate-actions/dividends
+    """
+    start = (ctx.since - timedelta(days=7)).astimezone(NEW_YORK).date().isoformat()
+    for page in _results(ctx, "/stocks/v1/dividends", {"ex_dividend_date.gte": start, "limit": 5000}):
+        rows = [dict(ticker=d["ticker"], ex_day=d["ex_dividend_date"], pay_day=d.get("pay_date"),
+                     amount=Decimal(str(d["cash_amount"])), currency=(d.get("currency") or "USD").upper(),
+                     a_year=d.get("frequency"), first_seen_at=ctx.now) for d in page if d.get("cash_amount")]
+        ctx.save_rows(Dividend, rows)
+
+
 @collector("massive_tickers", "massive_api_key")
 def tickers(ctx: Context) -> None:
     pages = _results(ctx, "/v3/reference/tickers", {"market": "stocks", "active": "true", "limit": 1000})
@@ -115,7 +130,7 @@ def tickers(ctx: Context) -> None:
 
 @collector("massive_shares", "massive_api_key")
 def shares(ctx: Context) -> None:
-    """Shares outstanding of the companies that themes led to, once a week each.
+    """Shares outstanding of the companies that themes led to and the owner follows, once a week each.
 
     Unlike the SEC's figures this covers foreign companies and counts every share class.
     Docs: https://massive.com/docs/rest/stocks/tickers/ticker-overview
@@ -123,7 +138,7 @@ def shares(ctx: Context) -> None:
     with ctx.sessions() as session:
         fresh = set(session.scalars(select(Observation.entity).where(
             Observation.source == ctx.name, Observation.first_seen_at > ctx.now - timedelta(days=7))))
-        wanted = [t for t in chain_tickers(session, ctx.settings, ctx.now) if t not in fresh]
+        wanted = [t for t in dict.fromkeys([*chain_tickers(session, ctx.settings, ctx.now), *followed(session)]) if t not in fresh]
     http, today, unknown = _http(ctx), ctx.now.astimezone(NEW_YORK).date(), []
     for ticker in wanted[:SHARES_PER_RUN]:
         try:

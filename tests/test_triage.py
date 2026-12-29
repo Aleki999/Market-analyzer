@@ -31,7 +31,7 @@ def store(sessions, title="Order placed", **changes):
 
 def tag(id, **changes):
     return dict(evidence_id=id, topics=["Copper Supply"], tickers=["ACME"], event_type="supply",
-                real_world_action=True, relevance=2, manipulation_risk="low") | changes
+                real_world_action=True, relevance=2, manipulation_risk="low", sentiment="bearish", industry="materials") | changes
 
 
 def asked(request):
@@ -55,7 +55,7 @@ def test_tags_are_cleaned_and_checked(sessions, settings, assets):
     result = triage(sessions, settings, client, as_of=T0)
     (row,) = tags(sessions)
     assert result.tagged == 1 and row.seen_at == T0
-    assert row.topics == ["copper_supply", "a" * 40]
+    assert row.topics == ["copper_supply", "a" * 40] and (row.sentiment, row.industry) == ("bearish", "materials")
     assert (row.tickers, row.rejected_tickers) == (["ACME", "BRK.B"], ["FAKE"])
     sent = asked(client.requests[0])
     assert client.requests[0]["model"] == "claude-haiku-5-5"

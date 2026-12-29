@@ -13,7 +13,7 @@ from .base import NEW_YORK, Context, collector, new_york
 def fred(ctx: Context) -> None:
     http = ctx.make_http(min_interval=0.6)
     start = ctx.settings.fred_vintages_from
-    for series in ctx.settings.fred_series:
+    for series in [*ctx.settings.fred_series, *ctx.settings.fred_market_series]:
         offset = 0
         while True:
             page = http.json("https://api.stlouisfed.org/fred/series/observations", params={

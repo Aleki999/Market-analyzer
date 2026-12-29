@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% import "parts.html" as ui with context %}
+{% block title %}Predictions{% endblock %}
+{% block main %}
+<h1>Predictions</h1>
+{{ ui.market_tabs("/predictions") }}
+<p class="lede">What people with money at stake think will happen. A price of 30 cents for a dollar counts as a 30% chance.</p>
+<nav class="ranges" aria-label="Topic">{% for key, title in topics.items() %}<a href="?topic={{ key }}"{% if key == topic %} aria-current="true"{% endif %}>{{ title }}</a>{% endfor %}</nav>
+{% if events is none %}<p class="notice after">Polymarket doesn't answer right now. Try again later.</p>
+{% elif demo %}<p class="empty after">This page reads live predictions, so it stays empty with sample data.</p>
+{% elif not events %}<p class="empty after">There are no open questions on this topic.</p>
+{% else %}<ul class="list bets">{% for e in events %}<li><h3><a href="{{ e.url }}" target="_blank" rel="noopener noreferrer">{{ e.title }}</a></h3>
+<ul class="meters">{% for a in e.answers %}<li><span>{{ a.text }}</span><span class="num">{{ "under 1%" if a.chance < 0.01 else "over 99%" if a.chance > 0.99 else a.chance|share }}</span><div class="meter"><i style="width:{{ (100 * a.chance)|round(1) }}%"></i></div></li>{% endfor %}</ul>
+<small>{% if e.more %}{{ e.more }} more answer{{ "s" if e.more != 1 }} · {% endif %}{% if e.ends %}Ends {{ e.ends|day }} · {% endif %}${{ "{:,.0f}".format(e.traded) }} traded in a day</small></li>{% endfor %}</ul>{% endif %}
+<p class="quiet after">Read from Polymarket when you open this page, and not kept. Little trading makes a price less telling, and the people who bet aren't typical voters or investors. The app can't place bets.</p>
+{% endblock %}

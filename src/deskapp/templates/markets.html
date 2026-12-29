@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% import "parts.html" as ui with context %}
+{% block title %}Markets{% endblock %}
+{% block main %}
+<h1>Markets</h1>
+{{ ui.market_tabs("/markets") }}
+{% if indexes %}
+<p class="lede">Closing prices of {{ day_shown|day }}. Prices arrive once a day, after the market closes.</p>
+<ul class="tiles">
+{% for f in indexes %}<li><a href="/company/{{ f.ticker }}"><span class="label">{{ f.name }}</span><b class="num">{{ f.price|money }}</b>{{ ui.move(f.day, 2) }}
+<svg viewBox="0 0 100 28" preserveAspectRatio="none" aria-hidden="true"><path d="{{ f["values"]|spark }}"/></svg><small>{{ f.name }} fund, {{ f.month|percent }} in a month</small></a></li>{% endfor %}
+</ul>
+<section>
+  <h2>Industries that day</h2>
+  {% set moves = sectors|map(attribute="day")|reject("none")|list + [0] %}
+  {% set zero = 100 * -(moves|min) / ([moves|max - moves|min, 0.005]|max) %}
+  {% set scale = 100 / ([moves|max - moves|min, 0.005]|max) %}
+  <ul class="bars">{% for f in sectors %}{% set d = f.day or 0 %}
+  <li><a href="/company/{{ f.ticker }}">{{ f.name }}</a><div class="bar" style="--zero:{{ zero|round(1) }}%"><i class="{{ "pos" if d >= 0 else "neg" }}" style="width:{{ (d|abs * scale)|round(1) }}%"></i></div>{{ ui.move(f.day, 2) }}</li>{% endfor %}</ul>
+</section>
+<div class="split even">
+{% for title, rows in [("Largest rises", up), ("Largest falls", down)] %}
+<section><h2>{{ title }}</h2>
+{% if rows %}<ul class="list">{% for m in rows %}<li><a class="row" href="/company/{{ m.ticker|urlencode }}"><span class="grow"><b>{{ m.name }}</b><small>{{ m.ticker }}</small></span><span class="end num">{{ m.price|money }}<small>{{ ui.move(m.day) }}</small></span></a></li>{% endfor %}</ul>
+{% else %}<p class="empty">None that day.</p>{% endif %}</section>
+{% endfor %}
+</div>
+<p class="quiet after">Only stocks above $5 with at least $20 million traded that day.</p>
+{% else %}<p class="empty">No prices yet. They need a free Massive key, and the first load takes about 15 minutes.</p>{% endif %}
+{% if figures %}<section><h2>The economy</h2><dl class="figures grid">{% for f in figures %}<div><dt>{{ f.name }}</dt><dd>{{ f.value }}<small>{{ f.note }}{% if f.note %}, {% endif %}{{ f.day|day }}</small></dd></div>{% endfor %}</dl></section>{% endif %}
+{% endblock %}

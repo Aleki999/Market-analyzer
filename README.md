@@ -41,11 +41,55 @@ One job collects data every few minutes. The other does the research once a day 
 
 On Linux, `desk schedule on` prints the two lines to add with `crontab -e`.
 
+## Open the app
+
+```sh
+uv run desk init-db           # after an update
+uv run desk-app               # opens http://127.0.0.1:8321 in your browser
+uv run desk-app --demo        # the same with invented sample data, in a separate database
+```
+
+The app shows the daily overview, themes and their company chains, forecasts with their evidence, the simulated portfolio, markets, company pages and news. **Ask** is a chat with Claude, on your Claude plan, about your research, companies and what you own. It shows the source of each point, gives buy, hold or sell views with reasons for and against, and keeps track of how earlier ones did. It gets your holdings as percentages, without amounts, account names or notes. **Your goals** can make the safety limits stricter for practice trades. It has buttons to run, stop or pause the research and to pause simulated trading. It answers only on this computer, reads the database without being able to change it, and writes only when you press a button. A run started there goes on when you close the app. Stop the app with Ctrl+C.
+
+**Home** is your daily brief: how the news of the past 3 days leans, the stories that matter marked bullish or bearish, stocks to watch with the reasons, trending industries and topics, and a box with a fear and greed score and the VIX. The score is our own, from 0 (extreme fear) to 100 (extreme greed): the average of the VIX, the S&P 500 against its six-month average, the high-yield spread and how many industries are rising. It needs `FRED_API_KEY`, and prices for the last part. The small triage model marks each story while it sorts it, so stories sorted before this was added stay unmarked. The marks are the sentiment of the news, not a forecast. After an update, run `uv run desk init-db` once to add the new columns.
+
+**Markets** also holds your watchlist and a stock search:
+
+- **Watchlist and price alerts:** follow companies and get a message when a price is reached. Prices arrive once a day, so an alert is checked against each day's highest and lowest price. The message comes from the background job, but the app shows reached alerts without it. The app's watchlist only adds company accounts and share counts. The `watchlist` in `config/settings.yaml` is the one that steers the research.
+- **Charts:** candles, averages, Bollinger bands, RSI and MACD on every company page. The 200-day average needs 200 trading days of prices, and the first run fetches about 70. Load more once with `uv run desk collect massive_prices --since 2025-12-01T00:00-05:00`, which takes about an hour on the free plan.
+- **Accounts:** sales, profit, cash and debt by quarter or year, and what the price is worth against them.
+- **What you own:** import your real holdings from a broker's CSV file, such as Wealthsimple's holdings report. The app shows them together in Canadian or US dollars, with gains, industries, currencies, a year's dividends and a report to print. **Notes** keeps your own thoughts, also per company.
+- **Possible prices:** a tab on each company page that simulates 2,000 futures from the stock's own past moves. It shows the range for up to a year, and how likely it is to reach a price you type.
+- **Events and owners:** a tab on each company page with past results and how the price moved, an estimate of the next results day, dividends, what insiders bought and sold, and owners of more than 5%. Home lists the coming days of your companies.
+- **Find stocks:** filter all US stocks by value, price, trading, growth and profit. It needs `sec_market`.
+- **Takeovers:** mergers and takeovers of listed companies from their SEC filings, how far each has come, and what a stock's price says about an offer.
+- **Crypto, gold and more:** ten coins, and metals, commodities, property, private markets and bonds through funds: how they moved, how much they swing and whether they follow stocks.
+- **Predictions:** what people bet will happen in the economy, world affairs and politics, read live from Polymarket and never stored.
+- **Options** (on every company's page): what nine common plans cost, gain and lose at each price of the stock, by the Black-Scholes formula or with real closing prices from Massive's free options plan. The app can't trade them.
+- **World:** geopolitical risk, how many ships pass the main sea lanes compared with a year ago, and growth, inflation, unemployment and currency of 24 countries.
+- **Company map:** a picture of who supplies whom, from the research, for everything, one theme or one company.
+
+**Strategies** is where you write and test your own trading rules, in Python:
+
+- **Write:** a strategy is a function that is called after each day's close and says how much to hold from the next opening. Start from an example. The page lists everything a strategy can use.
+- **Test:** one button compares it with simply holding the same stocks, after costs, then tries your other settings, checks it on days it hadn't seen and compares its timing with chance. The costs are those under `trading` in `config/settings.yaml`.
+- **Practice money:** follow a strategy on the days that come after you wrote it, with money of its own. The practice account of the research is a separate one.
+
+Tests need stored prices. The first run fetches about 70 trading days, so load a longer history first, as described under Charts. Massive's free plan goes back 2 years. Your code runs in a process of its own without the app's keys, but with your rights on this computer, so only paste code that you trust.
+
+**Interactive Brokers:** the app can show your account, but has no code to trade in it. Trader Workstation or IB Gateway must run on the same computer with "Enable ActiveX and Socket Clients" ticked and "Read-Only API" left on. Then open Portfolio, Interactive Brokers, and press Read my account. The ports are under `broker` in `config/settings.yaml`.
+
 ## Collect data
 
 | Collector | What it saves | What you need in `.env` |
 |---|---|---|
-| `massive_news`, `massive_prices`, `massive_splits`, `massive_tickers`, `massive_shares`, `massive_short_interest` | News, daily prices of all US stocks, splits, the list of tickers, short interest | `MASSIVE_API_KEY` ([free](https://massive.com/stocks), end-of-day, personal use) |
+| `massive_news`, `massive_prices`, `massive_splits`, `massive_dividends`, `massive_tickers`, `massive_shares`, `massive_short_interest` | News, daily prices of all US stocks, splits, dividends, the list of tickers, short interest | `MASSIVE_API_KEY` ([free](https://massive.com/stocks), end-of-day, personal use) |
+| `sec_market` | Sales, profit, equity and share counts of every company that reports to the SEC, for the stock search | `SEC_USER_AGENT` |
+| `sec_events` | Results days, insiders' trades and large owners of the companies you follow or research | `SEC_USER_AGENT` |
+| `bank_of_canada` | Daily exchange rates in Canadian dollars | nothing |
+| `sec_deals` | Filings about mergers and takeovers. The first run takes a few minutes | `SEC_USER_AGENT` |
+| `massive_crypto` | Two years of daily prices of ten coins. Needs the free Currencies Basic plan in the same account | `MASSIVE_API_KEY` |
+| `world_bank`, `geopolitical_risk`, `shipping_lanes` | Yearly figures of 24 countries (World Bank), an index of geopolitical risk (Iacoviello and Tong), ships through ten sea lanes (IMF PortWatch, not for commercial use) | nothing |
 | `sec_filings`, `sec_annual`, `sec_facts` | New 8-K, 10-Q and other filings, then the latest annual report and the accounts of companies we follow | `SEC_USER_AGENT` (a name and contact address, which the SEC asks for) |
 | `fred` | Economic figures with every revision | `FRED_API_KEY` (free) |
 | `fred_calendar` | When those figures are next published | `FRED_API_KEY` |

@@ -2,6 +2,7 @@
 
 from datetime import date, datetime
 from decimal import Decimal
+from typing import get_args
 
 from sqlalchemy import (
     BigInteger, CheckConstraint, DateTime, ForeignKey, Identity, Index, MetaData, Numeric, String,
@@ -9,6 +10,8 @@ from sqlalchemy import (
 )
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+from .records import Industry, Sentiment
 
 EVIDENCE_KINDS = ("news", "filing", "macro", "social", "web", "test")
 
@@ -125,6 +128,44 @@ class Asset(Base):
     first_seen_at: Mapped[datetime]
 
 
+class CompanyEvent(Base):
+    """What a filing at the SEC says about results or owners of a company. `data` depends on the kind.
+
+    results: nothing, since the filing's time says it all. insider: name, role, plan and trades. owner: name,
+    percent and shares. other: a filing of these forms about another company, kept so that it isn't read again.
+    """
+
+    __tablename__ = "company_events"
+    __table_args__ = (
+        CheckConstraint(one_of("kind", "results", "insider", "owner", "other"), name="kind"),
+        UniqueConstraint("ticker", "accession", "kind"), Index(None, "ticker", "kind", "filed_at"))
+
+    ticker: Mapped[str]
+    cik: Mapped[int]  # the company's number at the SEC, for the link
+    accession: Mapped[str]
+    kind: Mapped[str]
+    form: Mapped[str]
+    filed_at: Mapped[datetime]
+    first_seen_at: Mapped[datetime]
+    backfilled: Mapped[bool] = mapped_column(server_default=false())
+    data: Mapped[dict] = mapped_column(JSONB)
+
+
+class Dividend(Base):
+    """A cash dividend per share as announced, before any later split. Buy before the ex-day to receive it."""
+
+    __tablename__ = "dividends"
+    __table_args__ = (UniqueConstraint("ticker", "ex_day", "amount", "currency"),)
+
+    ticker: Mapped[str]
+    ex_day: Mapped[date]
+    pay_day: Mapped[date | None]
+    amount: Mapped[Decimal] = mapped_column(Numeric)
+    currency: Mapped[str]
+    a_year: Mapped[int | None]  # how many a year the company pays, 0 for a one-off
+    first_seen_at: Mapped[datetime]
+
+
 class CalendarEvent(Base):
     """A scheduled event, such as a data release. A date that moves is withdrawn and a new row added."""
 
@@ -205,6 +246,8 @@ class Triage(Base):
         UniqueConstraint("evidence_id"),
         CheckConstraint("relevance between 0 and 3", name="relevance"),
         CheckConstraint(one_of("manipulation_risk", "low", "medium", "high"), name="manipulation_risk"),
+        CheckConstraint(one_of("sentiment", *get_args(Sentiment)), name="sentiment"),
+        CheckConstraint(one_of("industry", *get_args(Industry)), name="industry"),
         Index(None, "seen_at"),
     )
 
@@ -219,6 +262,9 @@ class Triage(Base):
     relevance: Mapped[int]
     manipulation_risk: Mapped[str]
     copy_key: Mapped[str | None]  # equal for social posts with the same words
+    # Only for the app's daily brief. Null for items tagged before these were asked for.
+    sentiment: Mapped[str | None]  # what the item means for the value of the companies or industry it is about
+    industry: Mapped[str | None]
 
 
 class Signal(Base):
@@ -548,3 +594,164 @@ class DailyStep(Base):
     finished_at: Mapped[datetime | None]
     retry_at: Mapped[datetime | None]
     output: Mapped[str] = mapped_column(server_default="")  # what the command printed
+
+
+class OwnerGoals(Base):
+    """What the owner wants from the portfolio. The latest row counts, and earlier ones are its history."""
+
+    __tablename__ = "owner_goals"
+
+    saved_at: Mapped[datetime]
+    goals: Mapped[dict]
+
+
+class Watched(Base):
+    """A company or fund the owner follows in the app. Its accounts are collected, but the daily research isn't told."""
+
+    __tablename__ = "watched"
+    __table_args__ = (UniqueConstraint("ticker"),)
+
+    ticker: Mapped[str]
+    added_at: Mapped[datetime]
+
+
+class HoldingsImport(Base):
+    """What the owner really holds in one place, from a file they chose in the app. The latest of each name counts.
+
+    `rows` are made by `holdings.read`, with `listed`: the US listing of the same company, if there is one, and `same`:
+    whether the holding is that listing itself, so that its price applies.
+    """
+
+    __tablename__ = "holdings_imports"
+    __table_args__ = (Index(None, "name", "id"),)
+
+    name: Mapped[str]
+    imported_at: Mapped[datetime]
+    day: Mapped[date]  # that the file is from
+    rows: Mapped[list[dict]]
+
+
+class Note(Base):
+    """What the owner wrote about a company, or about anything if there is no ticker. No agent reads it."""
+
+    __tablename__ = "notes"
+    __table_args__ = (Index(None, "ticker"),)
+
+    ticker: Mapped[str | None]
+    text: Mapped[str]
+    written_at: Mapped[datetime]
+
+
+class DealFiling(Base):
+    """A filing about a merger or takeover. `parties` have cik, name, ticker, about and shell."""
+
+    __tablename__ = "deal_filings"
+    __table_args__ = (UniqueConstraint("accession"), Index(None, "filed_at"))
+
+    accession: Mapped[str]
+    form: Mapped[str]
+    filed_at: Mapped[datetime]
+    parties: Mapped[list] = mapped_column(JSONB)
+    first_seen_at: Mapped[datetime]
+    backfilled: Mapped[bool] = mapped_column(server_default=false())
+
+
+class CompanyCode(Base):
+    """The SEC's code for what a company does."""
+
+    __tablename__ = "company_codes"
+    __table_args__ = (UniqueConstraint("ticker"),)
+
+    ticker: Mapped[str]
+    code: Mapped[int]
+    title: Mapped[str]
+    first_seen_at: Mapped[datetime]
+
+
+class PriceAlert(Base):
+    """A price the owner wants to hear about. `watching.reached` works out whether it was reached."""
+
+    __tablename__ = "price_alerts"
+    __table_args__ = (CheckConstraint("price > 0", name="price"), Index(None, "ticker"))
+
+    ticker: Mapped[str]
+    rises: Mapped[bool]  # true if the price has to rise to it, false if it has to fall
+    price: Mapped[float]  # in the shares of the day it was set. Later splits restate it
+    set_at: Mapped[datetime]
+    told_at: Mapped[datetime | None]  # when the owner got a message
+
+
+class Strategy(Base):
+    """A trading strategy the owner writes in the app. Neither the research nor the practice account uses it."""
+
+    __tablename__ = "strategies"
+
+    name: Mapped[str]
+    code: Mapped[str]
+    saved_at: Mapped[datetime]
+
+
+class StrategyPractice(Base):
+    """A strategy followed on days that came after it was written, with money of its own. Its result is worked out from prices."""
+
+    __tablename__ = "strategy_practice"
+
+    strategy_id: Mapped[int] = mapped_column(ForeignKey("strategies.id", ondelete="CASCADE"), index=True)
+    code: Mapped[str]  # as it was on that day. Later changes to the strategy don't reach it
+    tickers: Mapped[list[str]]
+    money: Mapped[float]
+    started_at: Mapped[datetime]
+    begins: Mapped[date]  # the first day it can trade
+    ended_on: Mapped[date | None]
+
+
+class StrategyRun(Base):
+    """One test of a strategy, or one look at how its practice is going."""
+
+    __tablename__ = "strategy_runs"
+    __table_args__ = (CheckConstraint(one_of("status", "working", "done", "failed"), name="status"),)
+
+    strategy_id: Mapped[int] = mapped_column(ForeignKey("strategies.id", ondelete="CASCADE"), index=True)
+    practice_id: Mapped[int | None] = mapped_column(ForeignKey("strategy_practice.id", ondelete="CASCADE"), index=True)
+    code: Mapped[str]
+    tickers: Mapped[list[str]]
+    money: Mapped[float]
+    since: Mapped[date | None]  # none for all stored prices
+    started_at: Mapped[datetime]
+    finished_at: Mapped[datetime | None]
+    status: Mapped[str]
+    error: Mapped[str | None]
+    result: Mapped[dict | None]
+
+
+class Question(Base):
+    """A question the owner asked in the app, and Claude's answer after code checked it."""
+
+    __tablename__ = "questions"
+    __table_args__ = (
+        CheckConstraint(one_of("status", "working", "answered", "failed"), name="status"),
+    )
+
+    chat_id: Mapped[int | None] = mapped_column(ForeignKey("questions.id"), index=True)  # the chat's first question
+    asked_at: Mapped[datetime]
+    text: Mapped[str]
+    status: Mapped[str]
+    answer: Mapped[dict | None]
+    error: Mapped[str | None]
+    run_ids: Mapped[list[int]]
+    finished_at: Mapped[datetime | None]
+
+
+class BrokerReading(Base):
+    """The owner's real account as the broker showed it at one moment. Nothing trades on it."""
+
+    __tablename__ = "broker_readings"
+
+    broker: Mapped[str]
+    account: Mapped[str]  # only its last three characters
+    practice: Mapped[bool]
+    read_at: Mapped[datetime]
+    currency: Mapped[str]
+    equity: Mapped[float]
+    cash: Mapped[float]
+    positions: Mapped[list[dict]]

@@ -144,6 +144,20 @@ class TradingConfig(Strict):
     small_risky_slippage_pct: float = Field(ge=0, lt=100)
 
 
+class BrokerConfig(Strict):
+    host: str
+    ports: list[int] = Field(min_length=1)  # tried in this order
+    client_id: int = Field(gt=0)
+    timeout_seconds: float = Field(gt=0)
+
+
+class AskConfig(Strict):
+    rounds: int = Field(ge=1, le=5)  # how often it may look something up before it has to answer
+    max_evidence: int = Field(gt=0, le=100)
+    text_chars: int = Field(gt=0)
+    remembered: int = Field(ge=0, le=20)  # earlier questions of the same chat
+
+
 class Settings(Strict):
     account: Account
     budget: Budget
@@ -159,6 +173,7 @@ class Settings(Strict):
     social_text_days: int = Field(gt=0)
     benchmarks: list[str]
     fred_series: list[str]
+    fred_market_series: list[str]
     fred_vintages_from: date
     triage: TriageConfig
     signals: SignalConfig
@@ -166,6 +181,8 @@ class Settings(Strict):
     chains: ChainConfig
     research: ResearchConfig
     trading: TradingConfig
+    broker: BrokerConfig
+    ask: AskConfig
     market_holidays: list[date]
     agents: dict[str, AgentConfig]
     prices: dict[str, ModelPrice]

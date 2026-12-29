@@ -19,7 +19,7 @@ from tradingdesk.collectors.base import AlreadyRunning, run_collector
 from tradingdesk.config import Env
 from tradingdesk.evidence import find_near_duplicate, fingerprint, withdraw_posts
 from tradingdesk.http import Http, SourceError
-from tradingdesk.tables import Asset, Bar, CalendarEvent, CollectorRun, Evidence, Observation
+from tradingdesk.tables import Asset, Bar, CalendarEvent, CollectorRun, CompanyCode, CompanyEvent, DealFiling, Dividend, Evidence, Observation, Watched
 
 NOW = datetime.now(UTC).replace(microsecond=0)
 
@@ -296,7 +296,7 @@ def test_sec_facts_are_public_the_day_after_filing(sessions, settings, env, web)
 
 
 def test_fred_keeps_every_revision(sessions, settings, env, web):
-    settings.fred_series = ["PAYEMS"]
+    settings.fred_series, settings.fred_market_series = ["PAYEMS"], []
     web.add("stlouisfed", {"count": 3, "observations": [
         {"date": "2026-10-01", "realtime_start": "2026-11-06", "realtime_end": "2026-12-03", "value": "100"},
         {"date": "2026-10-01", "realtime_start": "2026-12-04", "realtime_end": "9999-12-31", "value": "90"},
@@ -635,7 +635,7 @@ def test_annual_reports_are_fetched_once_and_dated_when_filed(sessions, settings
     raw = ("<ACCEPTANCE-DATETIME>20260225163000\nCONFORMED SUBMISSION TYPE:\t10-K\n"
            "COMPANY CONFORMED NAME:\tACME CORP\n<DOCUMENT>\n<TYPE>10-K\n<TEXT><p>Gridco is a customer.</p></TEXT>")
     web.add("company_tickers", {"0": {"cik_str": 7, "ticker": "ACME", "title": "Acme"}})
-    web.add("submissions/CIK0000000007", {"filings": {"recent": {
+    web.add("submissions/CIK0000000007", {"sic": "3571", "sicDescription": "Computers", "filings": {"recent": {
         "accessionNumber": ["0000000007-26-000009", "0000000007-26-000002", "0000000007-25-000002"],
         "form": ["8-K", "10-K", "10-K"]}}})
     web.add("0000000007-26-000002.txt", raw)
@@ -719,3 +719,147 @@ def test_one_failed_try_is_no_alert(sessions, settings, env, web):
     assert run_collector(sessions, settings, env, "hacker_news", make_http=web).status == "failed"
     row, = [h for h in health.check_health(sessions, settings, env) if h.name == "hacker_news"]
     assert row.state == "problem" and not row.overdue
+
+
+FORM_4 = """<?xml version="1.0"?><ownershipDocument><issuer><issuerCik>0000000{cik}</issuerCik></issuer>
+<reportingOwner><reportingOwnerId><rptOwnerName>DOE JANE</rptOwnerName></reportingOwnerId><reportingOwnerRelationship>
+<isDirector>1</isDirector><officerTitle>CEO</officerTitle></reportingOwnerRelationship></reportingOwner><aff10b5One>0</aff10b5One>
+<nonDerivativeTable><nonDerivativeTransaction><transactionDate><value>2026-12-01</value></transactionDate>
+<transactionCoding><transactionCode>P</transactionCode></transactionCoding><transactionAmounts>
+<transactionShares><value>1,000</value></transactionShares><transactionPricePerShare><value>12.5</value></transactionPricePerShare>
+<transactionAcquiredDisposedCode><value>A</value></transactionAcquiredDisposedCode></transactionAmounts>
+<postTransactionAmounts><sharesOwnedFollowingTransaction><value>5000</value></sharesOwnedFollowingTransaction></postTransactionAmounts>
+</nonDerivativeTransaction></nonDerivativeTable></ownershipDocument>"""
+FORM_13G = """<edgarSubmission xmlns="http://www.sec.gov/edgar/schedule13g"><issuerCik>0000000320</issuerCik>
+<eventDateRequiresFilingThisStatement>12/31/2025</eventDateRequiresFilingThisStatement>
+<coverPageHeaderReportingPersonDetails><reportingPersonName>Fund Parent</reportingPersonName>
+<reportingPersonBeneficiallyOwnedAggregateNumberOfShares>700</reportingPersonBeneficiallyOwnedAggregateNumberOfShares><classPercent>7.1</classPercent></coverPageHeaderReportingPersonDetails>
+<coverPageHeaderReportingPersonDetails><reportingPersonName>Fund Child</reportingPersonName>
+<reportingPersonBeneficiallyOwnedAggregateNumberOfShares>300</reportingPersonBeneficiallyOwnedAggregateNumberOfShares><classPercent>3</classPercent></coverPageHeaderReportingPersonDetails></edgarSubmission>"""
+
+
+def test_sec_events(sessions, settings, env, web):
+    with sessions.begin() as s:
+        s.add(Watched(ticker="ACME", added_at=NOW))
+    web.add("company_tickers", {"0": {"cik_str": 320, "ticker": "ACME", "title": "Acme"}})
+    filings = [("1", "8-K", "2.02,9.01", ago(days=3)), ("2", "8-K", "5.02", ago(days=4)), ("3", "4", "", ago(days=5)), ("4", "4", "", ago(days=6)),
+               ("5", "SCHEDULE 13G", "", ago(days=7)), ("6", "4", "", ago(days=8)), ("7", "8-K", "2.02", ago(days=4 * 366))]
+    web.add("submissions/", {"sic": "3571", "sicDescription": "Computers", "filings": {"recent": {
+        "accessionNumber": [f[0] for f in filings], "form": [f[1] for f in filings], "items": [f[2] for f in filings],
+        "acceptanceDateTime": [f[3] for f in filings], "primaryDocument": ["xsl/doc.xml"] * len(filings)}}})
+    web.add("/320/3/doc.xml", FORM_4.replace("{cik}", "320"))
+    web.add("/320/4/doc.xml", FORM_4.replace("{cik}", "999"))  # this company's own holding in another one
+    web.add("/320/5/doc.xml", FORM_13G)
+    web.add("/320/6/doc.xml", "<html>broken")
+    run = collect(sessions, settings, env, web, "sec_events")
+    assert run.status == "succeeded" and "1 filings could not be read, such as 6" in run.error
+    with sessions() as s:
+        rows = {e.accession: e for e in s.scalars(select(CompanyEvent))}
+    with sessions() as s:
+        assert s.scalars(select(CompanyCode.code)).all() == [3571]
+    assert {a: e.kind for a, e in rows.items()} == {"1": "results", "3": "insider", "4": "other", "5": "owner"}
+    assert rows["3"].data == {"name": "DOE JANE", "role": "CEO", "plan": False, "trades": [
+        {"day": "2026-12-01", "code": "P", "got": True, "shares": 1000, "price": 12.5, "left": 5000}]}
+    assert rows["5"].data == {"name": "Fund Parent", "percent": 7.1, "shares": 700, "day": "2025-12-31", "active": False}
+
+    before = len(web.requests)
+    collect(sessions, settings, env, web, "sec_events")
+    assert sum("doc.xml" in str(r.url) for r in web.requests[before:]) == 1  # only the broken one is tried again
+
+
+def test_massive_dividends(sessions, settings, env, web):
+    web.add("/stocks/v1/dividends", {"results": [
+        {"ticker": "ACME", "ex_dividend_date": "2027-01-04", "pay_date": "2027-02-01", "cash_amount": 0.255, "currency": "USD", "frequency": 4},
+        {"ticker": "NONE", "ex_dividend_date": "2027-01-04", "cash_amount": 0}]})
+    for _ in range(2):
+        assert collect(sessions, settings, env, web, "massive_dividends").status == "succeeded"
+    with sessions() as s:
+        paid = s.scalars(select(Dividend)).one()
+    assert (paid.ticker, paid.ex_day, paid.amount, paid.a_year) == ("ACME", date(2027, 1, 4), Decimal("0.255"), 4)
+
+
+def test_bank_of_canada(sessions, settings, env, web):
+    web.add("FX_RATES_DAILY", {"observations": [{"d": "2026-12-23", "FXUSDCAD": {"v": "1.3702"}, "FXEURCAD": {"v": "1.6011"}},
+                                                {"d": "2026-12-24", "FXUSDCAD": {"v": "1.3699"}, "FXEURCAD": {}}]})
+    assert collect(sessions, settings, env, web, "bank_of_canada").status == "succeeded"
+    with sessions() as s:
+        rows = [(o.entity, o.period_end.day, float(o.value)) for o in s.scalars(select(Observation).order_by(Observation.entity, Observation.period_end))]
+    assert rows == [("EUR", 23, 1.6011), ("USD", 23, 1.3702), ("USD", 24, 1.3699)]
+    web.add("FX_RATES_DAILY", {"observations": []})
+    assert run_collector(sessions, settings, env, "bank_of_canada", make_http=web).status == "failed"
+
+
+def test_world_bank(sessions, settings, env, web):
+    def reply(value):
+        return httpx.Response(200, json=[{"page": 1}, [{"countryiso3code": "CAN", "date": "2025", "value": value}, {"countryiso3code": "CAN", "date": "2024", "value": None}]])
+    web.add("api.worldbank.org", reply(1.5))
+    assert collect(sessions, settings, env, web, "world_bank").added == 4
+    assert collect(sessions, settings, env, web, "world_bank").added == 0
+    web.add("NY.GDP.MKTP.KD.ZG", reply(1.7))  # a correction
+    assert collect(sessions, settings, env, web, "world_bank").added == 1
+    web.add("api.worldbank.org", httpx.Response(200, json=[{"message": "bad"}]))
+    assert run_collector(sessions, settings, env, "world_bank", make_http=web).status == "failed"
+
+
+def test_geopolitical_risk(sessions, settings, env, web):
+    day = (NOW - timedelta(days=20)).date()
+    web.add("ai_gpr_data_daily", httpx.Response(200, text=f"Date,GPR_AI,GPR_OIL\n1960-01-01,1,1\n{day},120.5,\n"))
+    web.add("ai_gpr_country_monthly", httpx.Response(200, text=f"Date,GPR_AI,USA_all,USA_initiator\n{day},120,80.1,3\n"))
+    collect(sessions, settings, env, web, "geopolitical_risk")
+    with sessions() as s:
+        assert {(o.series, o.entity, float(o.value)) for o in s.scalars(select(Observation))} == {("risk", "", 120.5), ("country_risk", "USA", 80.1)}
+
+
+def test_shipping_lanes(sessions, settings, env, web):
+    def page(day, more):
+        return {"features": [{"attributes": {"date": day, "portid": "chokepoint1", "n_total": 50, "n_tanker": 9}}], "exceededTransferLimit": more}
+    web.add("Daily_Chokepoints", [page("2026-12-01", True), page("2026-12-02", False)])
+    assert collect(sessions, settings, env, web, "shipping_lanes").added == 4
+    web.add("Daily_Chokepoints", {"error": {"code": 400, "message": "Cannot perform query"}})
+    run = run_collector(sessions, settings, env, "shipping_lanes", make_http=web)
+    assert run.status == "failed" and "Cannot perform query" in run.error
+
+
+def deal_header(form, *parties):
+    return httpx.Response(200, text="<pre>&lt;ACCEPTANCE-DATETIME&gt;20261222163605\n" + "".join(
+        f"\n{role}:\n\tCOMPANY DATA:\n\t\tCOMPANY CONFORMED NAME:\t\t\t{name}\n\t\tCENTRAL INDEX KEY:\t\t\t<a>{cik:010}</a>\n\t\tSTANDARD INDUSTRIAL CLASSIFICATION:\tX [{sic}]\n"
+        for role, name, cik, sic in parties) + "</pre>")
+
+
+def test_sec_deals(sessions, settings, env, web):
+    day = (NOW - timedelta(days=3)).strftime("%Y%m%d")
+    web.add("company_tickers.json", {"0": {"cik_str": 11, "ticker": "ACME", "title": "Acme"}, "1": {"cik_str": 11, "ticker": "ACME-B", "title": "Acme"}})
+    web.add("index.json", {"directory": {"item": [{"name": f"form.{day}.idx"}]}})
+    web.add(f"form.{day}.idx", httpx.Response(200, text="""Form Type   Company Name      CIK     Date Filed  File Name
+-------------
+10-K             ACME INC              11     20261222    edgar/data/11/0000000001-26-000009.txt
+425              ACME INC              11     20261222    edgar/data/11/0000000001-26-000001.txt
+425              Buyer & Sons LLC      22     20261222    edgar/data/22/0000000001-26-000001.txt
+SC TO-T/A        ACME INC              11     20261222    edgar/data/11/0000000001-26-000002.txt
+425              A FUND                33     20261222    edgar/data/33/0000000001-26-000003.txt
+"""))
+    web.add("000000000126000001", deal_header("425", ("SUBJECT COMPANY", "ACME INC", 11, 3674), ("FILED BY", "Buyer &amp; Sons LLC", 22, 6770)))
+    web.add("000000000126000002", httpx.Response(200, text="nothing of use"))
+    run = collect(sessions, settings, env, web, "sec_deals")
+    assert run.added == 1 and "0000000001-26-000002" in (run.error or "")
+    with sessions() as s:
+        filing = s.scalars(select(DealFiling)).one()
+    assert (filing.form, filing.filed_at) == ("425", datetime(2026, 12, 22, 21, 36, 5, tzinfo=UTC))
+    assert filing.parties == [{"cik": 11, "name": "ACME INC", "ticker": "ACME", "about": True, "shell": False},
+                              {"cik": 22, "name": "Buyer & Sons LLC", "ticker": None, "about": False, "shell": True}]
+    assert not any("26000003" in str(r.url) for r in web.requests)
+    assert sum("/form." in str(r.url) for r in web.requests) == 1  # the other days have no index
+    assert collect(sessions, settings, env, web, "sec_deals").added == 0
+    web.add(f"form.{day}.idx", httpx.Response(200, text="Access denied"))
+    assert run_collector(sessions, settings, env, "sec_deals", make_http=web).status == "failed"
+
+
+def test_massive_crypto(sessions, settings, env, web):
+    midnight = datetime(NOW.year, NOW.month, NOW.day, tzinfo=UTC)
+    bars = [{"t": int((midnight - timedelta(days=d)).timestamp() * 1000), "c": 100.5 + d} for d in (2, 1, 0)]
+    web.add("/v2/aggs/ticker/X:", {"results": bars})
+    for added in (20, 0):  # today isn't over, so it is left out
+        assert collect(sessions, settings, env, web, "massive_crypto").added == added
+    web.add("/v2/aggs/ticker/X:", httpx.Response(403, json={"status": "NOT_AUTHORIZED"}))
+    run = collect(sessions, settings, env, web, "massive_crypto")
+    assert "currencies plan" in run.error

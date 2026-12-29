@@ -77,7 +77,16 @@ collectors:
   hacker_news: {interval_minutes: 180, quiet_hours: 48, lookback_days: 3}
   massive_news: {interval_minutes: 60, quiet_hours: 80, lookback_days: 7}
   massive_tickers: {interval_minutes: 1440, lookback_days: 1}
+  sec_market: {interval_minutes: 2880, lookback_days: 1}  # after the list of stocks, which it needs
   massive_splits: {interval_minutes: 720, lookback_days: 180}
+  massive_dividends: {interval_minutes: 1440, quiet_hours: 200, lookback_days: 380}  # a full year for the yield
+  sec_events: {interval_minutes: 720, lookback_days: 1}
+  bank_of_canada: {interval_minutes: 720, quiet_hours: 120, lookback_days: 800}  # two years of exchange rates
+  world_bank: {interval_minutes: 10080, lookback_days: 1}  # yearly figures
+  geopolitical_risk: {interval_minutes: 2880, lookback_days: 1}  # new once a month
+  shipping_lanes: {interval_minutes: 1440, lookback_days: 800}  # two years, to compare with the same weeks a year ago
+  sec_deals: {interval_minutes: 720, quiet_hours: 120, lookback_days: 45}  # the first run takes a few minutes
+  massive_crypto: {interval_minutes: 1080, quiet_hours: 72, lookback_days: 725}
   massive_shares: {interval_minutes: 1440, lookback_days: 1}
   massive_short_interest: {interval_minutes: 720, quiet_hours: 600, lookback_days: 120}
   # Last, because the first run fetches one day per call and takes about 15 minutes.
@@ -171,9 +180,25 @@ benchmarks: [SPY, QQQ, IWM, XLB, XLC, XLE, XLF, XLI, XLK, XLP, XLRE, XLU, XLV, X
 
 fred_series: [DFF, DFEDTARU, DGS2, DGS10, T10Y2Y, CPIAUCSL, CPILFESL, PCEPI, PCEPILFE,
               PAYEMS, UNRATE, BAMLC0A0CM, BAMLH0A0HYM2, DTWEXBGS]
+# Daily market figures from FRED for the app only: the VIX and the S&P 500. The agents don't see them.
+fred_market_series: [VIXCLS, SP500]
 # Fixed, because FRED clips older vintages to this date. It allows 2,000 vintages per request,
 # about eight years of a daily series.
 fred_vintages_from: 2023-01-01
+
+# Interactive Brokers, only to look at your account. TWS or IB Gateway must run on this computer.
+broker:
+  host: 127.0.0.1
+  ports: [7497, 4002, 7496, 4001]  # practice accounts first (TWS, Gateway), then real ones
+  client_id: 31
+  timeout_seconds: 8
+
+# Questions you ask in the app
+ask:
+  rounds: 3                 # calls to Claude per question at most. All but the last may look things up
+  max_evidence: 40
+  text_chars: 2500
+  remembered: 6
 
 agents:
   triage: {model: claude-haiku-5-5, effort: low, max_tokens: 8000}
@@ -190,6 +215,7 @@ agents:
   skeptic: {model: claude-opus-5-6, effort: high, max_tokens: 14000}
   portfolio_manager: {model: claude-opus-5-6, effort: high, max_tokens: 10000}
   company_map: {model: claude-opus-5-6, effort: low, max_tokens: 6000}
+  ask: {model: claude-opus-5-6, effort: medium, max_tokens: 12000}
   smoke: {model: claude-opus-5-6, effort: low, max_tokens: 4000}
 
 web_search_usd: 0.01        # $10 per 1,000 searches, from the same page as the prices below

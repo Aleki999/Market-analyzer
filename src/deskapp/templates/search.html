@@ -1,0 +1,7 @@
+{% extends "base.html" %}
+{% block title %}Search{% endblock %}
+{% block main %}
+<h1>Results for “{{ words }}”</h1>
+{% if results %}<ul class="list wide">{% for r in results %}<li><a class="row" href="/company/{{ r.ticker|urlencode }}"><span class="grow"><b>{{ r.name }}</b><small>{{ r.ticker }}</small></span></a></li>{% endfor %}</ul>
+{% else %}<p class="empty">No US stock or fund matches that.</p>{% endif %}
+{% endblock %}

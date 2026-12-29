@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% import "parts.html" as ui with context %}
+{% block title %}{{ theme.name }}{% endblock %}
+{% macro branch(node) %}
+<li>
+  <details class="node {{ "gain" if node.bullish else "lose" }}">
+    <summary>
+      <span class="who">{{ node.company }}{% if node.ticker %} <em>{{ node.ticker }}</em>{% endif %}</span>
+      <span class="what">{{ node.product }}</span>
+      <span class="how">{{ "Gains" if node.bullish else "Loses" }}{% if node.month is not none %}<span class="quiet">, {{ node.month|percent }} in a month</span>{% elif not node.ticker %}<span class="quiet">, not listed</span>{% endif %}</span>
+    </summary>
+    <div class="why">
+      <p>{{ node.mechanism }}</p>
+      <p class="quiet">{{ (100 * node.confidence)|round|int }}% sure of this link{% if node.share is not none %}, {{ "%g"|format(node.share) }}% of its sales{% endif %}</p>
+      {{ ui.claims(node.claims) }}
+      {% if node.ticker %}<a class="more" href="/company/{{ node.ticker|urlencode }}">Open {{ node.company }}</a>{% endif %}
+    </div>
+  </details>
+  {% if node.children %}<ul>{% for child in node.children %}{{ branch(child) }}{% endfor %}</ul>{% endif %}
+</li>
+{% endmacro %}
+{% block main %}
+<a class="back" href="/themes">Themes</a>
+<h1>{{ theme.name }}</h1>
+<div class="meta">{{ ui.stage(theme.stage) }}{{ ui.direction(theme.direction) }}<span class="quiet">{{ (100 * theme.confidence)|round|int }}% sure, over about {{ theme.horizon_days }} days</span></div>
+{% if not theme.live %}<p class="notice">This theme is not in the latest overview.</p>{% endif %}
+<p class="lede">{{ theme.summary }}</p>
+
+<section>
+  <div class="head"><h2>Who it reaches</h2>{% if theme.chain %}<span class="quiet">Traced {{ theme.chain.at|ago }}. Open a company to see why.</span>{% endif %}</div>
+  {% if theme.chain and theme.chain.roots %}
+  <div class="scroll"><div class="tree"><div class="root">{{ theme.name }}</div><ul>{% for node in theme.chain.roots %}{{ branch(node) }}{% endfor %}</ul></div></div>
+  {% else %}<p class="empty">Not traced to companies yet. New themes are traced a few at a time.</p>{% endif %}
+</section>
+
+<div class="split">
+<div>
+<section><h2>The evidence</h2>{{ ui.claims(theme.claims) }}</section>
+</div>
+<div class="rail">
+<section><h2>Signs to expect</h2><ul class="plain">{% for s in theme.expected_signs %}<li>{{ s }}</li>{% endfor %}</ul></section>
+<section><h2>What would prove it wrong</h2><p>{{ theme.disproof }}</p></section>
+{% if theme.forecasts %}
+<section><h2>Forecasts from this theme</h2><ul class="list">{% for f in theme.forecasts %}<li><a class="row" href="/forecasts/{{ f.id }}"><span class="grow"><b>{{ f.name }}</b><small>{{ ui.forecast_says(f) }}</small></span></a></li>{% endfor %}</ul></section>
+{% endif %}
+<section><h2>How it developed</h2><ul class="dates">{% for u in theme.turns %}<li><time>{{ u.as_of|day }}</time>{{ STAGES[u.stage] }}, {{ (100 * u.confidence)|round|int }}% sure</li>{% endfor %}</ul></section>
+</div>
+</div>
+{% endblock %}

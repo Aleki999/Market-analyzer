@@ -50,3 +50,30 @@ Models: claude-haiku-5-5 for triage, claude-opus-5-6 for all other agents. Check
 - `risk.py` has no AI, network or database access. Keep it that way, and put every limit in the settings.
 - The paper account is worked out from `fills`. Never store a balance or position that the fills don't explain. `orders` with kind `entry` and a fill are the positions.
 - Add each new year to `market_holidays`, or trading stops with an error.
+- `src/deskapp` is the owner's app: Starlette, Jinja templates and plain CSS and JavaScript, with no build step. `queries.py` holds every read, and screens get a read-only session. Only `button` routes write, and they check that the press came from the app itself.
+- The app calls the pipeline's own functions for anything the pipeline also works out, such as positions or live themes, so the two can't disagree.
+- Write the app's texts in plain words for someone who doesn't know the pipeline. A new step in `STEPS` needs a name in `STEP_NAMES`, and a new collector one in `SOURCES`.
+- The app never shows the text of a social post.
+- `sentiment` and `industry` in `triage` are only for the app's brief (`brief.py`), and null means tagged before they existed, never neutral. They are the sentiment of the news, not a forecast, so keep them out of the signals and the other agents.
+- `fear.py` works out the fear score from stored figures, and a missing or old part is left out, never guessed. The figures only it needs are in `fred_market_series`. Keep them and the score away from the agents, except `ask`.
+- Industries in the brief are compared by their share of the stories, not by counts, because some sources are read only up to a limit.
+- `desk-app --demo` must work after every change to a table, since the app's tests use its sample data.
+- `ask.py` answers the owner's questions through `run_agent`, for at most `ask.rounds` calls. Code gives it named `records` and checks quotes and numbers. Give it percentages ready-made, never let it do arithmetic, and give it nothing that can write.
+- `ask` may give buy, hold and sell views, which `views.py` checks: only on companies it looked up, with a recent price and a reason that held up, and never with an amount. They are for the owner's eyes only. Never let the pipeline read them. Polymarket's odds, `outlook.py`, notes and social posts stay out of `ask` too.
+- `owner_goals` rows are history, and the latest counts. Apply them with `with_goals`, which can only make a limit stricter.
+- `broker.py` only reads the owner's Interactive Brokers account. Nothing in the app may send an order, and `broker_readings` never feed the paper account.
+- `watched` is the owner's own list, and `holdings_imports` what they really own. `followed` in `watching.py` joins them, and adds companies to `sec_facts`, `sec_events` and `massive_shares` only. Keep it out of `chain_tickers` and the signals, so that it neither steers the research nor uses the plan.
+- Whether a price alert was reached is worked out by `reached` in `watching.py`, for the app and the message alike. Only `told_at` is stored.
+- `financials.py`, `stockchart.py` and `screener.py` are plain functions without a database. A figure that is missing, stale or meaningless is null there, and the screener counts it as unknown instead of guessing.
+- `outlook.py` simulates a stock's possible prices without its past trend unless the owner asks for it. Its numbers describe past swings and are no forecast, so never feed them to an agent.
+- `strategy.py` runs the owner's own code and has no database, network or AI. A strategy sees only `Today`, which must never reach past its day. A new figure there needs a place in `test_later_prices_change_nothing_earlier`.
+- The owner's strategy code runs only through `run_apart` in `lab.py`, in a process without the app's keys or database address. Never import or run it in the app or the pipeline. The sample data is the exception, since it holds only our own examples.
+- A strategy on practice money is worked out again from prices each time and never touches `orders`, `fills` or the practice account.
+- `sec_market` rows are dated by when we saw them, because the SEC's frames don't say when a figure was filed. Never use them in a replay of the time before.
+- `company_events` and `dividends` are for the app only (`events.py`). The next results day is our estimate from last year's, and must always be called that. Keep both away from the agents, except `ask`, and from the signals.
+- `holdings_imports` and `notes` are private to the owner. The owner wants `ask` to judge from what they own, so it alone gets the holdings, as tickers and percentages without amounts or account names. Notes go to no agent. Never let either feed the paper account, and never keep an account number. `holdings.py` reads the files and knows brokers' column names.
+- A Canadian ticker can be another company in the US, so `find_listings` compares names before it links one.
+- `collectors/world.py` is for the app's World page only. Its sources don't say when a figure came out, so `save_changed` dates it by when we saw it, and it can't be used in a replay. The World page has to name each source, as their terms ask.
+- `options.py`, `deals.py` and `alternatives.py` are plain functions without a database. `optionprices.py` looks up closing prices only when the owner presses the button, and stores nothing. The app never trades options.
+- `predictions.py` reads Polymarket only when the owner opens the page, keeps the answer in memory for a few minutes, and must never store it or hand it to an agent, because its terms forbid collecting the data. Kalshi's terms forbid storing too.
+- `deal_filings` and the coins of `massive_crypto` are for the app and `ask` only. The filings don't say reliably who buys whom, so the app must not claim it.

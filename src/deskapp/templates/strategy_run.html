@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+{% import "parts.html" as ui with context %}
+{% block title %}Test of {{ run.name }}{% endblock %}
+{% block main %}
+<a class="back" href="/strategies/{{ run.strategy_id }}">{{ "Change" if run.status == "failed" else "Back to" }} {{ run.name }}</a>
+<div id="run"{% if run.status == "working" %} data-live="1500"{% endif %}>
+{% if run.status != "done" %}
+<h1>{{ run.name }}</h1>
+{% if run.status == "working" %}<p class="working" role="status">Testing on {{ run.tickers|join(", ") }}…</p>
+{% elif run.status == "stopped" %}<p class="notice">This test was cut off because the app was closed. Run it again.</p>
+{% else %}<p class="notice">The test didn't work. {{ run.error }}</p>{% endif %}
+{% else %}
+{% set r = run.result %}
+<section class="hero">
+  <p class="label">{{ run.name }}, tested on {{ run.tickers|join(", ") }}</p>
+  <h1 class="big">{{ r.equity[-1]|money }}</h1>
+  <p class="under"><span class="pair">{{ ui.move(r.own.growth) }} <span class="quiet">from {{ run.money|money(False) }}</span></span><span class="pair">{{ ui.move(r.hold.growth) }} <span class="quiet">for simply holding</span></span></p>
+  {{ ui.result_chart(run.chart, "Value of the strategy and of simply holding") }}
+</section>
+{% for note in r.notes %}<p class="notice">{{ note }}</p>{% endfor %}
+<section><h2>Can you trust this result?</h2>
+<ul class="checks">{% for good, what, why in checks %}<li class="{{ "unknown" if good is none else "met" if good else "missed" }}"><b>{{ what }}</b><span>{{ why }}</span></li>{% endfor %}</ul>
+<p class="quiet after">Even a strategy that passes every check can lose money. You picked these stocks knowing how they did, which makes any test look better.</p></section>
+<dl class="figures grid">
+  <div><dt>Deepest fall</dt><dd>{{ r.own.worst|percent }}<small>{{ r.hold.worst|percent }} for holding</small></dd></div>
+  <div><dt>Finished trades</dt><dd>{{ r.closed }}<small>{% if r.closed %}{{ r.won }} made money{% else %}none sold yet{% endif %}</small></dd></div>
+  <div><dt>Money invested</dt><dd>{{ "%.0f"|format(100 * r.invested) }}%<small>on an average day</small></dd></div>
+  <div><dt>Cost of trading</dt><dd>{{ r.costs|money }}<small>fees and worse prices</small></dd></div>
+  <div><dt>Gain for its swings</dt><dd>{{ "%.2f"|format(r.own.reward)|replace("-", "−") if r.own.reward is not none else "–" }}<small>Sharpe ratio, {{ "%.2f"|format(r.hold.reward)|replace("-", "−") if r.hold.reward is not none else "–" }} for holding</small></dd></div>
+  <div><dt>A year like these days</dt><dd>{{ r.year.low|percent(0) }} to {{ r.year.high|percent(0) }}<small>in 9 of 10 made-up years, a loss in {{ "%.0f"|format(100 * r.year.loss) }}%</small></dd></div>
+</dl>
+{% if r.unseen %}
+<section><h2>On days it hadn't seen</h2><p>For each stretch, the app picked the settings that had earned the most until then, and used them on the days that followed.</p>
+<div class="scroll"><table class="stack"><thead><tr><th>Stretch</th><th>Settings</th><th class="n">Strategy</th><th class="n">Holding</th></tr></thead><tbody>
+{% for b in r.unseen.blocks %}<tr><td>{{ b.from|iso_day }} to {{ b.to|iso_day }}</td><td data-l="Settings">{{ ui.choice(b.choice) }}</td><td class="n" data-l="Strategy">{{ ui.move(b.growth) }}</td><td class="n" data-l="Holding">{{ ui.move(b.hold) }}</td></tr>{% endfor %}
+<tr><td><b>All together</b></td><td></td><td class="n" data-l="Strategy">{{ ui.move(r.unseen.growth) }}</td><td class="n" data-l="Holding">{{ ui.move(r.unseen.hold) }}</td></tr>
+</tbody></table></div></section>
+{% endif %}
+{% if r.tried|length > 1 %}
+<section><h2>Other settings</h2><p>{{ r.tried|length }} combinations were tried. If only a few do well, the result hangs on luck. The best one here is not a promise.</p>
+{% set names = r.settings|list %}
+{% if names|length == 2 and r.settings[names[0]]|length <= 12 %}
+<div class="scroll"><table class="heat"><thead><tr><th scope="col">{{ names[0] }} ↓ {{ names[1] }} →</th>{% for v in r.settings[names[1]]|sort_mixed %}<th scope="col" class="n">{{ v }}</th>{% endfor %}</tr></thead><tbody>
+{% for a in r.settings[names[0]]|sort_mixed %}<tr><th scope="row">{{ a }}</th>{% for b in r.settings[names[1]]|sort_mixed %}{% for t in r.tried if t.choice[names[0]] == a and t.choice[names[1]] == b %}
+<td class="n{{ " better" if t.growth > r.hold.growth else " worse" }}{{ " used" if t.choice == r.choice }}">{{ t.growth|percent }}{% if t.choice == r.choice %}<small>used</small>{% endif %}</td>{% endfor %}{% endfor %}</tr>{% endfor %}
+</tbody></table></div><p class="quiet after">Blue cells made more than simply holding ({{ r.hold.growth|percent }}).</p>
+{% else %}
+<div class="scroll"><table class="stack"><thead><tr><th>Settings</th><th class="n">Result</th><th class="n">Deepest fall</th><th class="n">Trades</th></tr></thead><tbody>
+{% for t in (r.tried|sort(attribute="growth", reverse=True))[:15] %}<tr><td>{{ ui.choice(t.choice) }}{% if t.choice == r.choice %}<small>used</small>{% endif %}</td><td class="n" data-l="Result">{{ ui.move(t.growth) }}</td><td class="n" data-l="Deepest fall">{{ t.worst|percent }}</td><td class="n" data-l="Trades">{{ t.trades }}</td></tr>{% endfor %}
+</tbody></table></div>{% if r.tried|length > 15 %}<p class="quiet after">The best 15 of {{ r.tried|length }}. To use one, put its values first in the settings.</p>{% endif %}
+{% endif %}</section>
+{% endif %}
+<section class="control"><div><h2>Follow it on practice money</h2><p>From the next opening, it runs on days that nobody has seen, with {{ run.money|money(False) }} of its own. That is the fairest test.</p></div>
+<form method="post" action="/strategies/practice"><input type="hidden" name="id" value="{{ run.id }}"><button class="solid">Start practice</button></form></section>
+<section><h2>Trades</h2>{% if r.trades %}{{ ui.strategy_trades(r.trades[:40]) }}{% if r.trades|length > 40 %}<p class="quiet after">The latest 40 of {{ r.trades|length }}{{ " or more" if r.trades|length == 200 }}.</p>{% endif %}{% else %}<p class="empty">It never bought anything.</p>{% endif %}</section>
+<p class="quiet after">Each trade is filled at the next opening, {{ rules.slippage_pct }}% worse than its price, plus a fee of at least {{ rules.commission_min_usd|money }}. Parts of shares are allowed. Dividends are left out, for the strategy and for holding.{% if r.warm_up %} The first {{ r.warm_up }} days of prices only served to work out averages.{% endif %}</p>
+{% endif %}
+{% if run.printed %}<section><h2>What it printed</h2><pre>{{ run.printed }}</pre></section>{% endif %}
+<details class="rows after"><summary>The code of this test{% if run.changed %}, which has changed since{% endif %}</summary><pre>{{ run.code }}</pre></details>
+</div>
+{% endblock %}

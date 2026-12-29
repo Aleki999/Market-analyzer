@@ -26,6 +26,7 @@ from .companies import read_reports
 from .config import ROOT, Env, load_settings
 from .daily import LIMIT, STEPS, DailyError, daily, is_paused, set_paused
 from .evidence import add_evidence, withdraw_posts
+from .goals import current_goals, with_goals
 from .health import check_health, coverage, due, erase_old_posts
 from .http import SourceError
 from .macro import MacroError, macro, outlets
@@ -37,6 +38,7 @@ from .signals import SignalError, compute
 from .tables import AccountDay, AgentRun, DailyRun, DailyStep, Evidence, Order
 from .trading import TradeError, trade
 from .triage import TriageError, export_labels, score_labels, triage
+from .watching import tell_reached
 
 app = typer.Typer(no_args_is_help=True, add_completion=False, pretty_exceptions_show_locals=False)
 
@@ -428,6 +430,8 @@ def run_settle():
     """Fill simulated orders and stops with the prices that have arrived. Makes no Claude call."""
     settings, sessions = load_settings(), open_database()
     try:
+        with sessions() as session:
+            settings = with_goals(settings, current_goals(session))
         with only_one(sessions):
             settled = settle(sessions, settings, datetime.now(UTC))
     except (PaperError, ValueError) as e:
@@ -599,14 +603,19 @@ def show_today(full: Annotated[bool, typer.Option(help="Also print what each ste
                 typer.echo(last.output)
 
 
+def tell_price_alerts():
+    env = Env()
+    tell_reached(open_database(), lambda message: send_alert(env, message))
+
+
 @app.command("tick")
 def run_tick():
-    """One round of the background job: fetch what is due and report sources that broke or recovered."""
+    """One round of the background job: fetch what is due, report sources that broke or recovered, and price alerts."""
     schedule.trim_logs()
     url = Env().database_url.get_secret_value()
     if not schedule.online() or not schedule.start_database(url, open_docker=False):
         return
-    for part in (lambda: collect(name=None, since=None), lambda: health(alert=True)):
+    for part in (lambda: collect(name=None, since=None), lambda: health(alert=True), tell_price_alerts):
         try:
             part()
         except typer.Exit:

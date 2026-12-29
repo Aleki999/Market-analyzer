@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% import "parts.html" as ui with context %}
+{% block title %}{{ c.name }}, accounts{% endblock %}
+{% macro dollars(v) %}{% if v is none %}–{% else %}{{ "−" if v < 0 }}${{ v|abs|compact }}{% endif %}{% endmacro %}
+{% macro times(v) %}{{ "%.1f"|format(v) if v is not none else "–" }}{% endmacro %}
+{% block main %}
+<section class="hero"><p class="label">{{ c.ticker }}{% if c.fund %}, fund{% endif %}</p><h1>{{ c.name }}</h1>
+<div class="acts">{{ ui.watch_button(c.ticker, c.watched) }}</div>
+{{ ui.company_tabs(c.ticker, "/financials") }}</section>
+{% if not c.lines %}
+<p class="empty after">{% if c.fund %}Funds don't report sales or profit.{% else %}No accounts are collected for it yet. {% if c.watched %}They arrive with the next daily collection, if the company reports to the SEC in US dollars.{% else %}Add it to your watchlist to collect them, if the company reports to the SEC in US dollars.{% endif %}{% endif %}</p>
+{% else %}
+{% set r = c.ratios %}
+<section><div class="head"><h2>The past year</h2>{% if r.until %}<span class="quiet">Twelve months to {{ r.until|day }}</span>{% endif %}</div>
+{% if not r.until %}<p class="notice">The latest report is too old to work these out.</p>{% endif %}
+<dl class="figures grid measures">
+<div><dt>Sales</dt><dd>{{ dollars(r.sales) }}<small>{% if r.growth is not none %}{{ r.growth|percent }} on the year before{% endif %}</small></dd></div>
+<div><dt>Net profit</dt><dd>{{ dollars(r.profit) }}<small>{% if r.margin is not none %}{{ "%.1f%%"|format(100 * r.margin) }} of sales{% endif %}</small></dd></div>
+<div><dt>Company value</dt><dd>{{ dollars(c.value) }}<small>{% if c.value %}at the price of {{ c.price_day|day }}{% else %}share count or price not collected{% endif %}</small></dd></div>
+</dl></section>
+<section><h2>What you pay for it</h2>
+<dl class="figures grid measures">
+<div><dt>Price to profit</dt><dd>{{ times(r.price_to_profit) }}</dd><dd class="about">{% if r.profit is not none and r.profit <= 0 %}It lost money, so this says nothing{% else %}Years of today's profit that the price equals{% endif %}</dd></div>
+<div><dt>Price to sales</dt><dd>{{ times(r.price_to_sales) }}</dd><dd class="about">Years of today's sales</dd></div>
+<div><dt>Price to free cash</dt><dd>{{ times(r.price_to_cash) }}</dd><dd class="about">Free cash is what is left after investments</dd></div>
+<div><dt>Price to owners' share</dt><dd>{{ times(r.price_to_equity) }}</dd><dd class="about">Against what the company owns minus what it owes</dd></div>
+<div><dt>Debt to owners' share</dt><dd>{{ times(r.debt_to_equity) }}</dd><dd class="about">Long-term debt. Above 1 is a lot in most industries</dd></div>
+</dl></section>
+<section><div class="head"><h2>Results</h2><nav class="ranges" aria-label="Period"><a href="?"{% if not yearly %} aria-current="true"{% endif %}>Quarters</a><a href="?by=year"{% if yearly %} aria-current="true"{% endif %}>Years</a></nav></div>
+{% if c.ends %}
+<div class="results-bars">{% for name, bars in c.bars %}{% set known = bars|reject("none")|list %}{% set top = [known|max, 0]|max %}{% set low = [known|min, 0]|min %}{% set span = (top - low) or 1 %}
+<figure><figcaption>{{ name }}</figcaption><ol style="--zero:{{ (100 * -low / span)|round(1) }}%">{% for v in bars %}<li title="{{ c.ends[loop.index0]|day }}: {{ dollars(v) }}">{% if v is not none %}<i class="{{ "less" if v < 0 }}" style="height:{{ (100 * v|abs / span)|round(1) }}%"></i>{% endif %}</li>{% endfor %}</ol>
+<p><span>{{ c.ends[0]|day }}</span><b class="num">{{ dollars(bars[-1]) }}</b><span>{{ c.ends[-1]|day }}</span></p></figure>{% endfor %}</div>
+<div class="scroll"><table class="results"><thead><tr><th scope="col">{{ "Year to" if yearly else "Three months to" }}</th>{% for e in c.ends %}<th scope="col" class="n">{{ e.strftime("%b %Y") }}</th>{% endfor %}</tr></thead><tbody>
+{% for name, values in c.lines %}<tr><th scope="row">{{ name }}</th>{% for v in values %}<td class="n">{{ dollars(v) }}</td>{% endfor %}</tr>{% endfor %}
+</tbody></table></div>{% else %}<p class="empty">No {{ "full years" if yearly else "quarters" }} are collected.</p>{% endif %}
+<p class="quiet after">From the company's reports to the SEC. Some quarters are worked out as the difference between two reported periods. A dash means that the company didn't report the figure under its usual name.</p>
+</section>
+{% endif %}
+{% endblock %}

@@ -77,14 +77,14 @@ class Context:
     warning: str | None = None  # something is incomplete, though the run itself worked
     _recent: dict[int, str] | None = field(default=None, repr=False)
 
-    def _seen(self, public_at: datetime) -> dict:
+    def seen(self, public_at: datetime) -> dict:
         if self.rebuilding and public_at < self.now:
             return {"first_seen_at": public_at, "backfilled": True}
         return {"first_seen_at": datetime.now(UTC), "backfilled": False}
 
     def save_evidence(self, *, public_at: datetime, source: str | None = None, **fields) -> None:
         self.received += 1
-        fields = {"source": source or self.name, **self._seen(public_at), **fields}
+        fields = {"source": source or self.name, **self.seen(public_at), **fields}
         for key in ("title", "text"):
             fields[key] = fields[key].replace("\x00", "")  # Postgres cannot store it
         with self.sessions.begin() as session:
@@ -117,7 +117,27 @@ class Context:
         """Each row holds the Observation columns plus public_at, when the figure came out."""
         self._insert(Observation, ({"source": self.name, "entity": "", "version": "",
                                     **{k: v for k, v in r.items() if k != "public_at"},
-                                    **self._seen(r["public_at"])} for r in rows))
+                                    **self.seen(r["public_at"])} for r in rows))
+
+    def save_changed(self, rows: Iterable[dict]) -> None:
+        """For sources that send everything each time without saying when a figure came out.
+
+        A figure is kept if it is new or was corrected. It is dated by when we saw it, never earlier.
+        """
+        rows = [{"source": self.name, "entity": "", "version": "", **r, "first_seen_at": self.now, "backfilled": False} for r in rows]
+        if not rows:
+            return
+        with self.sessions() as session:
+            known = {(o.series, o.entity, o.period_end): o.value for o in session.execute(
+                select(Observation.series, Observation.entity, Observation.period_end, Observation.value).where(
+                    Observation.source == self.name, Observation.series.in_({r["series"] for r in rows}),
+                    Observation.period_end >= min(r["period_end"] for r in rows)).order_by(Observation.first_seen_at, Observation.id))}
+        for r in rows:
+            r["version"] = self.now.isoformat() if (r["series"], r["entity"], r["period_end"]) in known else ""
+        self.received += len(rows)
+        new = [r for r in rows if known.get((r["series"], r["entity"], r["period_end"])) != r["value"]]
+        self.received -= len(new)  # counted again when they are stored
+        self._insert(Observation, new)
 
     def save_calendar(self, events: Iterable[tuple[date, str]]) -> None:
         """Replace this source's future events. A date that disappeared is marked, not deleted."""
@@ -136,7 +156,11 @@ class Context:
 
     def save_bars(self, rows: Iterable[dict]) -> None:
         self._insert(Bar, ({**{k: v for k, v in r.items() if k != "public_at"},
-                            **self._seen(r["public_at"])} for r in rows))
+                            **self.seen(r["public_at"])} for r in rows))
+
+    def save_rows(self, table, rows: Iterable[dict]) -> None:
+        """For tables of their own. The rows hold every column, and a repeat is left out."""
+        self._insert(table, rows)
 
     def _insert(self, table, rows: Iterable[dict]) -> None:
         rows = list(rows)

@@ -9,6 +9,8 @@ Prefer ideas where:
 
 Only a company with a bullish forecast can be bought. Nothing can be sold short, so a bearish forecast matters only for a stock that is already held.
 
+If `owner_goals` is given, prefer ideas that fit the owner's risk, time and industries, and don't propose a buy in an industry they avoid. Code enforces the numbers in it.
+
 Review each current position too. Propose a sale when its exit condition is met or the reason for owning it has gone. Code already sells at the stop and when the time is up. A price fall alone is not a reason to buy more. Use hold to explain why a position in doubt should stay, if it helps.
 
 For each proposal give the id of the forecast it rests on. For a sale, that is the position's forecast or a newer one about the same company. Priority 1 is the most important.

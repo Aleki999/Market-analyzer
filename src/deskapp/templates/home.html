@@ -1,0 +1,141 @@
+{% extends "base.html" %}
+{% import "parts.html" as ui with context %}
+{% block title %}Home{% endblock %}
+{% block main %}
+<section class="hero">
+  <p class="label">{{ today.strftime("%A, %B ") }}{{ today.day }}</p>
+  {% if mood.word %}
+  <h1>{{ {"bullish": "The news leans bullish", "bearish": "The news leans bearish", "balanced": "The news is balanced"}[mood.word] }}</h1>
+  {{ ui.leaning(mood, "stories that matter from the past 3 days") }}
+  {% else %}
+  <h1>Your daily brief</h1>
+  <p class="under">{% if mood.unmarked %}The news of the past 3 days isn't marked as bullish or bearish yet. News sorted from now on will be.{% elif mood.marked %}Only {{ mood.marked }} {{ "story" if mood.marked == 1 else "stories" }} from the past 3 days so far, too few to say how the news leans.{% else %}No sorted news from the past 3 days yet. It comes with the research.{% endif %}</p>
+  {% endif %}
+  {% if indexes %}<p class="under strip">{% for f in indexes %}<a class="pair" href="/company/{{ f.ticker }}"><b>{{ f.name }}</b> {{ ui.move(f.day, 2) }}</a>{% endfor %}<span class="quiet">on {{ day_shown|day }}</span></p>{% endif %}
+  {% set d = daily %}
+  <p class="status {{ d.state }}"><a href="/research">
+  {%- if d.state == "working" %}Research is running{% if d.at %}, step {{ d.at }} of {{ d.steps|length }}{% endif %}
+  {%- elif d.state == "never" %}Run your first research
+  {%- elif d.state == "waiting" or d.state == "stopped" %}Research isn't finished yet
+  {%- elif d.state == "failed" %}The last research run didn't finish
+  {%- else %}Research finished {{ d.run.finished_at|ago }}{% endif %}{% if d.paused %}. Daily runs are paused{% endif -%}
+  </a></p>
+</section>
+
+{% if fear %}
+<section class="nerves" aria-label="Fear and volatility">
+  <div>
+    <h2>Fear and greed</h2>
+    {% if fear.score is not none %}
+    <p class="reading"><b class="num">{{ fear.score }}</b> {{ fear.word }}</p>
+    <div class="scale" role="img" aria-label="{{ fear.score }} on a scale from 0, extreme fear, to 100, extreme greed"><i></i><i></i><i></i><i></i><i></i><span style="left:{{ fear.score }}%"></span></div>
+    <p class="ends"><span>0, extreme fear</span><span>100, extreme greed</span></p>
+    {% if fear.week_ago is not none %}<p class="quiet">A week ago: {{ fear.week_ago }}, {{ fear.week_ago_word|lower }}</p>{% endif %}
+    {% else %}<p class="empty">Not enough recent data for a score yet.</p>{% endif %}
+  </div>
+  <div>
+    <h2>Volatility</h2>
+    {% if fear.vix is not none %}
+    <p class="reading"><b class="num">{{ "%.1f"|format(fear.vix) }}</b> VIX{% if fear.vix_change is not none %} <span class="quiet num">{{ "%+.1f"|format(fear.vix_change) }} on {{ fear.vix_day|day }}</span>{% endif %}</p>
+    <svg viewBox="0 0 100 28" preserveAspectRatio="none" aria-hidden="true"><path d="{{ fear.year|spark }}"/></svg>
+    <p class="ends"><span>{% if fear.year|length > 240 %}A year ago{% else %}{{ fear.year|length }} trading days ago{% endif %}</span><span>Now</span></p>
+    <p class="quiet">Investors expect the S&amp;P 500 to move about {{ "%.1f"|format(fear.daily) }}% on a normal day over the next month.{% if fear.actual is not none %} Its real moves of the past month were like a VIX of {{ "%.0f"|format(fear.actual) }}.{% endif %}</p>
+    {% else %}<p class="empty">No recent VIX. It comes with the economic figures.</p>{% endif %}
+  </div>
+  <details><summary>What is behind the score</summary>
+    <ul class="meters">{% for p in fear.parts %}<li><span>{{ p.name }}<small>{{ p.text }}</small></span><b class="num">{{ "–" if p.score is none else "%.0f"|format(p.score) }}</b>{% if p.score is not none %}<div class="meter"><i style="width:{{ p.score|round }}%"></i></div>{% endif %}</li>{% endfor %}</ul>
+    <p class="quiet">The score is the average of these four, each from 0 (fear) to 100 (greed), mostly compared with the past year. It is our own measure, not CNN's index, and no forecast. VIX by Cboe and S&amp;P 500 by S&amp;P, from FRED.</p>
+  </details>
+</section>
+{% endif %}
+
+<div class="split homegrid">
+<div>
+<section>
+  <div class="head"><h2>News that matters</h2><a href="/news">All news</a></div>
+  <nav class="ranges pick" aria-label="Sentiment">{% for key, name in [("", "All"), ("bullish", "Bullish"), ("bearish", "Bearish")] %}<a href="/{{ "?news=" ~ key if key }}#news"{% if key == picked %} aria-current="true"{% endif %}>{{ name }}</a>{% endfor %}</nav>
+  <div id="news">{% if news %}{{ ui.news_list(news) }}{% else %}<p class="empty">{{ "None in the past 3 days." if picked else "Nothing important in the past 3 days." }}</p>{% endif %}</div>
+  <p class="quiet">Claude marks each story by what it means for the companies in it. That is the sentiment of the news, not a forecast.</p>
+</section>
+
+<section>
+  <h2>Stocks to watch</h2>
+  {% if stocks %}<ul class="list watchfor">{% for x in stocks %}
+  <li><a class="row" href="/company/{{ x.ticker|urlencode }}"><span class="grow"><b>{{ x.name }} <em>{{ x.ticker }}</em></b>{% if x.held %}<small>In your practice account</small>{% endif %}</span><span class="end num">{{ x.price|money }}<small>{{ ui.move(x.day) }}</small></span></a>
+  <ul class="reasons">{% for r in x.reasons %}<li>{{ ui.tone_tag(r.tone) }}{% if r.href %}<a href="{{ r.href }}"{% if not r.href.startswith("/") %} target="_blank" rel="noopener noreferrer"{% endif %}>{{ r.text }}</a>{% else %}{{ r.text }}{% endif %}</li>{% endfor %}</ul></li>{% endfor %}</ul>
+  <p class="quiet after">Listed because of a forecast, a price alert or important news. It is no advice to buy or sell.</p>
+  {% else %}<p class="empty">No stock stands out. Forecasts, price alerts and important news bring stocks here.</p>{% endif %}
+</section>
+
+<section class="late">
+  <div class="head"><h2>What changed</h2>{% if overview %}<span class="quiet">Written {{ overview.at|ago }}</span>{% endif %}</div>
+  {% if overview %}
+  {% if overview.old %}<p class="notice">This overview is more than four days old.</p>{% endif %}
+  <dl class="brief">
+  {% for area in overview.areas %}
+    <div><dt>{{ area.name }}</dt><dd>{% for c in area.claims %}<p>{{ c.statement }} <cite>{% if c.url %}<a href="{{ c.url }}" target="_blank" rel="noopener noreferrer">{{ c.outlet }}</a>{% else %}{{ c.outlet }}{% endif %}</cite></p>{% endfor %}</dd></div>
+  {% endfor %}
+  </dl>
+  {% else %}<p class="empty">No overview yet. It is written during the morning research run.</p>{% endif %}
+</section>
+<section class="late">
+  <div class="head"><h2>Themes to watch</h2>{% if themes %}<a href="/themes">All {{ themes|length }}</a>{% endif %}</div>
+  {% if themes %}
+  <ul class="list">
+  {% for t in themes[:4] %}
+    <li><a class="row" href="/themes/{{ t.id }}"><span class="grow"><b>{{ t.name }}</b><small>{{ t.change }}</small></span><span class="end">{{ ui.stage(t.stage) }}</span></a></li>
+  {% endfor %}
+  </ul>
+  {% else %}<p class="empty">No themes yet. They appear after the first full research run.</p>{% endif %}
+</section>
+
+</div>
+
+<div class="rail">
+<section class="early">
+  <h2>Trending industries</h2>
+  {% if industries %}<ul class="list industries">{% for x in industries[:6] %}<li><a class="row" href="/news?industry={{ x.key }}"><span class="grow"><b>{{ x.name }}</b><small>{{ x.count }} stories{% if x.change is not none %}, {% if x.change >= 0.02 %}a larger share than last week{% elif x.change <= -0.02 %}a smaller share than last week{% else %}much the same share as last week{% endif %}{% endif %}</small>{{ ui.lean_bar(x.mood) }}</span>
+  <span class="end num">{{ ui.move(x.week) }}<small>stocks, 5 days</small></span></a></li>{% endfor %}</ul>
+  {{ ui.lean_key() }}
+  {% else %}<p class="empty">This needs at least 3 marked stories about an industry within a week.</p>{% endif %}
+</section>
+{% if topics %}<section class="early">
+  <h2>Topics picking up</h2>
+  <ul class="topics">{% for t in topics %}<li><a class="chip" href="/news?topic={{ t.topic|urlencode }}">{{ t.name }} <small>{{ t.count }} mentions, usually {{ "%.0f"|format(t.usual) if t.usual >= 1 else "under 1" }}</small></a></li>{% endfor %}</ul>
+</section>{% endif %}
+<section>
+  <div class="head"><h2>Practice account</h2><a href="/portfolio">Open</a></div>
+  {% if account %}<p class="price num">{{ account.equity|money }}</p><p class="under">{{ ui.move(account.gain_pct, 2) }} <span class="quiet">since {{ account.opened|day }}{% if account.day_gain is not none %}, {{ account.day_gain|signed_money }} on {{ account.day|day }}{% endif %}</span></p>
+  {% if halts %}<p class="notice">New trades are paused. <a href="/portfolio">See why</a></p>{% endif %}
+  {% else %}<p class="empty">Practice trading hasn't started. It opens with {{ opens_with|money(False) }} of simulated money the first time the trading step runs.{% if not trades_on %} That step is off until you set <code>trade: true</code> under <code>daily</code> in <code>config/settings.yaml</code>.{% endif %}</p>{% endif %}
+</section>
+<section>
+  <div class="head"><h2>Latest forecasts</h2></div>
+  {% if forecasts %}
+  <ul class="list">
+  {% for f in forecasts %}
+    <li><a class="row" href="/forecasts/{{ f.id }}"><span class="grow"><b>{{ f.name }}</b><small>{{ ui.forecast_says(f) }}</small></span>
+    <span class="end num">{% if f.stance != "no_view" %}{{ (100 * (f.review.adjusted_probability if f.review else f.probability))|round|int }}%<small>likely</small>{% endif %}</span></a></li>
+  {% endfor %}
+  </ul>
+  {% else %}<p class="empty">No forecasts yet.</p>{% endif %}
+</section>
+{% if watching %}<section>
+  <div class="head"><h2>Watchlist</h2><a href="/watchlist">All {{ watching|length }}</a></div>
+  <ul class="list">{% for w in watching[:5] %}<li><a class="row" href="/company/{{ w.ticker|urlencode }}"><span class="grow"><b>{{ w.name }}</b>{% for a in w.alerts if a.hit %}{% if loop.first %}<small>Alert: {{ "rose" if a.rises else "fell" }} to {{ a.price|money }} on {{ a.hit.day|day }}</small>{% endif %}{% endfor %}</span><span class="end num">{{ w.price|money }}<small>{{ ui.move(w.day) }}</small></span></a></li>{% endfor %}</ul>
+</section>{% endif %}
+<section>
+  <h2>Coming up</h2>
+  {% if calendar %}
+  <ul class="dates">{% for e in calendar[:8] %}<li><time datetime="{{ e.day }}">{{ e.day|day }}</time>{% if e.href %}<a href="{{ e.href }}">{{ e.name }}</a>{% else %}<span>{{ e.name }}</span>{% endif %}</li>{% endfor %}</ul>
+  {% else %}<p class="empty">Nothing in the calendar for the next two weeks.</p>{% endif %}
+</section>
+<section>
+  <h2>The economy</h2>
+  {% if figures %}
+  <dl class="figures">{% for f in figures[:6] %}<div><dt>{{ f.name }}</dt><dd>{{ f.value }}<small>{{ f.note }}</small></dd></div>{% endfor %}</dl>
+  {% else %}<p class="empty">No figures yet. They need a free FRED key.</p>{% endif %}
+</section>
+</div>
+</div>
+{% endblock %}
