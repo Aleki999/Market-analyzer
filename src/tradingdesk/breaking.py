@@ -30,6 +30,7 @@ STOCKS = ("CS", "ADRC")  # common stock, and foreign companies listed in the US
 PRINTED_LATER = ("federal_register",)  # a day or more after the decision
 SAME_WORDS = 85  # from this likeness on, two titles are one report on two sites
 LONGEST_NAME = 4  # words
+SITE_WORDS, TITLE_WORDS = 5, 4  # after a dash, so few words following this many are the site's name
 ALERT_FROM = 3    # importance
 ALERT_FROM_FOLLOWED = 2
 KEPT_FROM = 2
@@ -96,6 +97,14 @@ class Names:
         return list(dict.fromkeys(found))
 
 
+def without_site(title: str) -> str:
+    """The title without the name of the news site at its end. Otherwise "Cedar News" is taken for News Corp."""
+    title = re.split(r"\s\|+\s", title)[0]
+    while (found := re.fullmatch(r"(.+\S)\s[\u2013\u2014-]\s(.+)", title, re.S)) and len(found[2].split()) <= SITE_WORDS and len(found[1].split()) >= TITLE_WORDS:
+        title = found[1]
+    return title
+
+
 def title_pattern(words: Iterable[str]) -> re.Pattern:
     parts = (re.escape(w.removesuffix("*")) + (r"\w*" if w.endswith("*") else "") for w in words)
     return re.compile(r"\b(?:" + "|".join(parts) + r")\b", re.I)
@@ -141,7 +150,7 @@ def why_not(evidence: Evidence, settings: Settings, now: datetime, wanted: set[s
     if evidence.kind == "news":
         if not words.search(evidence.title):
             return "none of the words for breaking news"
-        about = (tickers & wanted) or set(names.find(evidence.title))
+        about = (tickers & wanted) or set(names.find(without_site(evidence.title)))
         if not about:
             return "no company that trades enough"
         if about <= settled:
@@ -153,7 +162,7 @@ def waiting(session: Session, settings: Settings, now: datetime) -> Sequence[Evi
     """What arrived lately and has not been looked at, newest first."""
     return session.scalars(select(Evidence).where(
         Evidence.first_seen_at > now - timedelta(hours=settings.monitor.max_age_hours), Evidence.first_seen_at <= now,
-        Evidence.backfilled.is_(False), Evidence.withdrawn_at.is_(None), Evidence.source.not_in(FOR_THE_APP),
+        Evidence.backfilled.is_(False), Evidence.withdrawn_at.is_(None), Evidence.source.not_in((*FOR_THE_APP, "world_events")),
         Evidence.kind.in_(("news", *OFFICIAL)) | (Evidence.source == "x_breaking"),
         ~select(BreakingRead.id).where(BreakingRead.evidence_id == Evidence.id).exists())
         .order_by(Evidence.first_seen_at.desc(), Evidence.id.desc())).all()
@@ -258,7 +267,7 @@ def _read(sessions, settings: Settings, client: Client, ids: list[int], clock, r
                     reason = "not important"
             _mark(session, [item.evidence_id], now, run_id=reply.run_id, dropped=reason, companies=companies)
             if reason is None:
-                saying = item.model_copy(update={"claims": claims, "headline": _headline(item, claims, evidence)})
+                saying = item.model_copy(update={"claims": claims, "headline": headline_of(item.headline, claims, evidence.title)})
                 result.events += [_event(session, settings, saying, c, evidence, now) for c in companies]
             result.read += 1
 
@@ -273,12 +282,12 @@ def _companies(item: BreakingItem, check: TickerCheck, settings: Settings) -> li
     return list(found.values())
 
 
-def _headline(item: BreakingItem, claims, evidence: Evidence) -> str:
+def headline_of(said: str, claims, title: str) -> str:
     """Claude's sentence, unless it has a number that none of its quotes has. Then the source's own title."""
     def numbers(text: str) -> set[str]:
         return {n.replace(",", "").rstrip(".") for n in re.findall(r"\d[\d,.]*", text)}
-    quoted = set().union(*(numbers(c.quote) for c in claims)) | numbers(evidence.title)
-    return item.headline.strip() if numbers(item.headline) <= quoted else evidence.title
+    quoted = set().union(*(numbers(c.quote) for c in claims)) | numbers(title)
+    return said.strip() if numbers(said) <= quoted else title
 
 
 # --- events

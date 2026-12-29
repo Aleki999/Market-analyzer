@@ -118,3 +118,15 @@ def test_old_answers_without_views_still_open(filled, settings):
 
 def test_the_answer_has_no_place_for_an_amount():
     assert not {"quantity", "amount", "size", "shares"} & set(ask.View.model_fields)
+
+
+def test_a_price_older_than_the_news_is_a_warning():
+    company = {"ticker": "LGHT"}
+    assert "before the news of December 28" in views.warnings("sell", company, {}, TODAY, TODAY)[0] and views.warnings("sell", company, {}, TODAY) == []
+
+
+def test_ask_gets_world_events_with_the_companies_they_could_touch(filled, settings):  # noqa: F811
+    claude = Turns(judges())
+    ask_and_wait(open_app(filled, settings, claude), "What does the storm mean for my stocks?")
+    (event,) = claude.shown[0]["inputs"]["records"]["world_events"]
+    assert event["confirmed"] and event["could_touch"][0]["ticker"] == "LGHT" and "barges" in event["could_touch"][0]["because"]

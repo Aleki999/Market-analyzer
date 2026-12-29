@@ -4,7 +4,7 @@ import logging
 import re
 import threading
 from collections.abc import Callable, Iterable
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Literal
 
 import anthropic
@@ -204,7 +204,7 @@ def judged(s: Session, found: list[View], written: list[View], records: dict, qu
             "ticker": ticker, "company": company["company"], "call": view.call, "owned": bool(company.get("you_own")), "months": min(max(view.months, 1), 60),
             "sure": views.certainty(view.sure, company, sources), "why": why["points"], "against": against["points"], "changes_if": view.changes_if,
             "price": views.price_of(company)[0], "currency": views.price_of(company)[1], "day": company["price_day"], "left_out": why["left_out"] + against["left_out"],
-            "warnings": views.warnings(view.call, company, goals, today)})
+            "warnings": views.warnings(view.call, company, goals, today, q.news_since(s, company.get("us_listing") or ticker, date.fromisoformat(company["price_day"]), now))})
     return {"views": kept, "refused_views": refused}
 
 
@@ -254,6 +254,9 @@ def standing(s: Session, settings: Settings, now: datetime) -> dict:
     if mood := q.market_fear(s, now):
         records["market_mood"] = {"fear_0_to_greed_100": mood.score, "in_words": mood.word, "a_week_ago": mood.week_ago,
                                   "vix": mood.vix, "vix_day": mood.vix_day and mood.vix_day.isoformat()}
+    if events := q.world_events(s, now, days=3):
+        records["world_events"] = [{"what_happened": e.headline, "known_since": e.at.isoformat(), "confirmed": e.sure, "could_touch": [
+            {"ticker": x.ticker, "company": x.name, "direction": x.direction, "because": x.why, "tie": x.tie} for x in e.effects]} for e in events]
     if owned := own(s, now):
         records["what_you_own"] = owned
     if account is None:

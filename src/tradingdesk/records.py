@@ -191,6 +191,22 @@ class BreakingReport(Record):
     items: list[BreakingItem]
 
 
+class WorldEffect(Record):
+    company: str
+    ticker: str
+    direction: Literal["bullish", "bearish", "unclear"]
+    why: str = Field(description="How the event reaches this company, in one plain sentence of at most 25 words")
+    tie: Literal["direct", "indirect"]
+
+
+class WorldReport(Record):
+    headline: str = Field(description="What happened, in one plain sentence of at most 25 words")
+    is_new: bool
+    importance: int = Field(ge=0, le=3)
+    effects: list[WorldEffect] = Field(description="At most 8, the clearest first")
+    claims: list[Claim] = Field(description="The one to three facts that the headline rests on")
+
+
 class SmokeReport(Record):
     summary: str
     claims: list[Claim]

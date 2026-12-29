@@ -163,6 +163,18 @@ Market = Literal["crypto", "futures", "stocks", "options"]
 MOST_X_ACCOUNTS = 20  # as many as fit into one question to X
 
 
+class WorldConfig(Strict):
+    words: list[str] = Field(min_length=1)
+    ignore: list[str]
+    min_sites: int = Field(ge=2)
+    times_usual: float = Field(ge=1)
+    max_age_hours: float = Field(gt=0, le=24)
+    again_hours: float = Field(gt=0)
+    per_day: int = Field(ge=0)
+    headlines: int = Field(gt=0, le=20)
+    companies: int = Field(gt=0)
+
+
 class MonitorConfig(Strict):
     enabled: bool
     keep_awake: bool
@@ -180,6 +192,7 @@ class MonitorConfig(Strict):
     text_chars: int = Field(gt=0)
     same_event_hours: float = Field(gt=0)
     alerts_per_day: int = Field(ge=0)
+    world: WorldConfig
     x_accounts: dict[Market, list[Annotated[str, Field(pattern=r"^\w{1,15}$")]]]
     x_daily_post_cap: int = Field(ge=0)
     x_alert_markets: list[Market]

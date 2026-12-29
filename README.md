@@ -172,6 +172,14 @@ The monitor looks at fast sources all day and sends an alert when something impo
 4. **Confirm:** an official source is enough. Otherwise two outlets must report it in their own words. The rest is shown in the app without an alert.
 5. **Alert:** by Telegram, or as a Mac notification if that isn't set up. At most 15 a day, for news that could move a stock by several percent, and for smaller news about companies you follow or own.
 
+**World events**, such as a military strike or an earthquake, rarely name a company in the headline, so they take another way. When at least 40 news sites write about the same subject within an hour, and 2.5 times more of them than usual, the larger Claude model works out which listed companies it could help or hurt, and why. It reads at most 6 events a day on your plan. The app shows them under Breaking news, and Ask knows them. The event itself needs two separate reports, but the companies are Claude's judgment and not in the news. Replaying December 28, 2026, the US strike on Cuba was noticed at 3:15 New York time, about an hour after the first reports. Claude's own choice of companies hasn't been tested on it yet. The page shows what each stock did afterwards.
+
+To ask about an event that the monitor missed or that happened before you started it:
+
+```sh
+uv run desk event Cuba --at 2026-12-28T04:00-05:00   # the hour before 4:00 New York time
+```
+
 **The track record** is under News, Breaking news in the app. It compares each stock with the S&P 500 1, 5 and 20 trading days later, starting from the first opening or closing price after the news was confirmed, with costs taken off. The free prices come once a day, so it can't show what happened within minutes.
 
 The limits, words and kinds of filing are under `monitor` in `config/settings.yaml`. Everything needs `SEC_USER_AGENT` and `MASSIVE_API_KEY`. Nothing runs while the Mac sleeps. `keep_awake: true` stops it from falling asleep by itself, which drains the battery if it isn't plugged in.

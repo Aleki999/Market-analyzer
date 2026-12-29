@@ -9,6 +9,15 @@
 {% else %}<p class="lede">Watching. Last look {{ b.at|ago }}.{% if b.arrived %} Today {{ "{:,}".format(b.arrived) }} {{ "item" if b.arrived == 1 else "items" }} came in, Claude read {{ b.by_claude }} and you got {{ b.alerts }} {{ "alert" if b.alerts == 1 else "alerts" }}.{% endif %}</p>
 {% if b.problem %}<p class="notice">{{ b.problem }}</p>{% endif %}{% endif %}
 <div class="split"><div>
+{% if b.world %}<section><h2>World events</h2><p class="quiet">The news names the event. Which companies it touches is Claude's judgment.</p>
+{% for w in b.world %}<h3>{{ w.headline }}</h3>
+<p class="quiet">{{ w.at|ago|capitalize }}, on {{ w.sites }} news sites within an hour{% if not w.sure %}, but not confirmed by separate reports{% endif %}: {% for r in w.reports[:4] %}{% if r.url %}<a href="{{ r.url }}" target="_blank" rel="noopener noreferrer">{{ r.outlet }}</a>{% else %}{{ r.outlet }}{% endif %}{{ ", " if not loop.last }}{% endfor %}{% if w.told %} <b>Alert sent</b>{% endif %}</p>
+<ul class="news">{% for e in w.effects %}
+  <li><div>{% if e.direction == "unclear" %}<span class="tone">Unclear</span>{% else %}{{ ui.tone_tag(e.direction) }}{% endif %}<span class="title">{{ e.name }}</span>
+  <p>{{ e.why }}{% if e.tie == "indirect" %} Indirect.{% endif %}</p>
+  {% if e.move %}<p>{% if e.move.before is not none %}By the {{ "opening" if e.move.at_open else "close" }} on {{ e.move.start|day }} it had moved {{ ui.move(e.move.before) }}. {% endif %}{% for n, (own, market) in e.move.after.items() %}{{ "After" if loop.first else "after" }} {{ n }} {{ "day" if n == 1 else "days" }} {{ ui.move(own) }}, the market {{ market|percent }}{{ "; " if not loop.last }}{% endfor %}</p>{% endif %}</div>
+  <div class="chips"><a class="chip" href="/company/{{ e.ticker|urlencode }}">{{ e.ticker }}</a></div></li>{% endfor %}</ul>
+{% endfor %}</section>{% endif %}
 <section><h2>Confirmed</h2>
 {% if b.confirmed %}{{ ui.breaking_list(b.confirmed) }}{% else %}<p class="empty">Nothing yet. News appears here when an official source has it, or two outlets report it in their own words.</p>{% endif %}</section>
 {% if b.alone %}<section><h2>Only one source</h2><p class="quiet">You get no alert for these. They may be wrong.</p>{{ ui.breaking_list(b.alone) }}</section>{% endif %}

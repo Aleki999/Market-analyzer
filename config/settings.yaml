@@ -145,7 +145,7 @@ monitor:
   # Company names that are also ordinary words. They count only in titles that don't capitalize every word.
   common_names: [block, target, gap, match, unity, progressive, snap, strategy, open, key, visa, root, toast, square, ball, best buy,
                  first solar, general, enterprise, compass, summit, beyond, frontier, dollar general, southern, travelers, principal,
-                 sunrise, bumble, rocket, joint, ally, energy transfer, news, nice, sea, grab, wise, life time, carnival]
+                 news, bill, post, here, city, highway, people, south, dave, sunrise, bumble, rocket, joint, ally, energy transfer, nice, sea, grab, wise, life time, carnival]
   # Kinds of SEC filing (form 8-K) that are always read. The SEC's own names, or part of them.
   filing_items: [Entry into a Material Definitive Agreement, Termination of a Material Definitive Agreement,
                  Bankruptcy or Receivership, Cybersecurity Incidents, Completion of Acquisition, Triggering Events,
@@ -158,6 +158,23 @@ monitor:
   text_chars: 3500
   same_event_hours: 24      # reports about one company in one direction within this time belong together
   alerts_per_day: 15
+  # World events, whose headlines name no company. A subject counts when many more news sites than usual use it within
+  # an hour, together with one of these words. Claude then says which companies it could help or hurt.
+  world:
+    words: [strike, strikes, struck, airstrike*, attack*, invade*, invasion, bomb*, missile*, war, ceasefire, truce, blockade*, coup,
+            assassinat*, martial law, state of emergency, sanction*, embargo*, earthquake*, tsunami, hurricane*, typhoon*, wildfire*,
+            flood*, eruption, explosion*, pandemic, outbreak, quarantine*, nuclear, evacuat*, collapse*, blackout*]
+    # Capitalized words that say nothing about the subject. Add people who are in the news every day.
+    ignore: [trump, donald, president, minister, prime, military, the, and, for, with, after, what, why, how, who, when, where, says, say,
+             said, new, news, live, watch, photos, video, breaking, report, reports, update, more, over, this, that, here, are, has,
+             have, was, not, from, his, her, its, they, you, monday, tuesday, wednesday, thursday, friday, saturday, sunday]
+    min_sites: 40
+    times_usual: 2.5        # against its share of world news in the past day
+    max_age_hours: 6
+    again_hours: 6          # the same subject is read again after this, if it is still everywhere
+    per_day: 6              # read by Claude at most
+    headlines: 8            # shown to Claude for each event
+    companies: 8
   # X accounts for the X feed, without the @, at most 20 in all. The group says how to read a post: $CL is oil
   # under futures and Colgate under stocks. Accounts under options are read as talking about options.
   x_accounts: {crypto: [], futures: [], stocks: [], options: []}
@@ -260,6 +277,7 @@ canada:
 agents:
   triage: {model: claude-haiku-5-5, effort: low, max_tokens: 8000}
   breaking: {model: claude-haiku-5-5, effort: low, max_tokens: 6000}
+  world_event: {model: claude-opus-5-6, effort: medium, max_tokens: 8000}
   # The macro job runs two agents. The first may search the web, the second only writes.
   macro_research: {model: claude-opus-5-6, effort: medium, max_tokens: 12000,
                    web: {searches: 6, pages: 8, page_tokens: 5000}}
