@@ -15,7 +15,7 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.engine import URL
 from sqlalchemy.orm import Session, sessionmaker
 
-from tradingdesk import canada
+from tradingdesk import canada, regions
 from tradingdesk.budget import NEW_YORK
 from tradingdesk.calendar import next_trading_day, order_day
 from tradingdesk.collectors import COLLECTORS
@@ -77,6 +77,21 @@ CANADA = [
     ("ATHB", "Athabasca Bend Energy", "", "energy", 28.7, -.0011, .017), ("PCEP", "Peace Pipelines", "", "energy", 52.9, .0005, .008),
     ("LKMN", "Lakeman Oil", "", "energy", 9.8, -.0019, .024), ("TIMB", "Timberline Grocers", "", "consumer_staples", 118.2, .0003, .009),
     ("SGNY", "Saguenay Software", "", "technology", 86.3, -.0014, .021), ("XIU", "Toronto 60 index fund", "", "fund", 44.6, .0005, .006)]
+
+# Asia, emerging markets and crypto, listed in the US: symbol, name, country, industry, coin, price, daily drift, daily swing.
+REGIONS = [
+    ("AAXJ", "Asia without Japan fund", "Asia", "fund", "", 92, .0007, .006), ("EWJ", "Japan fund", "Japan", "fund", "", 81, .0004, .006), ("MCHI", "China fund", "China", "fund", "", 64, .0014, .01),
+    ("EWT", "Taiwan fund", "Taiwan", "fund", "", 66, .001, .009), ("EWY", "South Korea fund", "South Korea", "fund", "", 95, -.0006, .009), ("INDA", "India fund", "India", "fund", "", 54, -.0002, .006),
+    ("EEM", "Emerging markets fund", "Emerging markets", "fund", "", 55, .0006, .006), ("EMXC", "Emerging markets without China fund", "Emerging markets", "fund", "", 71, .0002, .006),
+    ("EWZ", "Brazil fund", "Brazil", "fund", "", 32, .0012, .011), ("EWW", "Mexico fund", "Mexico", "fund", "", 68, -.0008, .009), ("EZA", "South Africa fund", "South Africa", "fund", "", 62, .0005, .01),
+    ("KTNA", "Kitano Robotics", "Japan", "industrials", "", 74.2, .0021, .015), ("HOSH", "Hoshizora Motors", "Japan", "consumer_discretionary", "", 38.4, -.0012, .014),
+    ("LNGW", "Longwater Commerce", "China", "consumer_discretionary", "", 118.6, .0026, .022), ("JADE", "Jade River Games", "China", "communication", "", 41.9, .0008, .021),
+    ("TWCS", "Taoyuan Chip Works", "Taiwan", "technology", "", 212.4, .0024, .018), ("HANB", "Hanbit Memory", "South Korea", "technology", "", 66.1, -.0021, .024),
+    ("INDS", "Indus Software", "India", "technology", "", 22.7, -.0004, .012), ("MKNG", "Mekong Rides", "Singapore", "industrials", "", 6.3, .0017, .025),
+    ("RIOV", "Rio Verde Mining", "Brazil", "materials", "", 14.8, .0019, .019), ("BNCP", "Banco Pampulha", "Brazil", "financials", "", 9.6, .0011, .018), ("SOLN", "Sonora Cement", "Mexico", "materials", "", 8.7, -.0015, .017),
+    ("KARO", "Karoo Gold", "South Africa", "materials", "", 27.5, .0031, .024),
+    ("IBIT", "Sample Bitcoin fund", "Crypto", "fund", "BTC", 52, .0006, .024), ("ETHA", "Sample Ethereum fund", "Crypto", "fund", "ETH", 24, .0004, .032),
+    ("CNHB", "Coin Harbor Exchange", "Crypto", "financials", "", 188, .0016, .033), ("HSHM", "Hashmere Mining", "Crypto", "technology", "", 13.4, -.0024, .042)]
 
 RELEASES = [  # Toronto symbol, headline, sentence, age in days, then the marks: sentiment, industry, topic, relevance
     ("HVLC", "Havelock Cable wins a five-year order from two utilities", "The order is worth C$640 million.", .3, "bullish", "industrials", "grid_spending", 3),
@@ -158,6 +173,21 @@ SHORT_NEWS = [
     (None, "Bank Review", "Regional banks raise reserves for offices", 10.3, "bearish", "financials", "office_loans", 2),
     (None, "Energy desk", "Pipeline returns to full pressure", 11.5, "bullish", "energy", "pipelines", 2),
     (None, "Chip Ledger", "Phone makers trim chip orders", 12.4, "bearish", "technology", "phone_demand", 2)]
+
+# Stories about the other markets, as above.
+REGION_NEWS = [
+    ("TWCS", "Chip Ledger", "Taoyuan Chip Works raises its sales outlook on data center orders", .3, "bullish", "technology", "chip_demand", 3),
+    ("HANB", "Chip Ledger", "South Korea's Hanbit delays a memory plant", .8, "bearish", "technology", "memory_prices", 2),
+    (None, "Asia desk", "Taiwan speeds up power permits for chip makers", 1.3, "bullish", "technology", "chip_demand", 2),
+    ("LNGW", "Asia desk", "China cuts fees for online sellers", .6, "bullish", "consumer_discretionary", "china_retail", 3),
+    ("KTNA", "Robot Report", "Kitano wins an order for 4,000 warehouse robots in Japan", 1.8, "bullish", "industrials", "warehouse_robots", 2),
+    ("RIOV", "Metals Ledger", "Brazil approves Rio Verde's second copper mine", .5, "bullish", "materials", "copper_supply", 3),
+    ("SOLN", "Metals Ledger", "Mexico's builders buy less cement for a third month", 1.5, "bearish", "materials", "cement_demand", 2),
+    ("KARO", "Metals Ledger", "Power cuts in South Africa ease for gold miners", 2.4, "bullish", "materials", "mine_power", 2),
+    ("CNHB", "Coin Notes", "Coin Harbor wins a crypto licence in three more countries", .4, "bullish", "financials", "crypto_rules", 3),
+    ("HSHM", "Coin Notes", "Hashmere switches off a third of its Bitcoin machines", .9, "bearish", "technology", "crypto_mining", 3),
+    (None, "Coin Notes", "Senate committee puts off its vote on stablecoins", 1.7, "bearish", "financials", "crypto_rules", 2),
+    (None, "Coin Notes", "Two large funds add Ethereum for the first time", 2.2, "bullish", "financials", "crypto_funds", 2)]
 
 # Breaking news: ticker, outlets, title, quote, trading days ago, direction, kind, importance.
 BREAKING = [
@@ -301,6 +331,7 @@ def open_demo(url: URL, settings: Settings, now: datetime | None = None) -> sess
 
 def fill(sessions: sessionmaker[Session], settings: Settings, now: datetime) -> None:
     canada.invent(canada.read(["symbol,name,us,industry", *(",".join(x[:4]) for x in CANADA)]))
+    regions.invent(regions.read(["symbol,name,country,industry,coin", *(",".join(x[:5]) for x in REGIONS)]))
     rng = random.Random(11)
     earlier, days = (all_days := _price_days(settings, now))[:EARLIER], all_days[EARLIER:]
     with sessions.begin() as s:
@@ -314,6 +345,7 @@ def fill(sessions: sessionmaker[Session], settings: Settings, now: datetime) -> 
         _events(s, days, now)
         _holdings(s, days, now)
         _canada(s, [*earlier, *days], now)
+        _regions(s, [*earlier, *days], now)
         _world(s, now)
         _other(s, days, now)
         overview = [{"area": area, "claims": [_claim(evidence, i, said) for i, said in facts]} for area, facts in OVERVIEW]
@@ -334,6 +366,7 @@ def fill(sessions: sessionmaker[Session], settings: Settings, now: datetime) -> 
         _view(s, theses, evidence, days, now)
         _question(s, theses, evidence, now)
         _canadian_view(s, days, now)
+        _region_views(s, days, now)
     _trades(sessions, settings, days, theses, now)
     with sessions.begin() as s:
         _strategies(s, settings, days, now)
@@ -399,7 +432,7 @@ def _news(s: Session, index: int, now: datetime) -> int:
 
 
 def _short_news(s: Session, run: AgentRun, now: datetime) -> None:
-    for n, (ticker, outlet, title, age, sentiment, industry, topic, relevance) in enumerate(SHORT_NEWS):
+    for n, (ticker, outlet, title, age, sentiment, industry, topic, relevance) in enumerate([*SHORT_NEWS, *REGION_NEWS]):
         at = now - timedelta(days=age)
         item, _ = add_evidence(s, source="sample", kind="news", url=f"https://example.com/brief/{n + 1}", author=outlet, title=title, text=f"{title}.",
                                published_at=at, first_seen_at=at, tickers=[ticker] if ticker else [])
@@ -512,7 +545,7 @@ def _holdings(s: Session, days: list[date], now: datetime) -> None:
         if (day := now.date() - timedelta(days=back)).weekday() < 5:
             s.add_all(Observation(source="bank_of_canada", series="cad_per", entity=c, period_start=day, period_end=day, first_seen_at=now - timedelta(days=back),
                                   value=round(v * (1 + .03 * math.sin(back / 60 + i)), 4)) for i, (c, v) in enumerate(
-                                      {"USD": 1.37, "EUR": 1.6, "GBP": 1.83, "JPY": .0091, "CNY": .193, "MXN": .0745}.items()))
+                                      {"USD": 1.37, "EUR": 1.6, "GBP": 1.83, "JPY": .0091, "CNY": .193, "MXN": .0745, "INR": .0162, "KRW": .00098, "BRL": .25, "ZAR": .078, "HKD": .176, "SGD": 1.06}.items()))
     s.flush()
     first = """Account Name,Symbol,Exchange,Name,Security Type,Quantity,Market Price,Market Price Currency,Book Value (CAD),Market Value,Market Value Currency
 TFSA,NGTX,NYSE,Northgrid Transformers,EQUITY,40,88.10,USD,3650,3524,USD
@@ -594,6 +627,25 @@ def _world(s: Session, now: datetime) -> None:
         for back in range(8, 400):
             figure("shipping_lanes", "ships", lane, today - timedelta(days=back), today - timedelta(days=back),
                    round(usual * (now_part if back < 45 else 1) * rng.uniform(.88, 1.12)))
+
+
+def _regions(s: Session, days: list[date], now: datetime) -> None:
+    rng = random.Random(31)
+    for symbol, name, _, industry, _, last, drift, swing in REGIONS:
+        s.add(Asset(symbol=symbol, name=name, kind="ETF" if industry == "fund" else "ADRC", exchange="XNYS", first_seen_at=new_york(days[0], 20)))
+        price = last
+        for day in reversed(days):
+            opened = price / (1 + rng.gauss(drift, swing))
+            s.add(Bar(symbol=symbol, timeframe="1Day", feed="US", start=new_york(day), open=round(opened, 2), high=round(max(opened, price) * 1.004, 2), low=round(min(opened, price) * .996, 2),
+                      close=round(price, 2), volume=round(2e6 * rng.uniform(.7, 1.5)), first_seen_at=new_york(day, 20, 15)))
+            price = opened
+    s.add_all(Watched(ticker=t, added_at=now - timedelta(days=3)) for t in ("TWCS", "RIOV", "CNHB"))
+    rows, _, _ = holdings.read("""Symbol,Name,Security Type,Quantity,Market Price,Market Value,Market Value Currency,Book Value (Market)
+TWCS,Taoyuan Chip Works,EQUITY,6,205.10,1230.60,USD,1010
+IBIT,Sample Bitcoin fund,EXCHANGE_TRADED_FUND,20,50.20,1004,USD,1120
+ETH,Ethereum,CRYPTOCURRENCY,0.4,3050,1220,USD,900""", "USD")
+    queries.find_listings(s, rows)
+    s.add(HoldingsImport(name="Interactive Brokers", imported_at=now - timedelta(days=4), day=now.date() - timedelta(days=4), rows=rows))
 
 
 def _other(s: Session, days: list[date], now: datetime) -> None:
@@ -792,6 +844,28 @@ def _canadian_view(s: Session, days: list[date], now: datetime) -> None:
         run = _run(s, "ask", asked)
         s.add(Question(asked_at=asked, text=text_, status="answered", run_ids=[run.id], finished_at=asked,
                        answer={"left_out": 0, "points": [point(answer_, "canadian_stocks")], "views": given, "refused_views": []}))
+
+
+def _region_views(s: Session, days: list[date], now: datetime) -> None:
+    """One question about each of the other markets, answered this morning."""
+    def point(text_, *records):
+        return {"text": text_, "records": list(records), "claims": [], "unknown_numbers": []}
+
+    for i, (record, text_, answer_, given) in enumerate((
+            ("asian_stocks", "Which Asian stocks should I buy, keep or sell now?", "I would keep Taoyuan Chip Works and stay away from Hanbit Memory.", [
+                ("TWCS", "hold", True, "medium", 12, "Data center orders keep growing, but the price already expects much of it.", "Trade rules could cut off some customers.", "Fewer orders in its next report."),
+                ("HANB", "sell", False, "low", 6, "It delays its new plant while its price falls against other chip makers.", "Memory prices are rising.", "The plant opens on time after all.")]),
+            ("emerging_stocks", "Which emerging-market stocks should I buy, keep or sell now?", "Rio Verde Mining looks worth buying, with care.", [
+                ("RIOV", "buy", False, "low", 12, "Its second copper mine was approved, and grid builders need more copper.", "Brazil's currency and mining taxes can change quickly.", "The mine is delayed by a court.")]),
+            ("crypto_market", "Which crypto funds and companies should I buy, keep or sell now?", "I would wait with Bitcoin and stay away from Hashmere Mining.", [
+                ("IBIT", "hold", True, "low", 6, "Bitcoin moved little this month, and no news gives it a direction.", "It can move far in a week without any news.", "Large funds start buying or selling."),
+                ("HSHM", "sell", False, "low", 3, "It switched off a third of its machines, so it earns less.", "A higher Bitcoin price would help it at once.", "It turns the machines back on.")]))):
+        asked = now - timedelta(minutes=130 + i * 5)
+        run = _run(s, "ask", asked)
+        s.add(Question(asked_at=asked, text=text_, status="answered", run_ids=[run.id], finished_at=asked, answer={"left_out": 0, "points": [point(answer_, record)], "refused_views": [], "views": [
+            {"ticker": t, "company": regions.everything()[t].name, "call": call, "owned": owned, "sure": sure, "months": months, "why": [point(why, f"company: {t}")], "against": [point(against)],
+             "changes_if": change, "price": s.query(Bar.close).filter(Bar.symbol == t, Bar.start == new_york(days[-1])).scalar(), "currency": "USD", "day": days[-1].isoformat(), "left_out": 0, "warnings": []}
+            for t, call, owned, sure, months, why, against, change in given]}))
 
 
 def _strategies(s: Session, settings: Settings, days: list[date], now: datetime) -> None:

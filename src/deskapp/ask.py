@@ -12,9 +12,10 @@ from pydantic import Field
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session, sessionmaker
 
-from tradingdesk import canada
+from tradingdesk import canada, regions
 from tradingdesk.agents import AgentFailed, BudgetExceeded, Client, run_agent
 from tradingdesk.budget import NEW_YORK
+from tradingdesk.collectors.crypto import COINS
 from tradingdesk.config import Env, Settings
 from tradingdesk.goals import current_goals
 from tradingdesk.plan import PlanClaude, PlanUnavailable
@@ -123,6 +124,9 @@ def answer(sessions: sessionmaker[Session], settings: Settings, client: Client, 
         text, before = question.text, earlier(s, question, rules.remembered)
         canadian = bool(CANADIAN.search(text) or any(CANADIAN.search(b["question"]) for b in before))
         records = standing(s, settings, now) | (canadian_market(s, now) if canadian else {})
+        for market, words in regions.ASKED.items():
+            if words.search(text) or any(words.search(b["question"]) for b in before):
+                records |= region_market(s, market, now)
     evidence: list[int] = []
     for left in range(rules.rounds - 1, -1, -1):
         written: list[Reply] = []
@@ -292,6 +296,23 @@ def canadian_market(s: Session, now: datetime) -> dict:
                 "stocks": [{"ticker": x.ticker, "company": x.name, "industry": x.industry, "past_month_pct": pct(x.month), "past_year_pct": pct(x.year),
                             "price_to_profit": x.price_to_profit and round(x.price_to_profit, 1), "sales_growth_pct": pct(x.growth), "profit_of_sales_pct": pct(x.margin)}
                            for x in chosen]}}
+
+
+REGION_RECORDS = {"asia": "asian_stocks", "emerging": "emerging_stocks", "crypto": "crypto_market"}
+
+
+def region_market(s: Session, market: str, now: datetime) -> dict:
+    """What a question about Asia, emerging markets or crypto starts from: how it did, and the listings to choose from."""
+    stocks = q.region_stocks(s, market, now)
+    found = {"about": "All are listed in the US, in US dollars. Look one up by its ticker", "listings": [
+        {"ticker": x.ticker, "company": x.name, "country": x.country, "is": f"a fund that holds {COINS[x.coin]}" if x.coin else "a fund" if x.fund else x.industry,
+         "past_month_pct": pct(x.month), "past_year_pct": pct(x.year)} for x in stocks]}
+    if places := q.region_places(market, stocks):
+        found["countries_past_month_pct"] = {c.name: pct(c.month) for c in places}
+    if market == "crypto":
+        found["coins"] = [{"coin": c.name, "code": c.code, "price_usd": c.price, "past_week_pct": pct(c.week), "past_month_pct": pct(c.month), "past_year_pct": pct(c.year)}
+                          for c in q.coins(s, now)]
+    return {REGION_RECORDS[market]: found}
 
 
 def own(s: Session, now: datetime) -> dict | None:

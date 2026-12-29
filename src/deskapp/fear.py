@@ -80,7 +80,7 @@ def score(found: Sequence[Item]) -> int | None:
     return round(fmean(known)) if len(known) >= NEEDED else None
 
 
-def price_parts(day: date, market: Series, stocks: Sequence[Series], called: str) -> list[Item]:
+def price_parts(day: date, market: Series, stocks: Sequence[Series], called: str, members: str = "stocks") -> list[Item]:
     """The same idea for a market without free figures of expected swings or risky borrowers: three parts from prices alone."""
     market = until(market, day)
     moved = [swings(market[:i]) for i in range(max(21, len(market) - YEAR), len(market) + 1)]
@@ -91,15 +91,15 @@ def price_parts(day: date, market: Series, stocks: Sequence[Series], called: str
     return [Item(name=name, score=score, text=text if score is not None else "Not enough recent data") for name, score, text in (
         ("Calm of the past month", None if wild is None else 100 - wild, wild is not None and f"Prices swing more than on {wild:.0f}% of days in the past year"),
         ("Direction of the market", rank(distance), away),
-        ("Stocks taking part", 100 * rising / len(known) if len(known) >= FEWEST_STOCKS else None, f"{rising} of {len(known)} stocks are above their average of ten weeks"))]
+        (f"{members.capitalize()} taking part", 100 * rising / len(known) if len(known) >= FEWEST_STOCKS else None, f"{rising} of {len(known)} {members} are above their average of ten weeks"))]
 
 
-def from_prices(today: date, market: Series, stocks: Sequence[Series], called: str) -> Item | None:
+def from_prices(today: date, market: Series, stocks: Sequence[Series], called: str, members: str = "stocks") -> Item | None:
     """What the box on such a market's Home shows, or none without a recent price of its index."""
-    now, recent = price_parts(today, market, stocks, called), until(market, today)
+    now, recent = price_parts(today, market, stocks, called, members), until(market, today)
     if not recent:
         return None
-    total, before, actual = score(now), score(price_parts(today - timedelta(days=7), market, stocks, called)), swings(recent)
+    total, before, actual = score(now), score(price_parts(today - timedelta(days=7), market, stocks, called, members)), swings(recent)
     return Item(score=total, word=None if total is None else word(total), parts=now, week_ago=before, week_ago_word=None if before is None else word(before),
                 daily=None if actual is None else actual / sqrt(YEAR), year=[v for _, v in recent[-YEAR:]])
 

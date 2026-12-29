@@ -4,8 +4,8 @@
 {% block main %}
 <h1>Find stocks</h1>
 {{ ui.market_tabs("/screener") }}
-{% if not total %}<p class="empty after">No {{ "Canadian " if country == "ca" }}prices are collected yet. They need a free Massive key.</p>{% else %}
-<p class="lede">Search {{ "{:,}".format(total) }} {{ "Toronto-listed" if country == "ca" else "US-listed" }} stocks by their figures. Start with an example or fill in your own.</p>
+{% if not total %}<p class="empty after">No {{ KIND[country] ~ " " if country != "us" }}prices are collected yet. They need a free Massive key.</p>{% else %}
+<p class="lede">Search {{ "{:,}".format(total) }} {{ {"ca": "Toronto-listed", "us": "US-listed"}.get(country, KIND[country]) }} stocks by their figures. Start with an example or fill in your own.</p>
 <nav class="ranges" aria-label="Examples">{% for name, href, on in presets %}<a href="{{ href }}"{% if on %} aria-current="true"{% endif %}>{{ name }}</a>{% endfor %}</nav>
 <form class="filters" action="/screener">
 {% for f in filters %}<div class="field"><label for="{{ f.key }}">{{ f.label }}</label><span class="with"><input id="{{ f.key }}" name="{{ f.key }}" inputmode="decimal" maxlength="20" value="{{ typed.get(f.key, "") }}"{% if f.key in wrong %} aria-invalid="true" aria-describedby="{{ f.key }}-wrong"{% endif %}>{{ f.unit|replace("$", "C$") if country == "ca" else f.unit }}</span>{% if f.key in wrong %}<small id="{{ f.key }}-wrong" class="wrong">Write a number.</small>{% endif %}</div>{% endfor %}
@@ -24,6 +24,6 @@
 {% else %}<p class="empty">Nothing fits. Loosen or clear a filter.</p>{% endif %}
 </section>
 {% endif %}
-<p class="quiet after">Sales and profit cover the past twelve months that a company has reported to the SEC. A dash means that the figure is missing or out of date. {% if country == "ca" %}Companies that trade in Canada alone have no accounts here, so filters on sales and profit leave them out. Where the price is an estimate from the US, so is the trading. {% endif %}Being on this list is no recommendation.</p>
+<p class="quiet after">Sales and profit cover the past twelve months that a company has reported to the SEC. A dash means that the figure is missing or out of date. {% if country == "ca" %}Companies that trade in Canada alone have no accounts here, so filters on sales and profit leave them out. Where the price is an estimate from the US, so is the trading. {% endif %}{% if country in ("asia", "emerging") %}Many of these companies report in another currency, so their figures are missing here. {% endif %}Being on this list is no recommendation.</p>
 {% endif %}
 {% endblock %}

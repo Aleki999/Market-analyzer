@@ -329,7 +329,7 @@ def test_a_view_on_a_canadian_stock(filled, settings):
 
     claude = Turns(says(look_up=[("company", "havelock"), ("company", "MAPL.TO")]), judges)
     app = open_app(filled, settings, claude)
-    page = app.get(ask_and_wait(app, "What should I buy?", canadian="1")).text
+    page = app.get(ask_and_wait(app, "What should I buy?", about="ca")).text
     first, then = (x["inputs"] for x in claude.shown)
     assert first["question"] == "What should I buy? (About Canadian stocks)"
     assert {"MAPL.TO", "HVLC.TO"} <= {x["ticker"] for x in first["records"]["canadian_stocks"]["stocks"]} and first["records"]["canadian_economy"]

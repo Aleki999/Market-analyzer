@@ -1,0 +1,142 @@
+{% extends "base.html" %}
+{% import "parts.html" as ui with context %}
+{% block title %}{{ TITLE(country) }}{% endblock %}
+{% block main %}
+{% set crypto = country == "crypto" %}
+<section class="hero">
+  <p class="label">{{ TITLE(country) }}, {{ today.strftime("%A, %B ") }}{{ today.day }}</p>
+  <h1>{% if mood.word %}{{ {"asia": "News on Asia", "emerging": "News on emerging markets", "crypto": "Crypto news"}[country] }} {{ {"bullish": "leans bullish", "bearish": "leans bearish", "balanced": "is balanced"}[mood.word] }}{% else %}{{ TITLE(country) }}{% endif %}</h1>
+  {% if coins %}<p class="under strip">{% for c in coins[:3] %}<a class="pair" href="/crypto/{{ c.code }}"><b>{{ c.name }}</b> {{ ui.move(c.day, 2) }}</a>{% endfor %}<span class="quiet">on {{ coins[0].on|day }}</span></p>
+  {% elif headline %}<p class="under strip">{% for f in headline %}<a class="pair" href="/company/{{ f.ticker }}"><b>{{ f.name|replace(" fund", "") }}</b> {{ ui.move(f.day, 2) }}</a>{% endfor %}<span class="quiet">on {{ headline[0].on|day }}, in US dollars</span></p>{% endif %}
+  {% if not mood.word %}{{ ui.no_mood(mood, days) }}{% endif %}
+  {{ ui.research_status(daily) }}
+</section>
+{{ ui.sections([("today", "Today"), ("news", "News"), ("views", "Buy or sell"), ("stocks", "Stocks to watch"), ("own", "What you own"), ("watch", "Watchlist"), ("movers", "Rises and falls"), ("research", "Research")] + ([("funds", "Funds")] if crypto else [("dates", "Coming up"), ("economy", "Economy")])) }}
+<div class="deck">
+<div class="part" id="part-today">
+{% if mood.word %}<section>
+  <h2>How the news leans</h2>
+  {{ ui.leaning(mood, "stories that matter from the past " ~ days ~ " days") }}
+</section>{% endif %}
+{% if fear %}<section class="nerves" aria-label="Fear and swings">
+  <div>
+    {{ ui.fear_score(fear) }}
+  </div>
+  <div>
+    <h2>Swings</h2>
+    {% if fear.daily is not none %}<p class="reading"><b class="num">{{ "%.1f"|format(fear.daily) }}%</b> on a normal day</p>
+    <svg viewBox="0 0 100 28" preserveAspectRatio="none" aria-hidden="true"><path d="{{ fear.year|spark }}"/></svg>
+    <p class="ends"><span>{% if fear.year|length > 240 %}A year ago{% else %}{{ fear.year|length }} trading days ago{% endif %}</span><span>Now</span></p>
+    <p class="quiet">How much {{ {"asia": "the fund of Asian stocks without Japan", "emerging": "the fund of emerging markets", "crypto": "Bitcoin"}[country] }} moved a day over the past month. The line is its price.</p>
+    {% else %}<p class="empty">Not enough recent prices.</p>{% endif %}
+  </div>
+  <details><summary>What is behind the score</summary>
+    {{ ui.fear_parts(fear) }}
+    <p class="quiet">The score is the average of these three, each from 0 (fear) to 100 (greed). It is our own measure from prices alone and no forecast, so don't compare it with the US score number by number.{% if crypto %} It counts weekdays only.{% endif %}</p>
+  </details>
+</section>{% endif %}
+{% if crypto %}<section>
+  <div class="head"><h2>Coins</h2>{% if coins %}<span class="quiet">Prices at midnight UTC</span>{% endif %}</div>
+  {% if coins %}{{ ui.coin_rows(coins) }}{% else %}<p class="empty">No coin prices yet. They need a free Massive key with its free currencies plan.</p>{% endif %}
+</section>
+{% else %}<section>
+  <div class="head"><h2>Countries in the past month</h2>{% if places %}<span class="quiet">in US dollars</span>{% endif %}</div>
+  {% if places %}{{ ui.month_bars(places) }}<p class="quiet after">Each country is shown by a US-listed fund that holds its stocks. Open one to see its chart.</p>{% else %}<p class="empty">No prices yet. They come with the prices of US stocks.</p>{% endif %}
+</section>{% endif %}
+<section>
+  <div class="head"><h2>Breaking news</h2><a href="/news/breaking">All breaking news</a></div>
+  {% if fresh %}{{ ui.breaking_list(fresh) }}{% else %}<p class="empty">Nothing confirmed about these companies in the past 24 hours.</p>{% endif %}
+</section>
+{{ ui.from_canada(country) }}
+</div>
+
+<div class="part split" id="part-news">
+<section>
+  <div class="head"><h2>{{ "News that matters" if marked else "Latest news" }}</h2><a href="/news">All news</a></div>
+  {% if marked %}{{ ui.marked_news(news, picked, days) }}
+  {% elif news %}{{ ui.news_list(news) }}{% else %}<p class="empty">No news about it is collected yet.</p>{% endif %}
+</section>
+<div>
+{% if not crypto %}<section>
+  <h2>Trending industries</h2>
+  {{ ui.trending(industries) }}
+</section>{% endif %}
+{% if topics or crypto %}<section>
+  <h2>Topics this week</h2>
+  {% if topics %}<ul class="topics">{% for t in topics %}<li><a class="chip" href="/news?topic={{ t.topic|urlencode }}">{{ t.name }} <small>{{ t.count }} stories</small></a></li>{% endfor %}</ul>{% else %}<p class="empty">No topic has two stories this week.</p>{% endif %}
+</section>{% endif %}
+</div>
+</div>
+
+<div class="part" id="part-views">
+<section>
+  <div class="head"><h2>Buy, keep or sell</h2><a href="/ask">Ask Claude</a></div>
+  {% if views %}<ul class="list">{% for v in views[:8] %}
+  <li><a class="row" href="/ask/{{ v.chat }}"><span class="grow"><b>{{ v.name }} <em>{{ v.ticker }}</em></b><small>{{ v.why }}</small><small>{{ {"low": "Not very sure", "medium": "Fairly sure", "high": "Very sure"}[v.sure] }}, {{ v.at|ago }} at {{ v.price|price(v.ticker) }}{% if v.since is not none and v.last != v.price %}, {{ v.since|percent }} since{% endif %}</small></span><b class="call {{ v.call }}">{{ v.words }}</b></a></li>{% endfor %}</ul>
+  <p class="quiet after">Claude's latest view on each from the past two months. It is an AI's opinion, which can be wrong, and it doesn't say how much to buy. <a href="/ask">How earlier calls did</a></p>
+  {% else %}<p class="empty">No views yet. Claude looks at prices, news, your research and what you own, then says what it would buy, keep or sell and why.{% if crypto %} It judges funds and companies, not the coins themselves.{% endif %}</p>{% endif %}
+  <form method="post" action="/ask" class="after"><input type="hidden" name="text" value="{{ question }}"><button class="solid"{% if demo %} disabled{% endif %}>{{ "Get new views" if views else "Get Claude's views" }}</button></form>
+</section>
+</div>
+
+<div class="part" id="part-stocks">
+<section>
+  <h2>Stocks to watch</h2>
+  {{ ui.to_watch(stocks) }}
+</section>
+</div>
+
+<div class="part" id="part-own">
+<section>
+  <div class="head"><h2>{{ "Your crypto" if crypto else "Your " ~ KIND[country] ~ " stocks" }}</h2><a href="/holdings">All you own</a></div>
+  {% if owned %}<ul class="list">{% for r in owned %}{% set page = "/company/" ~ r.listed|urlencode if r.listed else "/crypto/" ~ r.coin if r.coin else "/holdings" %}<li><a class="row" href="{{ page }}"><span class="grow"><b>{{ r.title }}</b><small>{{ r.listed or r.ticker }}</small></span><span class="end num">{{ r.shown|money }}{% if r.gain_pct is not none %}<small>{{ ui.move(r.gain_pct) }}</small>{% endif %}</span></a></li>{% endfor %}</ul>
+  <p class="quiet after">What each is worth now in US dollars, and the gain against what you paid.</p>
+  {% else %}<p class="empty">{{ "No coins, crypto funds or crypto companies" if crypto else "No " ~ KIND[country] ~ " stocks" }} yet. <a href="/holdings">Import your holdings</a> from a file to see them here.</p>{% endif %}
+</section>
+</div>
+
+<div class="part" id="part-watch">
+<section>
+  <div class="head"><h2>Watchlist</h2><a href="/watchlist">{{ "All " ~ watching|length if watching else "Add" }}</a></div>
+  {% if watching %}{{ ui.stock_rows(watching[:12]) }}{% else %}<p class="empty">You don't follow any {{ KIND[country] }} company yet.</p>{% endif %}
+</section>
+</div>
+
+<div class="part" id="part-movers">
+{% if up or down %}<div class="split even">
+{% for title, rows in [("Largest rises", up), ("Largest falls", down)] %}<section><div class="head"><h2>{{ title }}</h2><span class="quiet">on {{ day_shown|day }}</span></div>{% if rows %}{{ ui.stock_rows(rows) }}{% else %}<p class="empty">None that day.</p>{% endif %}</section>{% endfor %}
+</div><p class="quiet after"><a href="/markets">All {{ companies|length }} companies and {{ funds|length }} funds</a></p>
+{% else %}<section><h2>Rises and falls</h2><p class="empty">No recent prices yet. They come with the next daily collection.</p></section>{% endif %}
+</div>
+
+<div class="part" id="part-research">
+<section>
+  <h2>In your daily research</h2>
+  {% if links or forecasts %}<ul class="list after">{% for f in forecasts %}<li><a class="row" href="/forecasts/{{ f.id }}"><span class="grow"><b>{{ f.name }}</b><small>{{ ui.forecast_says(f) }}. {{ ui.verdict(f) }}</small></span><span class="end num">{% if f.stance != "no_view" %}{{ (100 * (f.review.adjusted_probability if f.review else f.probability))|round|int }}%<small>likely</small>{% endif %}</span></a></li>{% endfor %}
+  {% for k in links %}<li><a class="row" href="/company/{{ k.ticker|urlencode }}"><span class="grow"><b>{{ k.name }} <em>{{ k.ticker }}</em></b><small>{{ k.theme }}: {{ k.mechanism }}</small></span><span class="end">{{ ui.direction("bullish" if k.bullish else "bearish") }}</span></a></li>{% endfor %}</ul>
+  {% else %}<p class="empty">The research hasn't led to {{ "a crypto" if crypto else "an " ~ KIND[country] }} company yet. It follows all US listings, so these can come up on any day.</p>{% endif %}
+</section>
+</div>
+
+{% if crypto %}
+<div class="part" id="part-funds">
+<section>
+  <h2>Funds that hold crypto</h2>
+  {% if funds %}{{ ui.line_rows(funds) }}<p class="quiet after">Each coin's page also lists its funds in Toronto, if it has any.</p>{% else %}<p class="empty">No prices yet. They come with the prices of US stocks.</p>{% endif %}
+</section>
+</div>
+{% else %}
+<div class="part" id="part-dates">
+<section>
+  <h2>Coming up</h2>
+  {% if calendar %}<ul class="dates">{% for e in calendar[:16] %}<li><time datetime="{{ e.day }}">{{ e.day|day }}</time>{% if e.href %}<a href="{{ e.href }}">{{ e.name }}</a>{% else %}<span>{{ e.name }}</span>{% endif %}</li>{% endfor %}</ul>
+  {% else %}<p class="empty">No known dates for the {{ KIND[country] }} companies you own or follow.</p>{% endif %}
+</section>
+</div>
+
+<div class="part" id="part-economy">
+{% if economies %}{{ ui.economies(economies, "Economies") }}{% else %}<section><h2>Economies</h2><p class="empty">No figures yet. They come with the next daily collection.</p></section>{% endif %}
+</div>
+{% endif %}
+</div>
+{% endblock %}

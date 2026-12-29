@@ -5,7 +5,7 @@
 <form class="askform" method="post" action="/ask">
   <label for="text">{{ label }}</label>
   <textarea id="text" name="text" rows="3" maxlength="{{ longest }}" required{% if demo %} disabled{% endif %}>{{ started }}</textarea>
-  {% if not chat_id and country == "ca" %}<label class="check"><input type="checkbox" name="canadian" value="1" checked> About Canadian stocks</label>{% endif %}
+  {% if not chat_id and country in ABOUT %}<label class="check"><input type="checkbox" name="about" value="{{ country }}" checked> {{ ABOUT[country] }}</label>{% endif %}
   {% if chat_id %}<input type="hidden" name="chat" value="{{ chat_id }}">{% endif %}
   <div class="buttons"><button class="solid"{% if demo %} disabled{% endif %}>Ask</button><span class="quiet">{% if demo %}Questions are off with sample data.{% else %}Uses {{ "your Claude plan" if billing == "plan" else "paid API calls" }}. An answer can take a few minutes.{% endif %}</span></div>
 </form>
@@ -47,7 +47,7 @@
 {% if busy %}<p class="notice">Another question is still being answered. Try again when it is done.</p>{% endif %}
 {{ form(chat[0].id, "Ask a follow-up") }}
 {% else %}
-<h1>{{ "Ask Claude about Canadian stocks" if country == "ca" else "Ask Claude" }}</h1>
+<h1>{{ "Ask Claude a" ~ ABOUT[country][1:] if country in ABOUT else "Ask Claude" }}</h1>
 <p class="lede">Chat about your stocks, or ask what to buy, keep or sell. Claude looks through your research, news, company accounts and what you own, and shows where each point comes from. It can't trade{{ ", so you place Canadian trades yourself with your broker" if country == "ca" }}.</p>
 {{ form(none, "Your question") }}
 <ul class="quick">{% for text in quick %}<li><form method="post" action="/ask"><input type="hidden" name="text" value="{{ text }}"><button{% if demo %} disabled{% endif %}>{{ text }}</button></form></li>{% endfor %}</ul>

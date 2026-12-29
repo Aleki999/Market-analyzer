@@ -8,7 +8,7 @@ import re
 import statistics
 import unicodedata
 from collections import Counter, defaultdict
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace as Item
 from urllib.parse import quote, urlsplit
@@ -17,7 +17,7 @@ from sqlalchemy import ColumnElement, func, or_, select, text, true
 from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.orm import Session, aliased
 
-from tradingdesk import canada
+from tradingdesk import canada, regions
 from tradingdesk import posts as x_posts
 from tradingdesk.aftermath import AFTER, known_at, moves, post_moves, score_posts, scores
 from tradingdesk.breaking import TYPES, halts as trading_halts, new_york_day, today as read_today
@@ -482,7 +482,8 @@ RECORDS = {"account": ("Practice account", "/portfolio"), "risk": ("Risk", "/por
            "forecasts": ("Forecasts", "/forecasts"), "broker": ("Interactive Brokers", "/broker"), "watchlist": ("Watchlist", "/watchlist"),
            "economy": ("The economy", "/markets"), "market_mood": ("Fear and volatility", "/"), "what_you_own": ("What you own", "/holdings"),
            "investments": ("Crypto, gold and more", "/other"), "canadian_stocks": ("Canadian stocks", "/screener?market=ca"),
-           "canadian_economy": ("Canada's economy", "/markets?market=ca")}
+           "canadian_economy": ("Canada's economy", "/markets?market=ca"), "asian_stocks": ("Asian stocks", "/markets?market=asia"),
+           "emerging_stocks": ("Emerging markets", "/markets?market=emerging"), "crypto_market": ("Crypto", "/markets?market=crypto")}
 
 
 def chat(session: Session, chat_id: int, active: int | None) -> list[Item] | None:
@@ -502,14 +503,14 @@ def _points(session: Session, points: Iterable[dict]) -> list[Item]:
                  records=list(dict.fromkeys(filter(None, (_record(session, n) for n in p["records"]))))) for p in points]
 
 
-def past_views(session: Session, now: datetime, *, canadian: bool = False, limit: int = 30) -> list[Item]:
+def past_views(session: Session, now: datetime, *, canadian: bool = False, region: str | None = None, limit: int = 30) -> list[Item]:
     """Earlier calls to buy or sell in one market, with what the price did since. Of the same call on the same price day, one counts."""
     rows = session.execute(select(Question.id, Question.chat_id, Question.answer).where(
         Question.status == "answered", Question.asked_at > now - timedelta(days=400)).order_by(Question.id.desc()).limit(300)).all()
     given = {}
     for r in rows:
         for v in r.answer.get("views", []):
-            if v["call"] != "hold" and canada.is_canadian(v["ticker"]) == canadian:
+            if v["call"] != "hold" and (regions.belongs(v["ticker"], region) if region else canada.is_canadian(v["ticker"]) == canadian):
                 given.setdefault((v["ticker"], v["day"]), (r.chat_id or r.id, v))
     given = list(given.values())[:limit]
     if not given:
@@ -522,13 +523,17 @@ def past_views(session: Session, now: datetime, *, canadian: bool = False, limit
             for chat_id, v in given if (after := views.since(v, closes.get(v["ticker"], []), market))]
 
 
-def canadian_views(session: Session, now: datetime, days: int = 60) -> list[Item]:
-    """Claude's latest view on each Canadian stock, newest first, with what the price did since."""
+def canadian_views(session: Session, now: datetime) -> list[Item]:
+    return latest_views(session, now, canada.is_canadian)
+
+
+def latest_views(session: Session, now: datetime, wanted: Callable[[str], bool], days: int = 60) -> list[Item]:
+    """Claude's latest view on each wanted stock, newest first, with what the price did since."""
     latest = {}
     for r in session.scalars(select(Question).where(Question.status == "answered", Question.asked_at > now - timedelta(days=days))
                              .order_by(Question.id.desc()).limit(300)):
         for v in r.answer.get("views", []):
-            if canada.is_canadian(v["ticker"]):
+            if wanted(v["ticker"]):
                 latest.setdefault(v["ticker"], (r, v))
     if not latest:
         return []
@@ -1075,9 +1080,9 @@ def alerts(session: Session, now: datetime, tickers: Iterable[str] | None = None
     return sorted(shown, key=lambda a: a.hit is None)
 
 
-def watchlist(session: Session, now: datetime, *, canadian: bool | None = None) -> list[Item]:
-    """What the owner follows, in both markets or in one."""
-    tickers = [t for t in watched(session) if canadian in (None, canada.is_canadian(t))]
+def watchlist(session: Session, now: datetime, *, canadian: bool | None = None, region: str | None = None) -> list[Item]:
+    """What the owner follows, in all markets or in one."""
+    tickers = [t for t in watched(session) if (regions.belongs(t, region) if region else canadian in (None, canada.is_canadian(t)))]
     named, prices = names(session, tickers), history(session, tickers, now.date() - timedelta(days=100), now)
     waiting = defaultdict(list)
     for a in alerts(session, now, tickers):
@@ -1246,6 +1251,100 @@ def canadian_economy(session: Session, now: datetime) -> list[Item]:
     return found
 
 
+# --- Asia, emerging markets and crypto
+
+
+def region_stocks(session: Session, market: str, now: datetime) -> list[Item]:
+    """Every stock and fund of a market with a price of the last two weeks, with its moves. All are US listings in US dollars."""
+    everything, today = regions.listings(market), now.astimezone(NEW_YORK).date()
+    closes = {t: rows for t, rows in history(session, everything, today - timedelta(days=380), now).items() if today - rows[-1][0] <= timedelta(days=14)}
+    traded = dict(session.execute(select(Bar.symbol, func.avg(Bar.close * Bar.volume)).where(
+        Bar.symbol.in_(closes), Bar.timeframe == "1Day", Bar.first_seen_at <= now, Bar.start > now - timedelta(days=30)).group_by(Bar.symbol)).all())
+    return [Item(ticker=t, name=x.name, country=x.country, industry=x.industry, fund=x.fund, coin=x.coin, price=rows[-1][1], on=rows[-1][0], traded=traded.get(t),
+                 day=change(rows, 1), week=change(rows, 5), month=change(rows, 20), quarter=change(rows, 63), year=change(rows, 250), values=[v for _, v in rows[-60:]])
+            for t, x in everything.items() if (rows := closes.get(t))]
+
+
+def region_places(market: str, stocks: Sequence[Item]) -> list[Item]:
+    """How each country did, by the first fund that holds its stocks. The best of the past month comes first."""
+    first = {}
+    for x in stocks:
+        if x.fund and x.month is not None and x.country in regions.COUNTRIES[market]:
+            first.setdefault(x.country, x)
+    return sorted((Item(name=country, ticker=x.ticker, day=x.day, month=x.month, on=x.on) for country, x in first.items()), key=lambda c: -c.month)
+
+
+def region_fear(session: Session, market: str, now: datetime) -> Item | None:
+    """How nervous a market is, from its fund and its stocks. For crypto, from Bitcoin and the coins on weekdays, as the measure counts in trading days."""
+    today = now.astimezone(NEW_YORK).date()
+    if market == "crypto":
+        known = _latest_values(session, "massive_crypto", "crypto_close", today - timedelta(days=800), now)
+        rows = {c: [(d, v) for d, v in sorted(days.items()) if d.weekday() < 5] for c, days in known.items()}
+        return fear.from_prices(today, rows.get("BTC", []), list(rows.values()), "Bitcoin's prices", "coins")
+    index = regions.HEADLINE[market][0]
+    closes = history(session, [t for t, x in regions.listings(market).items() if not x.fund], today - timedelta(days=110), now)
+    return fear.from_prices(today, history(session, [index], today - timedelta(days=800), now).get(index, []), list(closes.values()), "Prices")
+
+
+def region_links(session: Session, market: str, now: datetime) -> list[Item]:
+    """Companies of the live themes that belong to a market."""
+    found = {}
+    for t in themes(session, now):
+        for k in (c.links if (c := chain(session, t.id, now)) else []):
+            if k.ticker and regions.belongs(k.ticker, market):
+                found.setdefault(k.ticker, Item(ticker=k.ticker, name=regions.everything()[k.ticker].name, theme_id=t.id, theme=t.name, mechanism=k.mechanism, bullish=k.bullish))
+    return list(found.values())
+
+
+def region_economies(session: Session, market: str, now: datetime) -> list[Item]:
+    return [c for c in _economies(session, now.astimezone(NEW_YORK).date(), now) if c.name in regions.PLACES[market]]
+
+
+def region_owned(session: Session, market: str, now: datetime) -> list[Item]:
+    """What the owner really holds of a market, in US dollars. For crypto that includes coins and the funds in Toronto."""
+    toronto = {s for some in regions.TORONTO_FUNDS.values() for s in some}
+    found = []
+    for r in holdings(session, "USD", now).rows:
+        r.coin = _coin(r.ticker) if r.kind == "crypto" else None
+        if (r.listed and regions.belongs(r.listed, market)) or (market == "crypto" and (r.kind == "crypto" or r.listed in toronto)):
+            found.append(r)
+    return found
+
+
+def _coin(ticker: str) -> str | None:
+    """The coin of a broker's line, which can read BTC, BTC-USD or BTC.CAD."""
+    code = re.split(r"[-./ ]", ticker.upper())[0]
+    return code if code in COINS else None
+
+
+def coins(session: Session, now: datetime) -> list[Item]:
+    """The coins with a recent price, the largest first. A coin's day ends at midnight UTC, also at weekends."""
+    known, today, found = _latest_values(session, "massive_crypto", "crypto_close", now.date() - timedelta(days=380), now), now.date(), []
+    for code, name in COINS.items():
+        days = sorted(known.get(code, {}).items())
+        if len(days) >= 2 and today - days[-1][0] <= timedelta(days=7):
+            found.append(Item(code=code, name=name, price=days[-1][1], on=days[-1][0], day=change(days, 1), week=alternatives.since(days, 7), month=alternatives.since(days, 30),
+                              year=alternatives.since(days, 365), values=[v for _, v in days[-90:]]))
+    return found
+
+
+def coin(session: Session, code: str, period: str, now: datetime) -> Item | None:
+    """One coin: its prices, how it swings, its news, and the funds that hold it."""
+    if code not in COINS:
+        return None
+    days = sorted(_latest_values(session, "massive_crypto", "crypto_close", now.date() - timedelta(days=800), now).get(code, {}).items())
+    year = [v for d, v in days if d >= now.date() - timedelta(days=365)]
+    stocks = history(session, [MARKET], now.date() - timedelta(days=380), now).get(MARKET, [])
+    here, there = regions.coin_funds(code), [x for s in regions.TORONTO_FUNDS.get(code, ()) if (x := canada.find(s))]
+    prices = history(session, [x.symbol for x in (*here, *there)], now.date() - timedelta(days=60), now)
+    funds = [Item(ticker=x.symbol, name=x.name, price=rows[-1][1] if (rows := prices.get(x.symbol)) else None, day=change(rows, 1), month=change(rows, 20)) for x in (*here, *there)]
+    return Item(code=code, name=COINS[code], price=days[-1][1] if days else None, on=days[-1][0] if days else None, old=bool(days) and now.date() - days[-1][0] > timedelta(days=7),
+                points=[(d, v) for d, v in days if d >= now.date() - timedelta(days=RANGES[period][1])],
+                moves=[(name, alternatives.since(days, back) if days else None) for name, back in (("1 day", 1), ("1 week", 7), ("1 month", 30), ("1 year", 365))],
+                low=min(year) if year else None, high=max(year) if year else None, about=alternatives.measure(code, COINS[code], days, stocks, now.date(), 365),
+                funds=funds, news=news(session, now, coin=code, limit=10))
+
+
 def _ties(rows: Sequence[CompanyRelation], ticker: str) -> list[Item]:
     """Each tie once, seen from this company. A supplier's customer is, from the other side, a buyer."""
     mirror = {"supplier": "customer", "customer": "supplier"}
@@ -1267,7 +1366,7 @@ KINDS = {"news": "News", "filing": "Company filings", "macro": "Government"}
 
 def news(session: Session, now: datetime, *, ticker: str | None = None, kind: str | None = None, important: bool = False,
          before: int | None = None, sentiment: str | None = None, industry: str | None = None, topic: str | None = None,
-         canadian: bool | None = None, limit: int = 40) -> list[Item]:
+         canadian: bool | None = None, region: str | None = None, coin: str | None = None, limit: int = 40) -> list[Item]:
     """Collected items, newest first, without near-copies. Social posts are only ever counted, never shown."""
     query = select(Evidence, Triage).outerjoin(Triage, Triage.evidence_id == Evidence.id).where(
         Evidence.kind.in_([kind] if kind in KINDS else list(KINDS)), Evidence.duplicate_of.is_(None),
@@ -1279,6 +1378,11 @@ def news(session: Session, now: datetime, *, ticker: str | None = None, kind: st
                                 *([Evidence.title.regexp_match(_named([listing]))] if listing and _named([listing]) else [])))
     if canadian is not None:
         query = query.where(in_country(canadian))
+    if region:
+        query = query.where(in_region(region))
+    if coin:
+        codes = [x.symbol for x in regions.coin_funds(coin)]
+        query = query.where(or_(Evidence.tickers.overlap(codes), Triage.tickers.overlap(codes), Evidence.title.regexp_match(regions.coin_pattern(coin))))
     if important:
         query = query.where(Triage.relevance == 3)
     if sentiment:
@@ -1303,6 +1407,12 @@ def in_country(canadian: bool) -> ColumnElement[bool]:
     codes = [code for x in everything for code in (x.symbol, x.us) if code]
     return or_(Evidence.source.in_(CANADIAN_SOURCES), Evidence.tickers.overlap(codes), Triage.tickers.overlap(codes),
                Evidence.title.regexp_match(rf"\y(Canad|Toronto|Ottawa|TSX|Alberta|Ontario|Quebec|Québec)|{_named(everything)}"))
+
+
+def in_region(region: str) -> ColumnElement[bool]:
+    """Items about Asia, emerging markets or crypto: they name one of its companies, or the place or subject in the headline."""
+    codes = list(regions.listings(region))
+    return or_(Evidence.tickers.overlap(codes), Triage.tickers.overlap(codes), Evidence.title.regexp_match(regions.pattern(region)))
 
 
 CANADIAN_SOURCES = ("canadian_filings", "bank_of_canada")

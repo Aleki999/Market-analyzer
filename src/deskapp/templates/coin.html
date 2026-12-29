@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% import "parts.html" as ui with context %}
+{% block title %}{{ c.name }}{% endblock %}
+{% block main %}
+<a class="back" href="/markets?market=crypto">Crypto</a>
+<section class="hero">
+  <p class="label">{{ c.code }}, coin</p>
+  <h1>{{ c.name }}</h1>
+  <div class="acts"><a class="more" href="/ask?q={{ ("What should I know about " ~ c.name ~ ", the coin, right now?")|urlencode }}">Ask about it</a></div>
+  {% if c.price %}
+  <p class="big price">{{ c.price|coin_price }}</p>
+  <p class="under">{% for name, value in c.moves %}<span class="pair">{{ ui.move(value) }} <span class="quiet">{{ name }}</span></span>{% endfor %}</p>
+  {% if c.old %}<p class="notice">This price is from {{ c.on|day }}. Newer ones haven't arrived.</p>{% endif %}
+  {% if c.points|length > 1 %}{{ ui.line(c.points, "Price of " ~ c.name) }}{% else %}<p class="empty">Too few prices in this time.</p>{% endif %}
+  <nav class="ranges" aria-label="Time range">{% for key, (name, _) in ranges.items() %}<a href="?range={{ key }}"{% if key == period %} aria-current="true"{% endif %}>{{ name }}</a>{% endfor %}</nav>
+  <p class="quiet after">In US dollars at midnight UTC on {{ c.on|day }}. Prices from Massive.</p>
+  {% else %}<p class="empty">No prices collected for it. They need a free Massive key with its free currencies plan.</p>{% endif %}
+</section>
+{% if c.price %}<dl class="figures grid">
+  <div><dt>Range in the past year</dt><dd>{{ c.low|coin_price }} to {{ c.high|coin_price }}<small>daily prices</small></dd></div>
+  <div><dt>Yearly swings</dt><dd>{{ c.about.swings|share if c.about and c.about.swings else "–" }}<small>of its price, by the past 3 months</small></dd></div>
+  <div><dt>Next to US stocks</dt><dd>{{ c.about.words|capitalize if c.about and c.about.words else "–" }}<small>in the past 3 months</small></dd></div>
+</dl>{% endif %}
+<section>
+  <h2>Funds that hold it</h2>
+  {% if c.funds %}<ul class="list">{% for x in c.funds %}<li><a class="row" href="/company/{{ x.ticker|urlencode }}"><span class="grow"><b>{{ x.name }}</b><small>{{ x.ticker }}, {{ "Toronto, in Canadian dollars" if x.ticker|is_canadian else "US, in US dollars" }}</small></span><span class="end num">{% if x.price %}{{ x.price|price(x.ticker) }}<small>{{ ui.move(x.month) }} 1 month</small>{% else %}<span class="quiet">no price</span>{% endif %}</span></a></li>{% endfor %}</ul>
+  {% if c.funds|selectattr("price", "none")|list %}<p class="quiet after">Funds in Toronto have a price once you have a free key from EODHD.</p>{% endif %}
+  {% else %}<p class="empty">The app follows no fund that holds {{ c.name }} alone.</p>{% endif %}
+  {{ ui.from_canada("crypto") }}
+</section>
+<section>
+  <h2>News</h2>
+  {% if c.news %}{{ ui.news_list(c.news) }}{% else %}<p class="empty">No collected news names it.</p>{% endif %}
+</section>
+{% endblock %}

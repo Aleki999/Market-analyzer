@@ -226,7 +226,7 @@ def test_the_screener_finds_what_its_figures_say(app, filled):
     with filled() as s:
         stocks = {x.ticker: x for x in queries.all_stocks(s, NOW)}
         ngtx = queries.company(s, "NGTX", "3m", NOW)
-        assert set(stocks) == set(demo.COMPANIES)  # no funds
+        assert set(stocks) == set(demo.COMPANIES) | {t for t, _, _, industry, *_ in demo.REGIONS if industry != "fund"}  # no funds
         assert stocks["NGTX"].value == pytest.approx(ngtx.value) and stocks["NGTX"].price_to_profit == pytest.approx(ngtx.ratios.price_to_profit)
         assert stocks["NGTX"].month == pytest.approx(dict(ngtx.moves)["1 month"])
     page = app.get("/screener?growth_min=15&margin_min=10&sort=growth").text
@@ -247,12 +247,12 @@ def test_a_missing_figure_is_counted_not_guessed(settings, sessions):
 
 
 def test_the_screener_reads_again_when_figures_change(app, filled):
-    assert "16 US-listed" in app.get("/screener").text
+    assert "30 US-listed" in app.get("/screener").text
     with filled.begin() as s:
         day = s.scalar(select(func.max(Bar.start)))
         s.add_all([Asset(symbol="NEWW", name="New", kind="CS", first_seen_at=NOW),
                    Bar(symbol="NEWW", timeframe="1Day", feed="US", start=day, open=1, high=1, low=1, close=1, volume=1, first_seen_at=NOW)])
-    assert "17 US-listed" in app.get("/screener").text
+    assert "31 US-listed" in app.get("/screener").text
 
 
 # --- collecting

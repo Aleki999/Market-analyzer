@@ -53,7 +53,7 @@ The app shows the daily overview, themes and their company chains, forecasts wit
 
 **Home** is your daily brief: how the news of the past 3 days leans, the stories that matter marked bullish or bearish, stocks to watch with the reasons, trending industries and topics, and a box with a fear and greed score and the VIX. The score is our own, from 0 (extreme fear) to 100 (extreme greed): the average of the VIX, the S&P 500 against its six-month average, the high-yield spread and how many industries are rising. It needs `FRED_API_KEY`, and prices for the last part. The small triage model marks each story while it sorts it, so stories sorted before this was added stay unmarked. The marks are the sentiment of the news, not a forecast. After an update, run `uv run desk init-db` once to add the new columns.
 
-**US and Canada:** the switch at the top chooses which country's stocks Home, Markets, Forecasts, News, the watchlist, the stock search and Ask show. See [Canadian stocks](#canadian-stocks).
+**Five markets:** the switch at the top chooses whether Home, Markets, Forecasts, News, the watchlist, the stock search and Ask show the US, Canada, Asia, emerging markets or crypto. See [Canadian stocks](#canadian-stocks) and [Asia, emerging markets and crypto](#asia-emerging-markets-and-crypto).
 
 **Markets** also holds your watchlist and a stock search:
 
@@ -68,7 +68,7 @@ The app shows the daily overview, themes and their company chains, forecasts wit
 - **Crypto, gold and more:** ten coins, and metals, commodities, property, private markets and bonds through funds: how they moved, how much they swing and whether they follow stocks.
 - **Predictions:** what people bet will happen in the economy, world affairs and politics, read live from Polymarket and never stored.
 - **Options** (on every company's page): what nine common plans cost, gain and lose at each price of the stock, by the Black-Scholes formula or with real closing prices from Massive's free options plan. The app can't trade them.
-- **World:** geopolitical risk, how many ships pass the main sea lanes compared with a year ago, and growth, inflation, unemployment and currency of 24 countries.
+- **World:** geopolitical risk, how many ships pass the main sea lanes compared with a year ago, and growth, inflation, unemployment and currency of 34 countries.
 - **Company map:** a picture of who supplies whom, from the research, for everything, one theme or one company.
 
 **Strategies** is where you write and test your own trading rules, in Python:
@@ -95,7 +95,7 @@ Tests need stored prices. The first run fetches about 70 trading days, so load a
 | `canadian_economy` | Interest rates, inflation and commodity prices from the Bank of Canada | nothing |
 | `sec_deals` | Filings about mergers and takeovers. The first run takes a few minutes | `SEC_USER_AGENT` |
 | `massive_crypto` | Two years of daily prices of ten coins. Needs the free Currencies Basic plan in the same account | `MASSIVE_API_KEY` |
-| `world_bank`, `geopolitical_risk`, `shipping_lanes` | Yearly figures of 24 countries (World Bank), an index of geopolitical risk (Iacoviello and Tong), ships through ten sea lanes (IMF PortWatch, not for commercial use) | nothing |
+| `world_bank`, `geopolitical_risk`, `shipping_lanes` | Yearly figures of 34 countries (World Bank), an index of geopolitical risk (Iacoviello and Tong), ships through ten sea lanes (IMF PortWatch, not for commercial use) | nothing |
 | `sec_filings`, `sec_annual`, `sec_facts` | New 8-K, 10-Q and other filings, then the latest annual report and the accounts of companies we follow | `SEC_USER_AGENT` (a name and contact address, which the SEC asks for) |
 | `fred` | Economic figures with every revision | `FRED_API_KEY` (free) |
 | `fred_calendar` | When those figures are next published | `FRED_API_KEY` |
@@ -140,6 +140,17 @@ The app knows the Toronto listings in `config/canada.csv`, about 240 of the larg
 - **Prices without a key:** for the 115 or so companies that are also listed in the US, the app takes the US closing price times the Bank of Canada's rate of that day. That is close to the price in Toronto but not the same, so check with your broker before you trade. Companies that trade in Toronto alone have no price then.
 - **Prices from Toronto:** put a key from [EODHD](https://eodhd.com) in `.env` as `EODHD_API_KEY`. The free plan allows 20 calls a day, which is enough for what you own and follow and a few others in turn. The paid plan "EOD All World" ($19.99 a month in December 2026) covers all of them daily: then set `eodhd_calls_per_day` under `canada` to 1000. The plans are for private use by one person. This part was written from EODHD's documentation and has only been tested with stand-in replies.
 - **Accounts, press releases and events** come from the SEC, so they exist only for companies that also report there. For the others the app links to SEDAR+ and SEDI, the official Canadian registers, which have no free access for programs.
+
+## Asia, emerging markets and crypto
+
+These three show the companies and funds in `config/regions.csv`, about 220. All of them are listed in the US and priced in US dollars, so they can be bought from Canada like any US stock and need no new key. Add or remove lines as you like. `country` decides the market, and China, India, Taiwan, South Korea and others belong to both Asia and emerging markets. `coin` names the coin that a crypto fund holds.
+
+- **Not in the app:** shares that trade only in Tokyo, Hong Kong, Mumbai and so on, because there is no free price source for them here.
+- **The US side is unchanged.** It still includes these companies, since they are US listings, and the daily research can pick them.
+- **News:** a story belongs to a market if it names one of its companies or if its title names a country or coin. The marks and the 3 days or past week work as for Canada.
+- **Fear and greed** comes from prices alone. For Asia and emerging markets it needs about a year of prices, so load a longer history first, as described under Charts.
+- **Coins** come from `massive_crypto` and have a page each. Claude's buy, keep or sell views are about the funds and companies, not about the coins themselves.
+- **Buying crypto from Canada:** besides the US funds, some Bitcoin, Ether and XRP funds trade in Toronto in Canadian dollars. Their prices need `EODHD_API_KEY`. Interactive Brokers' help pages say that its Canadian accounts can't trade coins themselves (December 2026, so check before you count on it). For coins, use a platform on the [regulators' list](https://www.securities-administrators.ca/crypto-trading-platforms-authorized-to-do-business-with-canadians).
 
 ## Watch for breaking news
 

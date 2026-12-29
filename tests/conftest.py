@@ -12,7 +12,7 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import sessionmaker
 
-from tradingdesk import canada
+from tradingdesk import canada, regions
 from tradingdesk.config import ROOT, load_settings
 
 URL = os.environ.get("TEST_DATABASE_URL", "postgresql+psycopg://desk:desk@localhost:5432/desk_test")
@@ -50,6 +50,7 @@ def real_canadian_stocks():
     """The sample data brings listings of its own."""
     yield
     canada.invent(None)
+    regions.invent(None)
 
 
 @pytest.fixture

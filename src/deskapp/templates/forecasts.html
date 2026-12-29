@@ -2,7 +2,7 @@
 {% import "parts.html" as ui with context %}
 {% block title %}Forecasts{% endblock %}
 {% block main %}
-<h1>{{ "Forecasts for Canadian companies" if country == "ca" else "Forecasts" }}</h1>
+<h1>{{ "Forecasts" if country == "us" else "Forecasts for " ~ KIND[country] ~ " companies" }}</h1>
 <p class="lede">Each one says whether a stock will do better or worse than its benchmark, and how likely that is. A second agent then argues against it. Forecasts can't be changed afterwards.</p>
 {% if country == "ca" %}<p class="notice calm">The daily research follows US listings, so these are about Canadian companies through their US shares. To hear about a stock that trades in Toronto alone, <a href="/ask">ask Claude</a>.</p>{% endif %}
 {% if forecasts %}
@@ -16,5 +16,5 @@
   </a></li>
 {% endfor %}
 </ul>
-{% else %}<p class="empty">{% if country == "ca" %}No forecast is about a Canadian company at the moment.{% else %}No forecasts yet. They follow once a theme has been traced to companies.{% endif %}</p>{% endif %}
+{% else %}<p class="empty">{% if country == "ca" %}No forecast is about a Canadian company at the moment.{% elif country != "us" %}No forecast is about {{ "an" if country != "crypto" else "a" }} {{ KIND[country] }} company at the moment.{% else %}No forecasts yet. They follow once a theme has been traced to companies.{% endif %}</p>{% endif %}
 {% endblock %}

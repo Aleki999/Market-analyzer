@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% import "parts.html" as ui with context %}
+{% block title %}{{ TITLE(country) }}{% endblock %}
+{% block main %}
+{% set crypto = country == "crypto" %}
+<h1>{{ {"asia": "Asian markets", "emerging": "Emerging markets", "crypto": "Crypto markets"}[country] }}</h1>
+{{ ui.market_tabs("/markets") }}
+{% if listed %}<p class="lede">{{ listed|length }} {{ "crypto companies and funds" if crypto else "companies and funds" }} listed in the US, in US dollars. Closing prices of {{ day_shown|day }}.</p>{% endif %}
+{{ ui.from_canada(country) }}
+{% if crypto %}<section><div class="head"><h2>Coins</h2>{% if coins %}<span class="quiet">Prices at midnight UTC</span>{% endif %}</div>{% if coins %}{{ ui.coin_rows(coins) }}{% else %}<p class="empty">No coin prices yet. They need a free Massive key with its free currencies plan.</p>{% endif %}</section>{% endif %}
+{% if listed %}
+{% if headline %}<ul class="tiles">{% for f in headline %}<li><a href="/company/{{ f.ticker }}"><span class="label">{{ f.name }}</span><b class="num">{{ f.month|percent }}</b><span class="quiet">in a month</span>
+<svg viewBox="0 0 100 28" preserveAspectRatio="none" aria-hidden="true"><path d="{{ f["values"]|spark }}"/></svg><small>{{ f.day|percent(2) }} on {{ f.on|day }}{% if f.year is not none %}, {{ f.year|percent }} in a year{% endif %}</small></a></li>{% endfor %}</ul>{% endif %}
+{% if places %}<section><h2>Countries in the past month</h2>{{ ui.month_bars(places) }}<p class="quiet after">Each country is shown by a US-listed fund that holds its stocks.</p></section>{% endif %}
+{% if industries %}<section><h2>Industries in the past month</h2>{{ ui.month_bars(industries) }}<p class="quiet after">How the middle stock of each industry did, among those listed here.</p></section>{% endif %}
+<div class="split even">
+{% for title, rows in [("Largest rises", up), ("Largest falls", down)] %}
+<section><h2>{{ title }}</h2>{% if rows %}{{ ui.stock_rows(rows) }}{% else %}<p class="empty">None that day.</p>{% endif %}</section>
+{% endfor %}
+</div>
+<p class="quiet after">Only stocks above $2 with at least $1 million traded a day.</p>
+<section><h2>{{ "Companies and funds" if crypto else "By country" }}</h2>
+{% for place, rows in listed|groupby("country") %}
+<details class="country"{% if crypto %} open{% endif %}><summary>{{ {"Asia": "All of Asia", "Emerging markets": "All emerging markets"}.get(place, place) }} <span class="quiet">{{ rows|length }}</span></summary>{{ ui.line_rows(rows) }}</details>
+{% endfor %}</section>
+{% else %}<p class="empty after">No prices yet. They come with the prices of US stocks, which need a free Massive key.</p>{% endif %}
+{% if economies %}{{ ui.economies(economies) }}{% endif %}
+{% endblock %}
