@@ -2,7 +2,7 @@
 
 Purpose: find emerging themes, trace them to linked companies, turn them into scored forecasts, and trade a small set of them within hard limits.
 
-Stack: Python 3.12, Postgres, SQLAlchemy, Pydantic, pytest, the official anthropic SDK, httpx for data sources, the broker's own SDK for live trading (not chosen yet; Alpaca does not accept Canadians). Scheduled jobs run on one Linux server. All market times are America/New_York. Store all timestamps in UTC.
+Stack: Python 3.12, Postgres, SQLAlchemy, Pydantic, pytest, the official anthropic SDK, httpx for data sources, `ib-async` for Interactive Brokers, practice account only (Alpaca does not accept Canadians). Scheduled jobs run on one Linux server. All market times are America/New_York. Store all timestamps in UTC.
 
 Rules that always apply:
 1. AI agents never hold broker keys, never set position size and never call the executor. They write records to the database. Code does the rest.
@@ -49,6 +49,9 @@ Models: claude-haiku-5-5 for triage, claude-opus-5-6 for all other agents. Check
 - Share counts come from `shares_outstanding` in `signals.py`, which prefers Massive's over the SEC's.
 - `risk.py` has no AI, network or database access. Keep it that way, and put every limit in the settings.
 - The paper account is worked out from `fills`. Never store a balance or position that the fills don't explain. `orders` with kind `entry` and a fill are the positions.
+- `practice.py` is the executor: it sends approved orders to the practice account at Interactive Brokers, and `_place` is the only place that does. It refuses every account but a single `DU` one, on practice ports only. Never loosen that, and add no setting that could.
+- Each round of `practice.py` compares the broker with the database and then acts, so it must stay safe to run at any time. What it can't find out is a problem that stops new buys and asks the owner, never a guess. Test it with the stand-in in `tests/test_practice.py`.
+- `orders.venue` says who fills an order. `settle` simulates only `simulator`, and closes a day with `ibkr` orders only after a look at the account past `BOOKS_CLOSE`. Fills at the broker follow from `broker_executions`.
 - Add each new year to `market_holidays`, or trading stops with an error.
 - `src/deskapp` is the owner's app: Starlette, Jinja templates and plain CSS and JavaScript, with no build step. `queries.py` holds every read, and screens get a read-only session. Only `button` routes write, and they check that the press came from the app itself.
 - The app calls the pipeline's own functions for anything the pipeline also works out, such as positions or live themes, so the two can't disagree.
@@ -61,7 +64,7 @@ Models: claude-haiku-5-5 for triage, claude-opus-5-6 for all other agents. Check
 - `ask.py` answers the owner's questions through `run_agent`, for at most `ask.rounds` calls. Code gives it named `records` and checks quotes and numbers. Give it percentages ready-made, never let it do arithmetic, and give it nothing that can write.
 - `ask` may give buy, hold and sell views, which `views.py` checks: only on companies it looked up, with a recent price and a reason that held up, and never with an amount. They are for the owner's eyes only. Never let the pipeline read them. Polymarket's odds, `outlook.py`, notes and social posts stay out of `ask` too.
 - `owner_goals` rows are history, and the latest counts. Apply them with `with_goals`, which can only make a limit stricter.
-- `broker.py` only reads the owner's Interactive Brokers account. Nothing in the app may send an order, and `broker_readings` never feed the paper account.
+- `broker.py` only reads the owner's Interactive Brokers account. Nothing in the app may send an order (its practice buttons only turn `practice.py` on or off), and `broker_readings` never feed the paper account.
 - `watched` is the owner's own list, and `holdings_imports` what they really own. `followed` in `watching.py` joins them, and adds companies to `sec_facts`, `sec_events` and `massive_shares` only. Keep it out of `chain_tickers` and the signals, so that it neither steers the research nor uses the plan.
 - Whether a price alert was reached is worked out by `reached` in `watching.py`, for the app and the message alike. Only `told_at` is stored.
 - `financials.py`, `stockchart.py` and `screener.py` are plain functions without a database. A figure that is missing, stale or meaningless is null there, and the screener counts it as unknown instead of guessing.

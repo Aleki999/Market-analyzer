@@ -9,7 +9,7 @@ import math
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import date, datetime, time
 
 from sqlalchemy import func, select, text, update
 from sqlalchemy.orm import Session, sessionmaker
@@ -20,13 +20,18 @@ from .collectors.base import new_york
 from .config import Settings
 from .risk import commission
 from .signals import MARKET
-from .tables import AccountDay, Bar, CollectorRun, Fill, Halt, Observation, Order, Thesis
+from .tables import AccountDay, Bar, BrokerCheck, CollectorRun, Fill, Halt, Observation, Order, Thesis
 
 JUMP = 0.45  # an overnight move this large may be a split that was not reported yet
+BOOKS_CLOSE = time(16, 15)  # by then the broker has reported the trades and expired orders of a day
 
 
 class PaperError(RuntimeError):
     pass
+
+
+class NeedsOwner(PaperError):
+    """It can't go on until the owner has done something."""
 
 
 @dataclass
@@ -102,13 +107,15 @@ def positions(session: Session, through: date, now: datetime, splits_through: da
     return found
 
 
-def cash(session: Session) -> float:
+def cash(session: Session, through: date | None = None) -> float:
     """The starting cash and every fill since, so that the account always follows from the fills."""
     start = session.scalar(select(AccountDay.cash).order_by(AccountDay.day).limit(1))
     if start is None:
         raise PaperError("no account yet: run `desk settle` first")
-    for kind, quantity, price, cost in session.execute(
-            select(Order.kind, Fill.quantity, Fill.price, Fill.cost).join(Order, Fill.order_id == Order.id)):
+    query = select(Order.kind, Fill.quantity, Fill.price, Fill.cost).join(Order, Fill.order_id == Order.id)
+    if through:
+        query = query.where(Fill.day <= through)
+    for kind, quantity, price, cost in session.execute(query):
         start += (-1 if kind == "entry" else 1) * quantity * price - cost
     return start
 
@@ -178,8 +185,12 @@ def _settle_day(session: Session, settings: Settings, day: date, before: date, n
         session.flush()
         sell(held, order, b, price)
 
-    # What was held overnight.
+    _check_books(session, before, day, now)
+
+    # What was held overnight. The broker looks after its own.
     for held in positions(session, before, now, splits_through=day):
+        if held.entry.venue != "simulator":
+            continue
         b = bar(held.entry.ticker)
         if b is None:
             result.alerts.append(f"{day}: {held.entry.ticker} did not trade, so its stop could not work")
@@ -194,7 +205,7 @@ def _settle_day(session: Session, settings: Settings, day: date, before: date, n
 
     # New orders, which are good for this day only.
     for order in session.scalars(select(Order).where(
-            Order.kind == "entry", Order.status == "open", Order.day <= day).order_by(Order.id)).all():
+            Order.kind == "entry", Order.status == "open", Order.day <= day, Order.venue == "simulator").order_by(Order.id)).all():
         b = bar(order.ticker)
         order.status = "expired"
         if order.day < day or b is None or b.low > order.limit_price or (
@@ -221,7 +232,7 @@ def _settle_day(session: Session, settings: Settings, day: date, before: date, n
         if held_days(settings, p.bought_on, day) >= p.entry.max_days and not session.scalar(
                 select(Order.id).where(Order.entry_id == p.entry.id, Order.status == "open")):
             session.add(sale(p, "exit", next_trading_day(settings, day), "its time is up", now))
-    money = cash(session)
+    money = cash(session, day)
     equity = money + sum(p.value for p in held)
     session.add(AccountDay(day=day, cash=money, equity=equity, created_at=now, positions=[
         {"ticker": p.entry.ticker, "quantity": p.quantity, "price": p.price, "stop": p.stop} for p in held]))
@@ -235,11 +246,25 @@ def _settle_day(session: Session, settings: Settings, day: date, before: date, n
         result.alerts.append(f"KILL SWITCH: {reason}. No new trades until you run `desk resume`")
 
 
+def _check_books(session: Session, before: date, day: date, now: datetime) -> None:
+    """A day can be closed only once the broker has shown all its trades."""
+    there = session.scalar(select(Order.id).outerjoin(Fill, Fill.order_id == Order.id).where(
+        Order.venue == "ibkr", (Fill.day == day) | ((Order.status == "open") & (Order.day <= day))).limit(1))
+    if there is None and all(p.entry.venue == "simulator" for p in positions(session, before, now)):
+        return
+    last = session.scalars(select(BrokerCheck).order_by(BrokerCheck.id.desc()).limit(1)).first()
+    if last is None or last.at < new_york(day, BOOKS_CLOSE.hour, BOOKS_CLOSE.minute):
+        raise NeedsOwner(f"the practice account hasn't been looked at since the close of {day}. Open Trader Workstation or "
+                         "IB Gateway, then run `desk practice-check`")
+    if wrong := [p["text"] for p in last.problems if p["books"]]:
+        raise NeedsOwner(" ".join(wrong))
+
+
 def sale(held: Position, kind: str, day: date, reason: str, now: datetime) -> Order:
     return Order(client_order_id=f"{day:%Y%m%d}-{held.entry.ticker}-{'stop' if kind == 'stop' else 'sell'}",
                  mode="paper", thesis_id=held.entry.thesis_id, entry_id=held.entry.id, ticker=held.entry.ticker,
                  kind=kind, day=day, quantity=held.quantity, small_risky=held.entry.small_risky, reason=reason,
-                 status="open", created_at=now)
+                 status="open", created_at=now, venue=held.entry.venue)
 
 
 def _check_jump(session: Session, ticker: str, close: float, b: Bar, day: date) -> None:

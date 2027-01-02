@@ -18,6 +18,7 @@ from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.orm import Session, aliased
 
 from tradingdesk import canada, regions
+from tradingdesk import practice as executor
 from tradingdesk import posts as x_posts
 from tradingdesk.aftermath import AFTER, known_at, moves, post_moves, score_posts, scores
 from tradingdesk.breaking import TYPES, halts as trading_halts, new_york_day, today as read_today
@@ -561,6 +562,14 @@ def _record(session: Session, name: str) -> tuple[str, str] | None:
     return ("News", "/news") if kind == "news" else None
 
 
+def practice_link(session: Session) -> Item:
+    """Whether new practice orders go to Interactive Brokers, and what the latest look at that account found."""
+    last = executor.latest_check(session)
+    there = session.scalar(select(func.count(Order.id)).where(Order.venue == executor.VENUE))
+    return Item(on=executor.is_on(session), there=there, account=last and last.account, at=last and last.at,
+                problems=[p["text"] for p in last.problems] if last else [])
+
+
 def orders(session: Session, *, waiting: bool, limit: int = 20) -> list[Item]:
     rows = session.execute(select(Order, Fill).outerjoin(Fill, Fill.order_id == Order.id).where(
         Order.status == "open" if waiting else Order.status != "open")
@@ -568,7 +577,7 @@ def orders(session: Session, *, waiting: bool, limit: int = 20) -> list[Item]:
     named = names(session, [o.ticker for o, _ in rows])
     return [Item(ticker=o.ticker, name=named[o.ticker], buy=o.kind == "entry", kind=o.kind, day=f.day if f else o.day,
                  quantity=f.quantity if f else o.quantity, price=f.price if f else o.limit_price, status=o.status,
-                 filled=f is not None, reason=o.reason) for o, f in rows]
+                 filled=f is not None, reason=o.reason, note=o.note, at_broker=o.venue == executor.VENUE) for o, f in rows]
 
 
 def decisions(session: Session, limit: int = 12) -> list[Item]:

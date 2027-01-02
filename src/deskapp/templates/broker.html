@@ -4,9 +4,19 @@
 {% block main %}
 <a class="back" href="/portfolio">Portfolio</a>
 <h1>Interactive Brokers</h1>
-<p class="lede">See your account here. The app only reads it: it can't place, change or cancel an order.</p>
+<p class="lede">See your account here, and let the research place its practice trades in your practice account. Your real account is only ever read.</p>
 {% if problem %}<p class="notice" role="alert">{{ problem }}</p>{% endif %}
 <form method="post" action="/broker" class="read"><button class="solid"{% if demo %} disabled{% endif %}>Read my account</button>{% if demo %}<span class="quiet">Off with sample data.</span>{% endif %}</form>
+<section class="control">
+{% if link.on %}
+  <div><h2>Practice orders are on</h2><p>New practice trades go to your practice account{% if link.account %} ending in {{ link.account }}{% endif %}, {% if link.at %}last looked at {{ link.at|ago }}{% else %}starting with the next daily run{% endif %}. Keep Trader Workstation or IB Gateway open on trading days.</p></div>
+  <form method="post" action="/broker/practice/off"><button>Turn off</button></form>
+{% else %}
+  <div><h2>Practice orders are off</h2><p>{% if link.there %}Positions already in your practice account keep their stops and are still looked after.{% else %}Turn this on to place the practice trades in your practice account, with its prices and fees, instead of in the app's own simulator. Sign in there first, as described below.{% endif %}</p></div>
+  <form method="post" action="/broker/practice/on"><button{% if demo %} disabled{% endif %}>Turn on</button></form>
+{% endif %}
+</section>
+{% if link.problems %}<div class="notice" role="alert"><p>Something in your practice account needs a look. New buys wait until it is solved.</p><ul>{% for p in link.problems %}<li>{{ p }}</li>{% endfor %}</ul></div>{% endif %}
 {% for r in readings %}
 <section>
   <div class="head"><h2>{{ "Practice account" if r.practice else "Account" }} ending in {{ r.account }}</h2><span class="quiet">Read {{ r.read_at|ago }}</span></div>
@@ -22,9 +32,18 @@
   <ol class="how">
     <li><b>Open an account</b>Interactive Brokers needs an IBKR Pro account for this. A practice account comes with an approved account, and its help pages say the real one has to be funded first.</li>
     <li><b>Install Trader Workstation or IB Gateway</b>Sign in there. Your password stays in their program and never reaches this app.</li>
-    <li><b>Allow the connection</b>In Trader Workstation, open Global Configuration, then API, then Settings. Tick Enable ActiveX and Socket Clients, and leave Read-Only API ticked.</li>
+    <li><b>Allow the connection</b>In Trader Workstation, open Global Configuration, then API, then Settings. Tick Enable ActiveX and Socket Clients. Leave Read-Only API ticked when you are signed in to your real account.</li>
     <li><b>Come back and press Read my account</b>The app looks for the program at its usual ports ({{ ports|join(", ") }}). It has to be open each time.</li>
   </ol>
+  <h2>How to use the practice account</h2>
+  <ol class="how">
+    <li><b>Ask for a practice account</b>On the Interactive Brokers website, open Settings and then Paper Trading Account. It appears once your real account is approved and funded, and is usually ready within a day. It has its own username.</li>
+    <li><b>Put US dollars in it</b>Interactive Brokers may refuse to buy US stocks with Canadian dollars. If yours starts with Canadian dollars, convert some to US dollars in Trader Workstation while signed in to the practice account.</li>
+    <li><b>Sign in to practice</b>Start Trader Workstation or IB Gateway, choose Paper Trading and use the practice username.</li>
+    <li><b>Allow practice orders</b>In the same API settings, tick Enable ActiveX and Socket Clients and untick Read-Only API. Do this only while signed in to the practice account.</li>
+    <li><b>Press Turn on above</b>The app checks that it found a practice account. Anything else is refused.</li>
+  </ol>
+  <p class="quiet">The trades use only the amount set for the practice account in the app, however much practice money Interactive Brokers gives you.</p>
   <p class="quiet">In Canada, Interactive Brokers doesn't accept orders from other programs for stocks on Canadian exchanges. The rule is about orders, not about looking at your account.</p>
 </section>
 {% endblock %}

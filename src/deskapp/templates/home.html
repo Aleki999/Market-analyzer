@@ -80,7 +80,7 @@
   <div class="head"><h2>Practice account</h2><a href="/portfolio">Open</a></div>
   {% if account %}<p class="price num">{{ account.equity|money }}</p><p class="under">{{ ui.move(account.gain_pct, 2) }} <span class="quiet">since {{ account.opened|day }}{% if account.day_gain is not none %}, {{ account.day_gain|signed_money }} on {{ account.day|day }}{% endif %}</span></p>
   {% if halts %}<p class="notice">New trades are paused. <a href="/portfolio">See why</a></p>{% endif %}
-  {% else %}<p class="empty">Practice trading hasn't started. It opens with {{ opens_with|money(False) }} of simulated money the first time the trading step runs.{% if not trades_on %} That step is off until you set <code>trade: true</code> under <code>daily</code> in <code>config/settings.yaml</code>.{% endif %}</p>{% endif %}
+  {% else %}<p class="empty">Practice trading hasn't started. It opens with {{ opens_with|money(False) }} of simulated money the first time the trading step runs.{% if not trades_on %} That step is off until you set <code>trade: true</code> under <code>daily</code> in <code>config/settings.yaml</code>, or <a href="/broker">use your Interactive Brokers practice account</a>.{% endif %}</p>{% endif %}
 </section>
 </div>
 

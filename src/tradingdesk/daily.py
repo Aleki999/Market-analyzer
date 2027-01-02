@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from .budget import NEW_YORK
 from .calendar import is_trading_day
 from .config import ROOT, Settings
+from .practice import is_on
 from .tables import CollectorState, DailyRun, DailyStep, Theme, Thesis, Verdict
 
 LIMIT = 75         # a command's exit code at a spending or plan limit
@@ -187,7 +188,7 @@ def _work(sessions, settings: Settings, day_run: DailyRun, tell, force: bool, ru
                 return update("waiting", "paused")
             if last and last.retry_at and last.retry_at > clock() and not force:
                 return update("waiting", f"{step.name}: {_last_line(last.output)}")
-            if step.name == "trade" and (why := _no_trading(settings, clock())):
+            if step.name == "trade" and (why := _no_trading(sessions, settings, clock())):
                 _record(sessions, day_run, step, "skipped", clock(), output=why)
                 break
             update("running", step.name)
@@ -222,8 +223,15 @@ def _record(sessions, day_run: DailyRun, step: Step, status: str, now: datetime,
         return row.id
 
 
-def _no_trading(settings: Settings, now: datetime) -> str | None:
-    if not settings.daily.trade:
+def trades_daily(session: Session, settings: Settings) -> bool:
+    """The owner turns it on in the settings, or by choosing the practice account at the broker."""
+    return settings.daily.trade or is_on(session)
+
+
+def _no_trading(sessions, settings: Settings, now: datetime) -> str | None:
+    with sessions() as session:
+        on = trades_daily(session, settings)
+    if not on:
         return "Turned off: daily.trade is false in config/settings.yaml."
     local = now.astimezone(NEW_YORK)
     if is_trading_day(settings, local.date()) and local.time() >= TOO_LATE_TO_TRADE:

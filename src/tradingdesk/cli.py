@@ -1,8 +1,9 @@
 """Command line: one command per job. Jobs take --as-of so a run can be replayed."""
 
 import json
+import traceback
 from collections import Counter
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Annotated
 
@@ -14,7 +15,7 @@ from alembic.config import Config
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 
-from . import schedule
+from . import practice, schedule
 from .agents import AgentError, BudgetExceeded, Client, run_agent
 from .alerts import alert_on_changes, send_alert
 from .breaking import NotReady
@@ -26,14 +27,14 @@ from .collectors.base import AlreadyRunning, run_collector
 from .collectors.breaking import look_up_event
 from .companies import read_reports
 from .config import ROOT, Env, load_settings
-from .daily import LIMIT, STEPS, DailyError, daily, is_paused, set_paused
+from .daily import LIMIT, NEEDS_OWNER, STEPS, DailyError, daily, is_paused, set_paused
 from .evidence import add_evidence, withdraw_posts
 from .goals import current_goals, with_goals
 from .health import check_health, coverage, due, erase_old_posts
 from .http import SourceError
 from .macro import MacroError, macro, outlets
 from .monitor import MonitorBusy, monitor
-from .paper import PaperError, only_one, open_halts, positions, pull_kill_switch, reset_kill_switch, settle
+from .paper import NeedsOwner, PaperError, only_one, open_halts, positions, pull_kill_switch, reset_kill_switch, settle
 from .plan import PlanClaude, PlanUnavailable
 from .records import SmokeReport
 from .research import ResearchError, research, review_again
@@ -88,7 +89,7 @@ def open_claude() -> Client:
 
 def _code(e: Exception) -> int:
     """A limit gets its own exit code, so that the daily run waits instead of counting a failure."""
-    return LIMIT if isinstance(e, BudgetExceeded) else 1
+    return LIMIT if isinstance(e, BudgetExceeded) else NEEDS_OWNER if isinstance(e, NeedsOwner) else 1
 
 
 @app.command("init-db")
@@ -398,6 +399,21 @@ def run_research(as_of: AsOf = None, review: Annotated[str | None, typer.Option(
         raise typer.Exit(LIMIT if job.stopped_by else 1)
 
 
+def practice_round(sessions, settings):
+    """What brings the practice account at Interactive Brokers up to date, or none if it isn't used."""
+    with sessions() as session:
+        if not practice.is_used(session, datetime.now(UTC)):
+            return None
+
+    def go() -> None:
+        done = practice.run(sessions, settings, datetime.now(UTC))
+        for line in [*done.notes, *(p["text"] for p in done.problems)]:
+            typer.echo(line)
+        if told := [*done.notes, *done.new_problems]:
+            send_alert(Env(), "Practice account\n" + "\n".join(told))
+    return go
+
+
 def show_settled(settled) -> None:
     for line in settled.notes:
         typer.echo(line)
@@ -407,10 +423,11 @@ def show_settled(settled) -> None:
 
 @app.command("trade")
 def run_trade(as_of: AsOf = None):
-    """Choose trades for the next trading day and place them as simulated orders within the limits."""
+    """Choose trades for the next trading day and place them as practice orders within the limits."""
     settings, sessions, client = load_settings(), open_database(), open_claude()
     try:
-        result = trade(sessions, settings, client, Env().trading_mode, as_of=parse_as_of(as_of) if as_of else None)
+        result = trade(sessions, settings, client, Env().trading_mode, as_of=parse_as_of(as_of) if as_of else None,
+                       practice_round=None if as_of else practice_round(sessions, settings))
     except (AgentError, PaperError, TradeError, ValueError) as e:
         typer.echo(str(e), err=True)
         raise typer.Exit(_code(e)) from e
@@ -431,16 +448,20 @@ def run_trade(as_of: AsOf = None):
 
 @app.command("settle")
 def run_settle():
-    """Fill simulated orders and stops with the prices that have arrived. Makes no Claude call."""
+    """Close the days whose prices have arrived: simulated orders and stops are filled. Makes no Claude call."""
     settings, sessions = load_settings(), open_database()
     try:
         with sessions() as session:
             settings = with_goals(settings, current_goals(session))
         with only_one(sessions):
+            if go := practice_round(sessions, settings):
+                go()
             settled = settle(sessions, settings, datetime.now(UTC))
+            if go:
+                go()
     except (PaperError, ValueError) as e:
         typer.echo(str(e), err=True)
-        raise typer.Exit(1) from e
+        raise typer.Exit(_code(e)) from e
     show_settled(settled)
     typer.echo(f"{len(settled.days)} trading days settled")
 
@@ -470,9 +491,17 @@ def run_portfolio():
 @app.command("kill")
 def run_kill(reason: str = "pulled by the owner"):
     """Pull the kill switch: no new trades, and open buys are cancelled. Positions keep their stops."""
-    with open_database().begin() as session:
+    sessions = open_database()
+    with sessions.begin() as session:
         cancelled = pull_kill_switch(session, reason, datetime.now(UTC))
     typer.echo(f"No new trades until you run `desk resume`. {cancelled} open buy orders cancelled.")
+    if go := practice_round(sessions, load_settings()):
+        try:
+            with only_one(sessions):
+                go()
+        except PaperError as e:
+            typer.echo(f"They may still be waiting at Interactive Brokers, and the background job tries again. {e}", err=True)
+            raise typer.Exit(_code(e)) from e
 
 
 @app.command("resume")
@@ -481,6 +510,59 @@ def run_resume():
     with open_database().begin() as session:
         count = reset_kill_switch(session, datetime.now(UTC))
     typer.echo("New trades are allowed again." if count else "The kill switch was not pulled.")
+
+
+@app.command("practice-on")
+def run_practice_on():
+    """Send new practice orders to your practice account at Interactive Brokers, and have the daily run trade."""
+    try:
+        account = practice.turn_on(open_database(), load_settings().broker)
+    except PaperError as e:
+        typer.echo(str(e), err=True)
+        raise typer.Exit(_code(e)) from e
+    typer.echo(f"On. New practice orders go to your practice account ending in {account}. No order was sent yet. Keep Trader "
+               "Workstation or IB Gateway open on trading days.")
+
+
+@app.command("practice-off")
+def run_practice_off():
+    """Send no new orders to Interactive Brokers. Positions there keep their stops and are still looked after."""
+    practice.turn_off(open_database())
+    typer.echo("Off. What is held in the practice account keeps its stops and is still looked after.")
+
+
+@app.command("practice-check")
+def run_practice_check():
+    """Look at the practice account now, book its trades, and send or repair orders that are due."""
+    sessions = open_database()
+    try:
+        with only_one(sessions):
+            done = practice.run(sessions, load_settings(), datetime.now(UTC))
+    except PaperError as e:
+        typer.echo(str(e), err=True)
+        raise typer.Exit(_code(e)) from e
+    for line in [*done.notes, *(p["text"] for p in done.problems)] or ["Everything matches."]:
+        typer.echo(line)
+
+
+@app.command("practice-record")
+def run_practice_record(
+        ticker: str, side: Annotated[str, typer.Argument(help="buy or sell")],
+        shares: Annotated[float, typer.Option(min=0, help="0 if a buy wasn't filled")],
+        price: Annotated[float, typer.Option(min=0, help="Of one share, in US dollars")] = 0,
+        fee: Annotated[float, typer.Option(min=0)] = 0,
+        day: Annotated[str | None, typer.Option(help="Such as 2027-01-15. Today if left out")] = None):
+    """Book a trade of the practice account by hand, when `practice-check` asks for it. Sends nothing."""
+    if side not in ("buy", "sell"):
+        raise typer.BadParameter("say buy or sell")
+    sessions = open_database()
+    try:
+        on = date.fromisoformat(day) if day else datetime.now(NEW_YORK).date()
+        with only_one(sessions):
+            typer.echo(practice.record_trade(sessions, ticker.upper(), side, shares, price, fee, on))
+    except (PaperError, ValueError) as e:
+        typer.echo(str(e), err=True)
+        raise typer.Exit(1) from e
 
 
 @app.command("map-companies")
@@ -607,6 +689,18 @@ def show_today(full: Annotated[bool, typer.Option(help="Also print what each ste
                 typer.echo(last.output)
 
 
+def watch_practice():
+    """Runs first in each round, because the collectors can take many minutes."""
+    env, sessions = Env(), open_database()
+    try:
+        with only_one(sessions):
+            practice.watch(sessions, load_settings(), datetime.now(UTC), lambda message: send_alert(env, message))
+    except PaperError as e:  # unreachable, or the daily run is trading right now
+        typer.echo(str(e), err=True)
+    except Exception:  # the owner was told, and the collectors still have to run
+        traceback.print_exc()
+
+
 def tell_price_alerts():
     env = Env()
     tell_reached(open_database(), lambda message: send_alert(env, message))
@@ -619,7 +713,7 @@ def run_tick():
     url = Env().database_url.get_secret_value()
     if not schedule.online() or not schedule.start_database(url, open_docker=False):
         return
-    for part in (lambda: collect(name=None, since=None), lambda: health(alert=True), tell_price_alerts):
+    for part in (watch_practice, lambda: collect(name=None, since=None), lambda: health(alert=True), tell_price_alerts):
         try:
             part()
         except typer.Exit:
