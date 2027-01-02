@@ -255,12 +255,15 @@ fred_market_series: [VIXCLS, SP500]
 # about eight years of a daily series.
 fred_vintages_from: 2023-01-01
 
-# Interactive Brokers, only to look at your account. TWS or IB Gateway must run on this computer.
+# Interactive Brokers, to look at your account and, if you turn it on with `desk practice-on`, to place practice
+# orders. TWS or IB Gateway must run on this computer.
 broker:
   host: 127.0.0.1
   ports: [7497, 4002, 7496, 4001]  # practice accounts first (TWS, Gateway), then real ones
   client_id: 31
   timeout_seconds: 8
+  practice_ports: [7497, 4002]     # orders go only here (TWS, Gateway), and only to a practice account
+  practice_client_id: 32           # keep it, since the program finds its orders again by it
 
 # Questions you ask in the app
 ask:

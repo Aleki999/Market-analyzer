@@ -489,6 +489,7 @@ class Order(Base):
         CheckConstraint(one_of("kind", "entry", "exit", "stop"), name="kind"),
         CheckConstraint(one_of("status", "open", "done", "expired", "cancelled"), name="status"),
         CheckConstraint("quantity > 0", name="quantity"),
+        CheckConstraint(one_of("venue", "simulator", "ibkr"), name="venue"),
         CheckConstraint("(kind = 'entry') = (entry_id is null)", name="entry_id"),
         CheckConstraint("kind <> 'entry' or (limit_price > stop_price and stop_price > 0)", name="prices"),
         Index(None, "status", "day"),
@@ -510,6 +511,10 @@ class Order(Base):
     reason: Mapped[str]
     status: Mapped[str]
     created_at: Mapped[datetime]
+    # Who fills it: our simulator, or the owner's practice account at Interactive Brokers.
+    venue: Mapped[str] = mapped_column(server_default="simulator")
+    sent_at: Mapped[datetime | None]  # to the broker
+    note: Mapped[str | None]  # why the broker or we didn't go through with it
 
 
 class Fill(Base):
@@ -523,6 +528,32 @@ class Fill(Base):
     price: Mapped[float]  # after slippage
     cost: Mapped[float]  # commission
     created_at: Mapped[datetime]
+
+
+class BrokerExecution(Base):
+    """One trade in the practice account as the broker reported it. The fills of its orders follow from these."""
+
+    __tablename__ = "broker_executions"
+    __table_args__ = (UniqueConstraint("exec_id"), CheckConstraint("quantity > 0 and price > 0", name="amounts"))
+
+    exec_id: Mapped[str]  # without the number that a correction raises
+    revision: Mapped[str]
+    order_id: Mapped[int] = mapped_column(ForeignKey("orders.id"), index=True)
+    day: Mapped[date]
+    quantity: Mapped[float]
+    price: Mapped[float]
+    commission: Mapped[float | None]  # null until the broker reports it
+    seen_at: Mapped[datetime]
+
+
+class BrokerCheck(Base):
+    """One look at the practice account, and what didn't match our books."""
+
+    __tablename__ = "broker_checks"
+
+    at: Mapped[datetime]
+    account: Mapped[str]  # only its last three characters
+    problems: Mapped[list[dict]]
 
 
 class RiskDecision(Base):

@@ -2,7 +2,7 @@
 
 A daily research pipeline in which AI agents find market themes, trace them to companies and argue against each idea, while plain code sizes positions and places orders. It runs on paper money by default.
 
-**Status:** step 7 of 12, from daily themes to simulated trades, and the research can run by itself every day. Everything up to the forecasts and the skeptic has run on real data. The portfolio manager and the background jobs have been tested only against stand-ins. No broker is connected, so it cannot trade real money.
+**Status:** step 7 of 12, from daily themes to simulated trades, and the research can run by itself every day. Everything up to the forecasts and the skeptic has run on real data. The portfolio manager and the background jobs have been tested only against stand-ins. It can place practice trades in a practice account at Interactive Brokers, which has been tested only against a stand-in. It cannot trade real money.
 
 ## Set up
 
@@ -37,7 +37,7 @@ One job collects data every few minutes. The second watches for [breaking news](
 - **Docker:** the research opens Docker Desktop if it is closed. Collecting never does, so quitting Docker pauses it.
 - **Plan limits:** a step that meets the limit of your Claude plan is tried again every 30 minutes and is not counted as failed. Other failures are tried again after 10 minutes, up to 3 times.
 - **Messages:** at the end you get the new themes and forecasts. You also hear when a day could not be finished or you have to sign in again.
-- **Trades:** simulated trades are left out until you set `trade: true` under `daily`. The first one opens the account with `paper_equity_usd`, so choose that amount before.
+- **Trades:** practice trades are left out until you set `trade: true` under `daily`, or turn on your [practice account at Interactive Brokers](#practice-account-at-interactive-brokers). The first one opens the account with `paper_equity_usd`, so choose that amount before.
 
 On Linux, `desk schedule on` prints the lines to add with `crontab -e`.
 
@@ -83,7 +83,7 @@ The app shows the daily overview, themes and their company chains, forecasts wit
 
 Tests need stored prices. The first run fetches about 70 trading days, so load a longer history first, as described under Charts. Massive's free plan goes back 2 years. Your code runs in a process of its own without the app's keys, but with your rights on this computer, so only paste code that you trust.
 
-**Interactive Brokers:** the app can show your account, but has no code to trade in it. Trader Workstation or IB Gateway must run on the same computer with "Enable ActiveX and Socket Clients" ticked and "Read-Only API" left on. Then open Portfolio, Interactive Brokers, and press Read my account. The ports are under `broker` in `config/settings.yaml`.
+**Interactive Brokers:** the app can show your account, and the pipeline can place its practice trades in your [practice account](#practice-account-at-interactive-brokers). Your real account is only read. Trader Workstation or IB Gateway must run on the same computer with "Enable ActiveX and Socket Clients" ticked and, for your real account, "Read-Only API" left on. Then open Portfolio, Interactive Brokers, and press Read my account. The ports are under `broker` in `config/settings.yaml`.
 
 ## Collect data
 
@@ -320,7 +320,7 @@ A forecast is not a trade. Nothing is bought or sold in this step.
 ## Trade on paper
 
 ```sh
-uv run desk trade        # settle, propose, check against the limits, place simulated orders
+uv run desk trade        # settle, propose, check against the limits, place practice orders
 uv run desk settle       # only fill orders and stops with new prices; free
 uv run desk portfolio    # the account, positions and open orders
 uv run desk kill --reason "why"   # no new trades until `uv run desk resume`
@@ -344,7 +344,30 @@ It also refuses a buy when the skeptic's own probability is 50% or lower. Bearis
 
 **The simulator** fills orders after the close with that day's real prices. A buy is good for one day and fills only if the price reached its limit. A stop that could have been hit counts as hit, and an opening below it sells at the opening. Every fill costs an assumed fee and slippage. Dividends are not counted. If the prices of a day are missing, or a jump looks like an unreported split, it stops and says so.
 
-`TRADING_MODE` must stay `paper`. `approve` and `auto` need a broker and are refused for now.
+`TRADING_MODE` must stay `paper`. `approve` and `auto` would mean real money and are refused.
+
+### Practice account at Interactive Brokers
+
+Instead of the simulator, your practice account at Interactive Brokers can fill the orders. Only US stocks are traded, the limits above stay in front, and the account is still counted from `paper_equity_usd`, however much practice money Interactive Brokers gives you.
+
+1. **Get the practice account.** On the Interactive Brokers website, open Settings, then Paper Trading Account. Its help pages say that the real account has to be approved and funded first, and that the practice account is usually ready within a day. It has its own username.
+2. **Check its currency.** Interactive Brokers may refuse to buy US stocks with Canadian dollars. If needed, convert some to US dollars in Trader Workstation while signed in to the practice account.
+3. **Install [Trader Workstation](https://www.interactivebrokers.com/en/trading/tws.php) or [IB Gateway](https://www.interactivebrokers.com/en/trading/ibgateway-stable.php)** on the computer that runs this program. Choose Paper Trading when you sign in, and use the practice username.
+4. **Allow the connection.** In Trader Workstation, open Global Configuration, API, Settings (in IB Gateway: Configure, Settings, API, Settings). Tick "Enable ActiveX and Socket Clients" and untick "Read-Only API". Keep the port: 7497 in Trader Workstation, 4002 in IB Gateway.
+5. **Turn it on** in the app under Portfolio, Interactive Brokers, or with `uv run desk practice-on`. It connects first and refuses anything but a practice account. From then on, the daily run trades.
+
+```sh
+uv run desk practice-check    # look at the account now, book its trades and repair stops
+uv run desk practice-off      # no new orders there. Positions keep their stops and are still looked after
+```
+
+Keep the program of Interactive Brokers open on trading days. It may ask you to sign in again from time to time, and you get a message once a day if it can't be reached while you hold something.
+
+- **Orders:** a buy goes out with its stop, which stays at Interactive Brokers and works even when your computer is off. A buy is good for one day. Sales are made at the market, after the stop is cancelled.
+- **The background job** looks at the account every few minutes on trading days, and once after the close. It books the real practice prices and fees, and replaces a stop that is missing or has the wrong size.
+- **If the computer was off** and a trade can no longer be fetched, trading stops until you enter it with `uv run desk practice-record TICKER buy` or `sell`, and its `--shares`, `--price`, `--fee` and `--day`. Nothing is guessed.
+- **Leave these stocks alone** in the practice account. Trading the same ones by hand makes the two accounts differ, and new buys then wait.
+- **It isn't the real market.** Interactive Brokers fills practice orders by its own simulation, and real orders can do worse.
 
 ## Tests
 

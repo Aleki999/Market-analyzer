@@ -25,6 +25,8 @@
 {% endif %}
 </section>
 
+{% if link.problems %}<div class="notice" role="alert"><p>Your Interactive Brokers practice account needs a look. New buys wait until it is solved.</p><ul>{% for p in link.problems %}<li>{{ p }}</li>{% endfor %}</ul></div>{% endif %}
+
 {% if account %}
 <section>
   <div class="head"><h2>Positions</h2><span class="quiet">{{ account.cash|money }} in cash</span></div>
@@ -78,7 +80,7 @@
 <section><h2>{{ title }}</h2>
 <div class="scroll"><table class="stack"><thead><tr><th>Order</th><th>Day</th><th class="n">Shares</th><th class="n">Price</th><th>Result</th></tr></thead><tbody>
 {% for o in rows %}<tr><td><b>{{ "Buy" if o.buy else "Sell" }} {{ o.name }}</b></td><td data-l="Day">{{ o.day|day }}</td><td class="n" data-l="Shares">{{ "%g"|format(o.quantity) }}</td><td class="n" data-l="Price">{% if o.price %}{{ "" if o.filled else "up to " }}{{ o.price|money }}{% else %}at the opening{% endif %}</td>
-<td data-l="Result">{% if o.filled %}{{ "Bought" if o.buy else "Sold" }}{% if not o.buy %}, {{ o.reason }}{% endif %}{% else %}{{ {"open": "Waiting", "expired": "Price not reached", "cancelled": "Cancelled", "done": "Done"}[o.status] }}{% endif %}</td></tr>{% endfor %}
+<td data-l="Result">{% if o.filled %}{{ "Bought" if o.buy else "Sold" }}{% if not o.buy %}, {{ o.reason }}{% endif %}{% else %}{{ {"open": "Waiting", "expired": "Price not reached", "cancelled": "Cancelled", "done": "Done"}[o.status] if not o.note else o.note }}{% endif %}{% if o.at_broker %}<small>Interactive Brokers</small>{% endif %}</td></tr>{% endfor %}
 </tbody></table></div></section>
 {% endfor %}
 
@@ -87,7 +89,7 @@
   <a class="button" href="/strategies">Open</a>
 </section>
 <section class="control">
-  <div><h2>Interactive Brokers</h2><p>{% if brokers %}Your account was worth {{ brokers[0].currency }} {{ "{:,.2f}".format(brokers[0].equity) }} when it was read {{ brokers[0].read_at|ago }}.{% else %}Not connected. You can add your real account to look at it here. The app can't trade in it.{% endif %}</p></div>
-  <a class="button" href="/broker">{{ "Open" if brokers else "How to connect" }}</a>
+  <div><h2>Interactive Brokers</h2><p>{% if link.on %}New practice orders go to your practice account there{% if link.at %}, last looked at {{ link.at|ago }}{% endif %}. {% elif link.there %}No new orders go there. Positions in your practice account are still looked after. {% endif %}{% if brokers %}Your account was worth {{ brokers[0].currency }} {{ "{:,.2f}".format(brokers[0].equity) }} when it was read {{ brokers[0].read_at|ago }}.{% elif not link.on %}Not connected. You can look at your account here, and place the practice trades in your practice account. Your real account is never traded.{% endif %}</p></div>
+  <a class="button" href="/broker">{{ "Open" if brokers or link.on else "How to connect" }}</a>
 </section>
 {% endblock %}

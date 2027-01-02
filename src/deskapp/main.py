@@ -29,11 +29,11 @@ from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse, Re
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
-from tradingdesk import canada, regions, schedule
+from tradingdesk import canada, practice, regions, schedule
 from tradingdesk.budget import NEW_YORK, spent_today_usd
 from tradingdesk.calendar import order_day
 from tradingdesk.config import Env, Settings, load_settings
-from tradingdesk.daily import set_paused
+from tradingdesk.daily import set_paused, trades_daily
 from tradingdesk.goals import Goals, current_goals
 from tradingdesk.health import check_health
 from tradingdesk.paper import only_one, pull_kill_switch, reset_kill_switch
@@ -309,7 +309,7 @@ class Desk:
                          topics=brief.rising_topics(s, now), fear=q.market_fear(s, now), indexes=q.funds(s, q.INDEXES, now), day_shown=q.latest_day(s, now),
                          themes=q.themes(s, now), calendar=sorted([*q.calendar(s, self.settings, now), *q.coming_events(s, {w.ticker for w in watching} | held | {r.listed for r in owned}, now)], key=lambda e: e.day),
                          figures=q.figures(s, self.settings, now), forecasts=forecasts[:4],
-                         daily=q.daily(s, now, starting=self.runner.working()), watching=watching, groups=self._groups(s, now, watching, "us"), trades_on=self.settings.daily.trade)
+                         daily=q.daily(s, now, starting=self.runner.working()), watching=watching, groups=self._groups(s, now, watching, "us"), trades_on=trades_daily(s, self.settings))
 
     def _home_canada(self, request: Request, s: Session, now: datetime) -> Response:
         """What the owner needs to choose Canadian stocks. They place those trades themselves."""
@@ -420,7 +420,7 @@ class Desk:
         account = q.account(s, now)
         return self.page("portfolio.html", request, account=account, halts=q.halts(s), loss=q.pause_after_loss(s, self.settings),
                          limits=q.limits(s, self.settings, account) if account else [], waiting=q.orders(s, waiting=True),
-                         done=q.orders(s, waiting=False), decisions=q.decisions(s), brokers=q.broker(s),
+                         done=q.orders(s, waiting=False), decisions=q.decisions(s), brokers=q.broker(s), link=q.practice_link(s),
                          risk=q.risk(s, account, now) if account else None, goals=current_goals(s),
                          checks=q.goal_checks(s, current_goals(s), account))
 
@@ -689,7 +689,7 @@ class Desk:
                          saved=request.query_params.get("saved") == "1")
 
     def broker(self, request: Request, s: Session, now: datetime) -> Response:
-        return self.page("broker.html", request, readings=q.broker(s), problem=None, ports=self.settings.broker.ports)
+        return self.page("broker.html", request, readings=q.broker(s), problem=None, ports=self.settings.broker.ports, link=q.practice_link(s))
 
     def holdings(self, request: Request, s: Session, now: datetime) -> Response:
         shown_in = "USD" if request.query_params.get("in") == "USD" else "CAD"
@@ -906,9 +906,24 @@ class Desk:
             readings = broker.read(self.settings.broker)
         except broker.BrokerError as e:
             with self.read() as s:
-                return self.page("broker.html", request, 502, readings=q.broker(s), problem=str(e), ports=self.settings.broker.ports)
+                return self.page("broker.html", request, 502, readings=q.broker(s), problem=str(e), ports=self.settings.broker.ports, link=q.practice_link(s))
         with self.write.begin() as s:
             s.add_all(readings)
+        return RedirectResponse("/broker", 303)
+
+    def link_practice(self, request: Request) -> Response:
+        """Only a switch. The pipeline places the orders, and this checks that it will find a practice account."""
+        if self.demo:
+            raise HTTPException(409, "Interactive Brokers can't be used with sample data. Start the app without --demo.")
+        try:
+            practice.turn_on(self.write, self.settings.broker)
+        except practice.PracticeError as e:
+            with self.read() as s:
+                return self.page("broker.html", request, 502, readings=q.broker(s), problem=str(e), ports=self.settings.broker.ports, link=q.practice_link(s))
+        return RedirectResponse("/broker", 303)
+
+    def unlink_practice(self, request: Request) -> Response:
+        practice.turn_off(self.write)
         return RedirectResponse("/broker", 303)
 
     def watch(self, request: Request) -> Response:
@@ -1074,6 +1089,7 @@ class Desk:
                 button("/holdings", self.import_holdings, LARGEST_FILE_FORM), button("/holdings/remove", self.remove_holdings),
                 screen("/notes", self.notes), button("/notes", self.add_note), button("/notes/remove", self.remove_note),
                 screen("/broker", self.broker), button("/broker", self.read_broker),
+                button("/broker/practice/on", self.link_practice), button("/broker/practice/off", self.unlink_practice),
                 screen("/strategies", self.strategies), screen("/strategies/new", self.new_strategy),
                 button("/strategies", self.save_strategy, LARGEST_CODE_FORM), button("/strategies/remove", self.remove_strategy),
                 screen("/strategies/{id:int}", self.strategy), screen("/strategies/runs/{id:int}", self.strategy_run),

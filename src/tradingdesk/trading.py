@@ -1,5 +1,6 @@
 """The trading job: an agent proposes, the risk limits decide, and approved orders are stored."""
 
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
@@ -16,6 +17,7 @@ from .goals import current_goals, with_goals
 from .paper import (
     Position, Settled, sale, cash, day_loss, held_days, only_one, open_halts, positions, settle, split_ratio,
 )
+from .practice import is_on
 from .records import ProposalReport
 from .risk import Account, Holding, Idea, Market, decide_buy
 from .signals import Prices
@@ -39,14 +41,23 @@ class TradeResult:
 
 
 def trade(sessions: sessionmaker[Session], settings: Settings, client: Client, mode: str, *,
-          as_of: datetime | None = None) -> TradeResult:
-    """Place simulated orders for the next trading day. Running it again places nothing twice."""
+          as_of: datetime | None = None, practice_round: Callable[[], None] | None = None) -> TradeResult:
+    """Place practice orders for the next trading day. Running it again places nothing twice.
+
+    `practice_round` brings the practice account at the broker and our books together, and sends what is due.
+    Without it, the simulator fills the orders.
+    """
     if mode != "paper":
-        raise TradeError(f"TRADING_MODE is {mode}, but no broker is connected. Only paper trading works so far")
+        raise TradeError(f"TRADING_MODE is {mode}, but no broker is connected for real money. Only practice trading works so far")
     now = as_of or datetime.now(UTC)
     with sessions() as session:
         settings = with_goals(settings, current_goals(session))
+        if practice_round is None and is_on(session):
+            raise TradeError("new orders go to the practice account at Interactive Brokers, so a past day can't be replayed. "
+                             "Turn that off first with `desk practice-off`")
     with only_one(sessions):
+        if practice_round:
+            practice_round()
         result = TradeResult(order_day(settings, now), settle(sessions, settings, now))
         with sessions() as session:
             session.expire_on_commit = False
@@ -74,6 +85,8 @@ def trade(sessions: sessionmaker[Session], settings: Settings, client: Client, m
         # From the stored reply, so a run that broke off here continues where it stopped.
         for proposal in _save_proposals(sessions, run_id, result.day, now):
             result.decisions.append(_decide(sessions, settings, proposal, latest, now))
+        if practice_round:
+            practice_round()
     return result
 
 
@@ -199,7 +212,8 @@ def _buy(session: Session, settings: Settings, proposal: Proposal, held: list[Po
         client_order_id=f"{proposal.day:%Y%m%d}-{thesis.ticker}-buy", mode="paper", thesis_id=thesis.id,
         ticker=thesis.ticker, kind="entry", day=proposal.day, quantity=decision.quantity,
         limit_price=decision.limit_price, stop_price=decision.stop_price, max_days=days,
-        small_risky=decision.small_risky, reason=f"forecast #{thesis.id}", status="open", created_at=now), [], detail
+        small_risky=decision.small_risky, reason=f"forecast #{thesis.id}", status="open", created_at=now,
+        venue="ibkr" if is_on(session) else "simulator"), [], detail
 
 
 def account_now(session: Session, settings: Settings, held: list[Position], day: date) -> Account:

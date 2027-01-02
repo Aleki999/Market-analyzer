@@ -149,6 +149,15 @@ class BrokerConfig(Strict):
     ports: list[int] = Field(min_length=1)  # tried in this order
     client_id: int = Field(gt=0)
     timeout_seconds: float = Field(gt=0)
+    practice_ports: list[int] = Field(min_length=1)  # the only ones that orders are sent to
+    practice_client_id: int = Field(gt=0)
+
+    @field_validator("practice_ports")
+    @classmethod
+    def _never_real(cls, ports: list[int]) -> list[int]:
+        if real := {7496, 4001} & set(ports):
+            raise ValueError(f"{sorted(real)} are the ports of real accounts")
+        return ports
 
 
 class AskConfig(Strict):

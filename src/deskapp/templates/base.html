@@ -23,7 +23,7 @@
     <a href="{{ href }}"{% if here %} aria-current="page"{% endif %}>{{ ui.icon(icon) }}<span>{{ label }}</span></a>
     {% endfor %}
   </nav>
-  <p class="mode"><b>{{ "Practice mode" if mode == "paper" else mode|capitalize ~ " mode" }}</b>Simulated money. No order reaches a broker.</p>
+  <p class="mode"><b>{{ "Practice mode" if mode == "paper" else mode|capitalize ~ " mode" }}</b>Trades use practice money only.</p>
 </aside>
 <div class="body">
   <header class="top">
